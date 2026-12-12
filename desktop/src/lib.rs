@@ -529,7 +529,6 @@ pub fn App() -> impl IntoElement {
     nsh_core::element::desktop::window()
         .id("main")
         .attributes(attrs)
-        .on_close_press(|_| main_window().hide())
         .content(|| {
             let logo = ::image::load_from_memory(include_bytes!("../pica.png"))
                 .expect("Pica PNG")
@@ -562,6 +561,7 @@ pub fn App() -> impl IntoElement {
                 section: signal("sources"),
                 agent: signal("codex"),
             };
+            session.install_close_handler();
             if !cfg!(test) {
                 session.update(true)
             }
@@ -670,24 +670,9 @@ pub fn App() -> impl IntoElement {
                         move || session.navigate(id),
                     ))
                 }
-                scroll().w(px(if compact { 68. } else { 224. })).child(
-                    sidebar
-                        .child(view().h_3())
-                        .child(nav_button(
-                            t!("app.hide"),
-                            Lucide::Minimize2,
-                            compact,
-                            false,
-                            || main_window().hide(),
-                        ))
-                        .child(nav_button(
-                            t!("app.quit"),
-                            Lucide::LogOut,
-                            compact,
-                            false,
-                            quit,
-                        )),
-                )
+                scroll()
+                    .w(px(if compact { 68. } else { 224. }))
+                    .child(sidebar)
             });
             view()
                 .flex_1()
@@ -829,9 +814,18 @@ fn browse() -> Result<(), String> {
     })
     .map_err(|err| err.to_string())?;
     let mut config_ui = EngineConfig::new(root());
+    config_ui.environment.os = nsh_core::platform::Os::Linux;
     config_ui.viewport = nsh_core::Size::new(px(960.), px(720.));
     let mut app = nsh_testing::Headless::start(config_ui).map_err(|err| err.to_string())?;
     app.wait_for("模型与提供商")?;
+    app.answer_dialogs_myself();
+    app.press_window_close("main")?;
+    assert_eq!(
+        app.pending_dialog()
+            .and_then(|dialog| dialog.title.as_deref()),
+        Some("关闭窗口时如何处理？")
+    );
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
     app.type_text("搜索模型、别名或提供商", "demo-1399")?;
     app.wait_for("匹配 1 / 1400 个模型")?;
     app.press("收起侧栏")?;
@@ -867,6 +861,11 @@ fn browse() -> Result<(), String> {
     app.wait_for("Preferences saved")?;
     app.wait_for("Check for updates")?;
     app.set_viewport(nsh_core::Size::new(px(760.), px(640.)))?;
+    let saved_close = || pica::Preferences::load(temp.path()).unwrap().close_action;
+    app.press("Quit")?;
+    assert!(saved_close() == pica::CloseAction::Quit);
+    app.press("Ask next time")?;
+    assert!(saved_close() == pica::CloseAction::Ask);
     app.press("Dark")?;
     app.press("System")?;
     app.press("简体中文")?;
@@ -887,5 +886,9 @@ fn browse() -> Result<(), String> {
     app.press("Agent 配置")?;
     app.wait_for("编辑 config.toml")?;
     app.press("MCP")?;
-    app.wait_for("MCP 服务器")
+    app.wait_for("MCP 服务器")?;
+    app.press_window_close("main")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("最小化到托盘".into()))?;
+    assert!(saved_close() == pica::CloseAction::Tray);
+    Ok(())
 }

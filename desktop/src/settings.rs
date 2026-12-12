@@ -3,7 +3,7 @@ use nsh_core::{
     platform::Appearance,
     runtime::{UpdatePromptOptions, prompt_for_update},
 };
-use pica::{Preferences, Theme, updates};
+use pica::{CloseAction, Preferences, Theme, updates};
 
 pub fn appearance(prefs: Preferences) {
     nsh_core::i18n::set_locale(nsh_core::platform::Locale::parse(if prefs.english {
@@ -19,10 +19,60 @@ pub fn appearance(prefs: Preferences) {
     });
 }
 impl Session {
+    pub fn install_close_handler(self) {
+        let asking = signal(false);
+        current_window().on_close_press(move |reason| {
+            if reason == nsh_core::desktop::CloseReason::System {
+                quit();
+                return;
+            }
+            if asking.get_untracked() {
+                return;
+            }
+            match self.prefs.get_untracked().close_action {
+                CloseAction::Tray => main_window().hide(),
+                CloseAction::Quit => quit(),
+                CloseAction::Ask => {
+                    asking.set(true);
+                    let answer = nsh_base::alert_dialog()
+                        .title(t!("close.title"))
+                        .description(t!("close.detail"))
+                        .action("quit", t!("app.quit"))
+                        .action("tray", t!("app.hide"))
+                        .cancel("cancel", t!("editor.cancel"))
+                        .close_on_escape(true)
+                        .show();
+                    self.task(async move {
+                        let result = answer.await;
+                        asking.set(false);
+                        let choice = match result {
+                            Ok(result) => result.action,
+                            Err(err) => {
+                                self.status.set(err);
+                                return;
+                            }
+                        };
+                        let close_action = match choice.as_deref() {
+                            Some("tray") => CloseAction::Tray,
+                            Some("quit") => CloseAction::Quit,
+                            _ => return,
+                        };
+                        self.change(Preferences {
+                            close_action,
+                            ..self.prefs.get_untracked()
+                        });
+                        if close_action == CloseAction::Tray {
+                            main_window().hide()
+                        } else {
+                            quit()
+                        }
+                    });
+                }
+            }
+        });
+    }
     fn change(self, prefs: Preferences) {
-        if !cfg!(test)
-            && let Err(err) = home().and_then(|root| prefs.save(&root))
-        {
+        if let Err(err) = home().and_then(|root| prefs.save(&root)) {
             self.status.set(err.to_string());
             return;
         }
@@ -55,6 +105,23 @@ impl Session {
 }
 pub fn page(session: Session) -> AnyElement {
     let prefs = session.prefs.get();
+    let mut closing = toolbar();
+    for (close_action, label) in [
+        (CloseAction::Ask, t!("prefs.ask")),
+        (CloseAction::Tray, t!("app.hide")),
+        (CloseAction::Quit, t!("app.quit")),
+    ] {
+        closing = closing.child(action(
+            label,
+            prefs.close_action == close_action,
+            move || {
+                session.change(Preferences {
+                    close_action,
+                    ..prefs
+                })
+            },
+        ));
+    }
     let mut modes = toolbar();
     for (theme, label) in [
         (Theme::System, t!("prefs.system")),
@@ -86,6 +153,8 @@ pub fn page(session: Session) -> AnyElement {
         )
         .child(text(t!("prefs.theme")))
         .child(modes)
+        .child(text(t!("prefs.close")))
+        .child(closing)
         .child(
             toolbar()
                 .child(action(t!("prefs.launch"), false, move || {

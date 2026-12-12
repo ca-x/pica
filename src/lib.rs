@@ -10,8 +10,16 @@ pub enum Theme {
     Dark,
 }
 #[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum CloseAction {
+    #[default]
+    Ask,
+    Tray,
+    Quit,
+}
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub close_action: CloseAction,
     pub english: bool,
     pub theme: Theme,
 }

@@ -12,7 +12,7 @@ pub fn nav_button(
     run: impl Fn() + 'static,
 ) -> AnyElement {
     let mut symbol = view().child(nsh_icon::icon(glyph).size(px(18.)));
-    if !reduce_motion() && glyph != Lucide::LogOut {
+    if !reduce_motion() {
         symbol = symbol
             .transition_transform()
             .duration(if glyph == Lucide::Settings {
@@ -26,7 +26,6 @@ pub fn nav_button(
                 Lucide::PanelLeftOpen => style.translate_x(px(2.)),
                 Lucide::PanelLeftClose => style.translate_x(px(-2.)),
                 Lucide::MessageSquare => style.translate_y(px(-2.)),
-                Lucide::Minimize2 => style.scale(0.9),
                 Lucide::Puzzle => style.rotate(deg(-10.)),
                 _ => style.scale(1.08),
             });
