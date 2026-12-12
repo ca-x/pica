@@ -28,7 +28,11 @@ impl Session {
         }
         appearance(prefs);
         self.prefs.set(prefs);
-        self.status.set(t!("prefs.saved"));
+        self.status.set(nsh_core::i18n::translate(
+            "prefs.saved",
+            Some(if prefs.english { "en" } else { "zh-CN" }),
+            &[],
+        ));
     }
     pub fn update(self, quiet: bool) {
         let Ok(path) = std::env::current_exe() else {

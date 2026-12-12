@@ -717,6 +717,7 @@ fn browse() -> Result<(), String> {
     app.press("设置")?;
     app.press("English")?;
     app.wait_for("Appearance")?;
+    app.wait_for("Preferences saved")?;
     app.press("Dark")?;
     app.press("System")?;
     app.press("简体中文")?;
