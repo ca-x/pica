@@ -1,0 +1,298 @@
+use super::*;
+use rutis::{Ctx, Plugin, host::CtxHost};
+use std::sync::OnceLock;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Agent {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub dir: &'static str,
+    pub files: &'static [&'static str],
+    pub model: &'static str,
+    pub mcp: &'static str,
+    pub skills: bool,
+}
+impl Agent {
+    pub fn mcp_path(self, root: &Path) -> Result<PathBuf> {
+        ensure!(!self.mcp.is_empty(), "未适配此 Agent 的 MCP 自动写入");
+        let separate = self.files.len() > 1 && !matches!(self.mcp, "codex" | "remote" | "gemini");
+        self.path(root, usize::from(separate))
+    }
+
+    pub fn model_endpoint(self, source: &Source) -> Result<String> {
+        ensure!(self.accepts(&source.kind), "模型协议不匹配");
+        if source.kind == "magpie" && !matches!(self.model, "claude" | "mcode" | "zcode") {
+            Ok(format!("{}/v1", source.url))
+        } else {
+            Ok(source.url.clone())
+        }
+    }
+    pub fn instructions(self) -> Option<&'static str> {
+        match self.id {
+            "claude" => Some("CLAUDE.md"),
+            "gemini" | "agy" => Some("GEMINI.md"),
+            "qwen" => Some("QWEN.md"),
+            "crush" => Some("CRUSH.md"),
+            "hermes" => Some("SOUL.md"),
+            "codex" | "opencode" | "mimocode" | "deveco" | "grokbuild" | "kigi" | "pi" | "mu"
+            | "droid" | "primeagent" | "omo" | "feynman" | "devin" | "commandcode" => {
+                Some("AGENTS.md")
+            }
+            "atomcode" => Some("ATOMCODE.md"),
+            "jcode" => Some("prompt-overlay.md"),
+            "kiro" => Some("steering/AGENTS.md"),
+            "vibe" | "oi" | "fx" => Some("AGENTS.md"),
+            _ => None,
+        }
+    }
+    pub fn path(self, root: &Path, index: usize) -> Result<PathBuf> {
+        let file = self.files.get(index).context("该插件没有这个配置文件")?;
+        if let Some(relative) = file.strip_prefix("~/") {
+            return Ok(root.join(relative));
+        }
+        let base = if file.starts_with("@/") || self.dir.starts_with("@/") {
+            root.join(if cfg!(windows) {
+                "AppData/Roaming"
+            } else if cfg!(target_os = "macos") {
+                "Library/Application Support"
+            } else {
+                ".config"
+            })
+            .join(self.dir.strip_prefix("@/").unwrap_or_default())
+        } else {
+            root.join(self.dir)
+        };
+        Ok(base.join(file.strip_prefix("@/").unwrap_or(file)))
+    }
+    pub fn accepts(self, protocol: &str) -> bool {
+        match self.model {
+            "codex" | "morph" => matches!(protocol, "magpie" | "openai"),
+            "jcode" | "miniq" | "ocr" | "nextai" | "openpencil" | "paimon" => {
+                matches!(protocol, "magpie" | "chat" | "openai")
+            }
+            "opencode" | "openclaw" | "qwen" | "buddy" | "vscode" | "nanobot" | "crush"
+            | "copilot" | "jetbrains" | "qoder" | "atomcode" | "mothx" | "omp" => {
+                matches!(protocol, "magpie" | "openai" | "chat")
+            }
+            "claude" | "zcode" | "mcode" => matches!(protocol, "magpie" | "anthropic"),
+            "kimi" | "gemini" | "bub" => protocol == "magpie",
+            "pi" | "droid" | "hermes" | "grok" => {
+                matches!(protocol, "magpie" | "openai" | "anthropic" | "chat")
+            }
+            _ => false,
+        }
+    }
+}
+struct Adapter<const INDEX: usize>(Agent);
+struct Binding<const INDEX: usize>(Agent);
+impl<const INDEX: usize> Plugin for Adapter<INDEX> {
+    type Deps = ();
+    async fn apply(&self, ctx: &Ctx, (): ()) -> rutis::Result {
+        ctx.provide(Binding::<INDEX>(self.0))?;
+        Ok(())
+    }
+}
+fn load() -> Result<Vec<Agent>> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async{
+        let ctx=Ctx::root().map_err(|err|anyhow::anyhow!("{err}"))?;
+        let mut agents=vec![];
+        macro_rules! register {($num:literal,$id:literal,$title:literal,$dir:expr,[$($file:literal),*],$model:literal,$mcp:literal,$skills:literal)=>{{
+            let plugin=ctx.plugin(Adapter::<$num>(Agent{id:$id,title:$title,dir:$dir,files:&[$($file),*],model:$model,mcp:$mcp,skills:$skills}));
+            (&plugin).await.map_err(|err|anyhow::anyhow!("{err}"))?;
+            agents.push(ctx.get::<Binding<$num>>().context("Agent 加载失败")?.0);
+        }}}
+        register!(0,"codex","Codex",".codex",["config.toml","auth.json"],"codex","codex",true);
+        register!(1,"claude","Claude Code",".claude",["settings.json","~/.claude.json"],"claude","http",true);
+        register!(2,"opencode","OpenCode",".config/opencode",["opencode.json","opencode.jsonc"],"opencode","remote",true);
+        register!(3,"gemini","Gemini CLI",".gemini",["settings.json",".env"],"gemini","gemini",true);
+        register!(4,"claude-desktop","Claude Desktop","@/Claude",["claude_desktop_config.json"],"","",false);
+        register!(5,"grokbuild","Grok Build",".grok",["config.toml"],"grok","grok",true);
+        register!(6,"openclaw","OpenClaw",".openclaw",["openclaw.json"],"openclaw","openclaw",true);
+        register!(7,"hermes","Hermes",if cfg!(windows){"AppData/Local/hermes"}else{".hermes"},["config.yaml"],"hermes","hermes",true);
+        register!(8,"pi","Pi",".pi/agent",["models.json","mcp.json","settings.json"],"pi","url",true);
+        register!(9,"mcode","MiniMax Code",".minimax",["config.yaml","mcp.json"],"mcode","http",true);
+        register!(10,"kimi","Kimi Code",".kimi-code",["config.toml","mcp.json"],"kimi","transport",true);
+        register!(11,"dsh","DSH",".dsh",["cordis.patch.yml"],"","",true);
+        register!(12,"agy","Antigravity CLI",".gemini/config",["config.json","mcp_config.json"],"","http",true);
+        register!(13,"omp","Oh My Pi",".omp/agent",["models.yml","mcp.json","config.yml"],"omp","http",true);
+        register!(14,"copilot","GitHub Copilot CLI",".copilot",["providers.json","mcp-config.json","settings.json"],"copilot","http",true);
+        register!(15,"workbuddy","WorkBuddy",".workbuddy",["models.json","mcp.json"],"buddy","http",true);
+        register!(16,"codebuddy","CodeBuddy CLI / IDE",".codebuddy",["models.json",".mcp.json","settings.json","mcp.json"],"buddy","http",true);
+        register!(17,"zcode","ZCode 3.14+",".zcode",["v2/provider_config.json","cli/config.json"],"zcode","zcode",true);
+        register!(18,"qoder","Qoder",".qoder",["settings.json"],"qoder","http",true);
+        register!(19,"qoder-cn","Qoder 国内版",".qoder-cn",["settings.json"],"qoder","http",true);
+        register!(20,"vscode","VS Code","@/Code/User",["chatLanguageModels.json","mcp.json","settings.json"],"vscode","vscode",false);
+        register!(21,"vscode-insiders","VS Code Insiders","@/Code - Insiders/User",["chatLanguageModels.json","mcp.json","settings.json"],"vscode","vscode",false);
+        register!(22,"vscodium","VSCodium","@/VSCodium/User",["chatLanguageModels.json","mcp.json","settings.json"],"vscode","vscode",false);
+        register!(23,"cursor","Cursor",".cursor",["cli-config.json","mcp.json"],"","http",true);
+        register!(24,"zed","Zed",if cfg!(windows){"@/Zed"}else{".config/zed"},["settings.json"],"","zed",false);
+        register!(25,"air","JetBrains Air","@/JetBrains/Air",["acp.json"],"","",false);
+        register!(26,"air-ide","JetBrains AI Assistant",".jetbrains",["acp.json"],"","",false);
+        register!(27,"copilot-jetbrains","Copilot for JetBrains",if cfg!(windows){"AppData/Local/github-copilot"}else{".config/github-copilot"},["byok.json"],"jetbrains","",false);
+        register!(28,"qwen","Qwen Code 1.x",".qwen",["settings.json"],"qwen","gemini",true);
+        register!(29,"droid","Factory Droid",".factory",["settings.json","mcp.json"],"droid","http",true);
+        register!(30,"nanobot","NanoBot",".nanobot",["config.json"],"nanobot","",false);
+        register!(31,"crush","Crush",if cfg!(windows){"AppData/Local/crush"}else{".config/crush"},["crush.json"],"crush","crush",true);
+        register!(32,"goose","Goose",".config/goose",["config.yaml"],"","goose",false);
+        register!(33,"devin","Devin",if cfg!(windows){"AppData/Roaming/devin"}else{".config/devin"},["config.json","mcp_config.json"],"","url",true);
+        register!(34,"fx","FX",".fx",["settings.json","mcp.json"],"","",true);
+        register!(35,"commandcode","Command Code",".commandcode",["settings.json","mcp.json","providers.json"],"","commandcode",true);
+        register!(36,"workbuddy-ai","WorkBuddy AI",".workbuddy-ai",["models.json","mcp.json"],"buddy","http",true);
+        register!(37,"kigi","Kigi",".kigi",["config.toml"],"grok","grok",true);
+        register!(38,"mimocode","MiMo Code",".config/mimocode",["mimocode.json","mimocode.jsonc"],"opencode","remote",true);
+        register!(39,"deveco","DevEco Code",".config/deveco",["deveco.json","deveco.jsonc"],"opencode","remote",true);
+        register!(40,"mu","mu",".mu/agent",["models.json","mcp.json","settings.json"],"pi","url",true);
+        register!(41,"primeagent","Prime Agent",".prime/agent",["models.json","settings.json"],"pi","",false);
+        register!(42,"stepcode","StepCode",".stepcode",["models.json","config.toml"],"pi","",false);
+        register!(43,"kimi-legacy","Kimi CLI (Python)",".kimi",["config.toml","mcp.json"],"kimi","transport",true);
+        register!(44,"omo","OmO",".omo/agent",["models.json","mcp.json","settings.json"],"pi","url",true);
+        register!(45,"feynman","Feynman",".feynman/agent",["models.json","mcp.json","settings.json"],"pi","url",true);
+        register!(46,"atomcode","AtomCode",".atomcode",["config.toml","mcp.json"],"atomcode","http",true);
+        register!(47,"mothx","MothX",if cfg!(windows){"AppData/Roaming/mothx"}else{".mothx"},["settings.json"],"mothx","",false);
+        register!(48,"pencil","Pencil",".pencil",["models.json"],"pi","",false);
+        register!(49,"openpencil","OpenPencil","@/openpencil",["settings.json"],"openpencil","",false);
+        register!(50,"jcode","JCode",".jcode",["config.toml"],"jcode","",false);
+        register!(51,"miniq","miniQ",if cfg!(windows){"AppData/Local/miniq"}else{".local/share/miniq"},["settings.json"],"miniq","",false);
+        register!(52,"ocr","Open Code Review",".opencodereview",["config.json"],"ocr","",false);
+        register!(53,"nextai","NextAI Translator","@/xyz.yetone.apps.openai-translator",["config.json"],"nextai","",false);
+        register!(54,"paimon","Paimon",".config/paimon",["config.json"],"paimon","",false);
+        register!(55,"bub","Bub",".bub",["config.yml"],"bub","",false);
+        register!(56,"morph","Mister Morph",".morph",["config.yaml"],"morph","",false);
+        register!(57,"kiro","Kiro CLI / IDE",".kiro",["settings/mcp.json"],"","url",true);
+        register!(58,"kirocrew","Kiro Crew",".kiro/crew",["config.json","config.local.json"],"","",false);
+        register!(59,"vibe","Mistral Vibe",".vibe",["config.toml"],"","",true);
+        register!(60,"oi","oi",".config/oi",["config.json","mcp.json"],"","",true);
+        register!(61,"reasonix","Reasonix Studio / CLI",if cfg!(windows){"AppData/Roaming/reasonix"}else{".reasonix"},["config.toml",".env"],"","",false);
+        register!(62,"paseo","Paseo",".paseo",["config.json"],"","",false);
+        register!(63,"empryo","Empryo",".empryo",["config.json"],"","",false);
+        register!(64,"t3code","T3 Code",".t3/userdata",["settings.json"],"","",false);
+        register!(65,"astrbot","AstrBot",".astrbot/data",["cmd_config.json"],"","",false);
+        register!(66,"craftagents","Craft Agents",".craft-agent",["config.json"],"","",false);
+        register!(67,"avibe","AVibe",".avibe/config",["config.json"],"","",false);
+        register!(68,"kun","Kun",".kun/data",["model-connections.v2.json"],"","",false);
+        register!(69,"muse","Muse",".config/muse",["settings.json"],"","",false);
+        register!(70,"trae-cn","TRAE CN",".trae-cn",["@/Trae CN/User/mcp.json"],"","url",true);
+        register!(71,"juggler","Juggler",if cfg!(target_os="linux"){".config/juggler"}else{".juggler"},["mcp.json"],"","transport",true);
+        ctx.shutdown().await.map_err(|err|anyhow::anyhow!("{err}"))?;Ok(agents)
+    })
+}
+pub fn all() -> Result<&'static [Agent]> {
+    static REGISTRY: OnceLock<Result<Vec<Agent>, String>> = OnceLock::new();
+    REGISTRY
+        .get_or_init(|| {
+            std::thread::spawn(load)
+                .join()
+                .map_err(|_| "Agent 插件线程失败".to_string())
+                .and_then(|result| result.map_err(|err| err.to_string()))
+        })
+        .as_deref()
+        .map_err(|err| anyhow::anyhow!("{err}"))
+}
+pub fn get(id: &str) -> Result<Agent> {
+    all()?
+        .iter()
+        .find(|agent| agent.id == id)
+        .copied()
+        .context("未知 Agent")
+}
+
+fn validate(path: &Path, original: &[u8], updated: &[u8]) -> Result<()> {
+    let content = std::str::from_utf8(updated)?;
+    match path.extension().and_then(|ext| ext.to_str()) {
+        _ if path.ends_with(".env") => {
+            for line in content
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            {
+                let (name, _) = line
+                    .strip_prefix("export ")
+                    .unwrap_or(line)
+                    .split_once('=')
+                    .context(".env 缺少等号")?;
+                ensure!(
+                    !name.trim().is_empty()
+                        && name
+                            .trim()
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
+                    ".env 变量名无效"
+                );
+            }
+        }
+        Some("md") => ensure!(!content.contains('\0'), "Markdown 内容无效"),
+        Some("toml") => {
+            content
+                .parse::<toml_edit::DocumentMut>()
+                .map_err(|_| anyhow::anyhow!("TOML 格式错误"))?;
+        }
+        Some("yaml" | "yml") => {
+            serde_yaml::from_str::<Value>(content).map_err(|_| anyhow::anyhow!("YAML 格式错误"))?;
+        }
+        _ if path.ends_with("openclaw.json")
+            || path.extension().is_some_and(|ext| ext == "jsonc")
+            || path.ends_with("settings.json")
+                && path.parent().is_some_and(|dir| {
+                    dir.ends_with("User") || dir.ends_with("zed") || dir.ends_with("Zed")
+                }) =>
+        {
+            json5::from_str::<Value>(content)
+                .map_err(|_| anyhow::anyhow!("JSONC / JSON5 格式错误"))?;
+        }
+        _ => {
+            serde_json::from_slice::<Value>(updated)?;
+        }
+    }
+    ensure!(
+        !path.is_symlink() && read(path)? == original,
+        "文件已被修改或是符号链接，请重新打开"
+    );
+    Ok(())
+}
+pub fn save(path: &Path, original: &[u8], updated: &[u8]) -> Result<String> {
+    validate(path, original, updated)?;
+    if updated != original {
+        if !original.is_empty() {
+            write(&path.with_added_extension("pica.bak"), original)?
+        }
+        write(path, updated)?;
+    }
+    Ok(format!("已保存 {}", path.display()))
+}
+
+pub type Change = (PathBuf, Vec<u8>, Vec<u8>);
+pub fn save_all(files: &[Change]) -> Result<String> {
+    let mut existed = vec![];
+    for (path, before, after) in files {
+        validate(path, before, after)?;
+        existed.push(path.try_exists()?);
+    }
+    for (index, (path, before, after)) in files.iter().enumerate() {
+        if let Err(err) = save(path, before, after) {
+            for ((old, previous, expected), exists) in files[..index].iter().zip(&existed).rev() {
+                if previous == expected {
+                    continue;
+                }
+                ensure!(
+                    read(old)? == *expected,
+                    "保存失败，回滚时发现外部修改：{}",
+                    old.display()
+                );
+                if *exists {
+                    write(old, previous)?
+                } else {
+                    fs::remove_file(old)?
+                }
+            }
+            return Err(err);
+        }
+    }
+    Ok(format!(
+        "已保存 {}",
+        files
+            .iter()
+            .map(|change| change.0.display().to_string())
+            .collect::<Vec<_>>()
+            .join("、")
+    ))
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Pica",
+  "id": "org.czyt.pica",
+  "version": "0.1.0",
+  "icon": "pica.png",
+  "updater": { "github": "ca-x/pica" },
+  "build": 1,
+  "rust": ".",
+  "root": "App"
+}

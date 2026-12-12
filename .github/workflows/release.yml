@@ -1,0 +1,101 @@
+name: Build and release
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+permissions:
+  contents: read
+env:
+  NSH_VERSION: v0.9.0
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux, arch: x86_64 }
+          - { runner: macos-15, platform: macos, arch: aarch64 }
+          - { runner: windows-latest, platform: windows, arch: x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libxdo-dev libayatana-appindicator3-dev
+      - run: cargo test --locked
+      - run: cargo test --locked --manifest-path desktop/Cargo.toml
+      - run: cargo build --release --locked
+      - run: cargo build --release --locked --manifest-path desktop/Cargo.toml
+      - name: Archive standalone binaries
+        shell: bash
+        env:
+          TARGET: ${{ matrix.platform }}-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist stage
+          ext=''
+          if [[ $RUNNER_OS == Windows ]]; then ext=.exe; fi
+          cp "target/release/pica$ext" stage/
+          cp "desktop/target/release/nsh-app-pica$ext" "stage/pica-desktop$ext"
+          cp desktop/pica.png desktop/icons/LICENSE stage/
+          tar -czf "dist/pica-$TARGET.tar.gz" -C stage "pica$ext"
+          tar -czf "dist/pica-desktop-$TARGET.tar.gz" -C stage "pica-desktop$ext" pica.png LICENSE
+      - if: (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && runner.os != 'Windows'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - if: (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" >> $env:GITHUB_PATH
+      - if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          nsh --version | grep -F '0.9.0'
+          nsh package desktop --target ${{ matrix.platform }} -o packaged
+          find packaged -type f \( -name 'Pica-*.tar.gz' -o -name 'Pica-*.zip' \) -exec cp {} dist/ \;
+          ls dist/Pica-*-${{ matrix.platform }}-*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pica-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Validate versions and build update manifest
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version desktop/nsh.json)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ $GITHUB_EVENT_NAME == push ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          for file in Cargo.toml desktop/Cargo.toml; do
+            test "$(cargo metadata --manifest-path "$file" --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$version"
+          done
+          curl -fsSL https://nsh.dev/install.sh | sh
+          "$HOME/.local/bin/nsh" update-manifest --entry desktop dist/Pica-* --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version" -o dist
+          jq -e --arg version "$version" '.id == "org.czyt.pica" and .version == $version' dist/latest.json
+          (cd dist && sha256sum -- * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: release-preflight
+          path: dist/*
+      - if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
