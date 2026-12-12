@@ -5,6 +5,7 @@ on:
   push:
     branches: [main, master]
     tags: ['v*']
+    paths-ignore: ['README*.md', 'docs/**', '**/PKGBUILD', '.github/workflows/publish-aur.yml']
 permissions:
   contents: read
 env:
@@ -87,7 +88,7 @@ jobs:
           done
           curl -fsSL https://nsh.dev/install.sh | sh
           "$HOME/.local/bin/nsh" update-manifest --entry desktop dist/Pica-* --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version" -o dist
-          jq -e --arg version "$version" '.id == "org.czyt.pica" and .version == $version' dist/latest.json
+          jq -e --arg version "$version" '.id == "org.czyt.pica" and .version == $version and (.platforms | has("linux-x86_64") and has("macos-aarch64") and has("windows-x86_64"))' dist/latest.json
           (cd dist && sha256sum -- * > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'
@@ -99,3 +100,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
+  aur:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: release
+    uses: ./.github/workflows/publish-aur.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+      AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

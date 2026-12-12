@@ -70,3 +70,5 @@ cargo test --locked --manifest-path desktop/Cargo.toml
 ```
 
 Desktop tests run with NSH Headless in an isolated home. Manually dispatch **Build and release** to check binaries, NSH packages, `latest.json` and checksums for all three platforms without publishing. Only a pushed `vX.Y.Z` tag matching both Cargo package versions and `desktop/nsh.json` creates a GitHub release.
+
+After a stable release, the AUR workflow verifies the Linux archives before publishing `pica-bin` and `pica-desktop-bin`. Use your package manager to update AUR installations.

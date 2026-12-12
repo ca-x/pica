@@ -60,4 +60,4 @@ cargo test --locked
 cargo test --locked --manifest-path desktop/Cargo.toml
 ```
 
-桌面测试使用 NSH Headless，不写入真实用户配置。手动运行 GitHub Actions 的 `Build and release` 可预检三个平台的二进制、NSH 安装包、`latest.json` 与校验和，只上传构建产物，不发布。推送与两个 Cargo 包和 `desktop/nsh.json` 版本一致的 `vX.Y.Z` 标签才会创建 GitHub Release。AUR 工作流仍是草稿，未启用。
+桌面测试使用 NSH Headless，不写入真实用户配置。手动运行 GitHub Actions 的 `Build and release` 可预检三个平台的二进制、NSH 安装包、`latest.json` 与校验和，只上传构建产物，不发布。推送与两个 Cargo 包和 `desktop/nsh.json` 版本一致的 `vX.Y.Z` 标签才会创建 GitHub Release。稳定版发布后，AUR 工作流会校验 Linux 安装包，再发布 `pica-bin` 和 `pica-desktop-bin`。通过 AUR 安装的版本请使用包管理器升级。
