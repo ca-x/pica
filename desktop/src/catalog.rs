@@ -61,11 +61,10 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
         _ => "json",
     };
     let backup = file.path.with_added_extension("pica.bak");
-    let mut buttons = view().flex_row().flex_wrap().gap_2().child(action(
-        t!("editor.cancel"),
-        false,
-        move || session.draft.set(None),
-    ));
+    let mut buttons = toolbar().child(action(t!("editor.cancel"), false, move || {
+        session.draft.set(None);
+        session.status.set(String::new());
+    }));
     if backup.is_file() && !backup.is_symlink() {
         buttons =
             buttons.child(action(
@@ -77,13 +76,16 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
                 },
             ))
     }
-    let path = file.path.display().to_string();
-    let mut tools = view().gap_2();
+    let mut panel = view()
+        .flex_1()
+        .gap_3()
+        .child(text(file.path.display().to_string()).text_sm())
+        .child(text(t!("editor.warning")).text_sm());
     if let Ok(agent) = agents::get(file.agent)
         && !agent.options().is_empty()
         && file.path.ends_with(agent.files[0])
     {
-        tools = tools.child(option_bar(session, agent, draft));
+        panel = panel.child(option_bar(session, agent, draft));
     }
     let mut editors = view().flex_1().gap_2().child(code(draft, language));
     let mut companions = vec![];
@@ -123,16 +125,7 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
             Err(err) => session.status.set(err.to_string()),
         }
     }));
-    view()
-        .flex_1()
-        .gap_3()
-        .child(heading(t!("editor.title")))
-        .child(text(path))
-        .child(text(t!("editor.warning")).text_sm())
-        .child(tools)
-        .child(editors)
-        .child(buttons)
-        .into_element()
+    panel.child(editors).child(buttons).into_element()
 }
 fn option_bar(session: Session, agent: agents::Agent, draft: Signal<SharedString>) -> AnyElement {
     let fields = agent.options();
@@ -152,11 +145,7 @@ fn option_bar(session: Session, agent: agents::Agent, draft: Signal<SharedString
                 selected.set(field.id)
             }
         });
-    view()
-        .flex_row()
-        .flex_wrap()
-        .gap_2()
-        .items_center()
+    toolbar()
         .child(select)
         .child(dynamic(move || {
             let field = fields
@@ -195,10 +184,7 @@ fn option_bar(session: Session, agent: agents::Agent, draft: Signal<SharedString
                 control
             } else {
                 let models = signal(models);
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_2()
+                toolbar()
                     .child(picker(t!("models.sourceModel"), input, move || {
                         models.get()
                     }))
@@ -213,10 +199,7 @@ fn option_bar(session: Session, agent: agents::Agent, draft: Signal<SharedString
                 }
                 Err(err) => session.status.set(err.to_string()),
             };
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap_2()
+            toolbar()
                 .child(control)
                 .child(action(t!("option.apply"), false, move || {
                     let value = input.get();
@@ -260,9 +243,21 @@ pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
         .into_element()
 }
 pub fn models(session: Session, configure: bool) -> AnyElement {
-    let query = session.model_query;
-    let vendor = session.model_vendor;
-    let provider = session.model_provider;
+    let (query, vendor, provider, favorites) = if configure {
+        (
+            session.agent_query,
+            session.agent_vendor,
+            session.agent_provider,
+            session.agent_favorites,
+        )
+    } else {
+        (
+            session.model_query,
+            session.model_vendor,
+            session.model_provider,
+            session.favorites,
+        )
+    };
     let rows = computed(move || Rc::new(search::index(&session.data.get())));
     effect(move || {
         let source = provider.get();
@@ -281,16 +276,13 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
     let hits = computed(move || {
         let rows = rows.get();
         let mut matches = search::find(&rows, &query.get(), &vendor.get(), &provider.get());
-        if session.favorites.get() {
+        if favorites.get() {
             matches.retain(|index| rows[*index].favorite)
         }
         Rc::new(matches)
     });
     let options = dynamic(move || {
-        let mut files = view().flex_row().flex_wrap().gap_2();
-        if !configure {
-            return files;
-        }
+        let mut files = toolbar();
         if let Ok(agent) = agents::get(session.agent.get()) {
             for (index, name) in agent.files.iter().enumerate() {
                 files = files.child(action(t!("editor.open", name = name), false, move || {
@@ -307,7 +299,7 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
         }
         files
     });
-    let mut controls = view().flex_row().gap_2().flex_wrap();
+    let mut controls = toolbar();
     if configure {
         controls = controls.child(choose_agent(session, "model"))
     }
@@ -324,9 +316,9 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
                 .into_iter()
                 .collect()
         }))
-        .child(toggle(t!("models.onlyStars"), session.favorites))
+        .child(toggle(t!("models.onlyStars"), favorites))
         .child(action(t!("models.clear"), false, move || {
-            session.favorites.set(false);
+            favorites.set(false);
             query.set(String::new());
             vendor.set(String::new());
             provider.set(String::new())
@@ -365,6 +357,7 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
                     );
                 let (name, id) = (row.source.clone(), row.id.clone());
                 if !configure {
+                    let protocol = source.kind.clone();
                     let starred = row.favorite;
                     let pair = (name.clone(), id.clone());
                     line = line
@@ -385,9 +378,19 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
                             },
                         ))
                         .child(action(t!("models.configure"), false, move || {
-                            provider.set(name.clone());
-                            query.set(id.clone());
-                            session.section.set("agents")
+                            let current = agents::get(session.agent.get_untracked());
+                            if !current.is_ok_and(|agent| agent.accepts(&protocol))
+                                && let Ok(plugins) = agents::all()
+                                && let Some(agent) =
+                                    plugins.iter().find(|agent| agent.accepts(&protocol))
+                            {
+                                session.agent.set(agent.id);
+                            }
+                            session.agent_provider.set(name.clone());
+                            session.agent_query.set(id.clone());
+                            session.agent_vendor.set(String::new());
+                            session.agent_favorites.set(false);
+                            session.navigate("agents")
                         }));
                     return line.into_element();
                 }
@@ -413,17 +416,20 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
     .estimated_item_size(px(62.))
     .empty(text(t!("models.empty")))
     .flex_1();
-    view()
-        .flex_1()
-        .gap_3()
-        .child(heading(t!(if configure {
-            "nav.agents"
-        } else {
-            "models.title"
-        })))
-        .child(controls)
-        .child(options)
-        .child(field(t!("models.search"), query, false))
+    if session.data.get_untracked().sources.is_empty() {
+        let mut page = view().flex_1().gap_3();
+        if configure {
+            page = page
+                .child(toolbar().child(choose_agent(session, "model")))
+                .child(options);
+        }
+        return page.child(add_source(session)).into_element();
+    }
+    let mut page = view().flex_1().gap_3().child(controls);
+    if configure {
+        page = page.child(options);
+    }
+    page.child(search_box(t!("models.search"), query))
         .child(
             text(move || {
                 t!(

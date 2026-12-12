@@ -55,7 +55,7 @@ impl Session {
 }
 pub fn page(session: Session) -> AnyElement {
     let prefs = session.prefs.get();
-    let mut modes = view().flex_row().flex_wrap().gap_2();
+    let mut modes = toolbar();
     for (theme, label) in [
         (Theme::System, t!("prefs.system")),
         (Theme::Light, t!("prefs.light")),
@@ -68,12 +68,9 @@ pub fn page(session: Session) -> AnyElement {
     view()
         .flex_1()
         .gap_4()
-        .child(heading(t!("prefs.title")))
         .child(text(t!("prefs.language")))
         .child(
-            view()
-                .flex_row()
-                .gap_2()
+            toolbar()
                 .child(action("简体中文", !prefs.english, move || {
                     session.change(Preferences {
                         english: false,
@@ -89,11 +86,14 @@ pub fn page(session: Session) -> AnyElement {
         )
         .child(text(t!("prefs.theme")))
         .child(modes)
-        .child(action(t!("prefs.launch"), false, move || {
-            session.run(launch)
-        }))
-        .child(action(t!("prefs.update"), false, move || {
-            session.update(false)
-        }))
+        .child(
+            toolbar()
+                .child(action(t!("prefs.launch"), false, move || {
+                    session.run(launch)
+                }))
+                .child(action(t!("prefs.update"), false, move || {
+                    session.update(false)
+                })),
+        )
         .into_element()
 }

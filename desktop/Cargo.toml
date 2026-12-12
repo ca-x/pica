@@ -17,6 +17,8 @@ auto-launch = "0.6"
 anyhow = "1"
 image = { version = "0.25", default-features = false, features = ["png","ico"] }
 nsh-core = "=0.9.0"
+nsh-icon = "=0.2.4"
+nsh-icon-lucide = "=0.2.4"
 nsh-base = "=0.9.0"
 nsh-longbridge = {git="https://github.com/longbridge/nsh-longbridge",rev="a1b62cce38f403fa4b6f5305f3e892d0e0472b12"}
 env_logger = "0.11"

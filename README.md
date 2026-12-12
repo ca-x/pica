@@ -23,6 +23,8 @@ cargo run --locked --manifest-path desktop/Cargo.toml
 
 ## Desktop
 
+Start in **Saved sources** to connect Magpie or add a provider. Use the toggle beside Pica to collapse the sidebar. Hover over an icon for its name. Collapsing the sidebar keeps your current page and filters.
+
 1. **Connect Magpie** with your server URL and key. MCP sync and the skills/prompt library can be disabled independently. Pica syncs at startup and every five minutes while running. Closing the window hides it in the tray; quitting stops sync.
 2. **Add a provider** using a preset or custom endpoint. Leave the model ID blank to discover available models. Under **Saved sources**, refresh, edit or remove a source. Removal does not revoke credentials or delete agent files.
 3. **Find a model** using keywords, vendor filters or favorites. Select **Configure agent** to carry your selection into the agent page. Chat Completions and Responses are distinct protocols; chat-only providers are not offered for Codex writes.

@@ -8,6 +8,7 @@ use nsh_core::{
     element::{ImageSrc, desktop::*},
     prelude::*,
 };
+use nsh_icon_lucide::Lucide;
 #[cfg(not(test))]
 use pica::home;
 use pica::{
@@ -46,6 +47,10 @@ struct Session {
     model_query: Signal<String>,
     model_provider: Signal<String>,
     model_vendor: Signal<String>,
+    agent_query: Signal<String>,
+    agent_provider: Signal<String>,
+    agent_vendor: Signal<String>,
+    agent_favorites: Signal<bool>,
     favorites: Signal<bool>,
     prefs: Signal<pica::Preferences>,
     draft: Signal<Option<Rc<catalog::Draft>>>,
@@ -56,12 +61,36 @@ struct Session {
     agent: Signal<&'static str>,
 }
 impl Session {
+    fn navigate(self, section: &'static str) {
+        if self.draft.get_untracked().is_some() {
+            self.status.set(t!("editor.pending"));
+            return;
+        }
+        if !self.busy.get_untracked() {
+            self.status.set(String::new());
+        }
+        self.section.set(section);
+    }
+    fn browse_source(self, name: String) {
+        self.model_provider.set(name);
+        self.model_vendor.set(String::new());
+        self.model_query.set(String::new());
+        self.favorites.set(false);
+        self.section.set("model");
+    }
     fn task(self, future: impl Future<Output = ()> + 'static) {
         self.owner.run(|| {
             spawn(future);
         });
     }
     fn run(self, job: impl FnOnce() -> Result<String> + Send + 'static) {
+        self.run_then(job, || {});
+    }
+    fn run_then(
+        self,
+        job: impl FnOnce() -> Result<String> + Send + 'static,
+        done: impl FnOnce() + 'static,
+    ) {
         if self.busy.get_untracked() {
             return;
         }
@@ -76,7 +105,8 @@ impl Session {
             match result {
                 Ok(Ok((message, data))) => {
                     self.data.set(Rc::new(data));
-                    self.status.set(message)
+                    self.status.set(message);
+                    done();
                 }
                 Ok(Err(err)) => self.status.set(format!("{err:#}")),
                 Err(err) => self.status.set(err.to_string()),
@@ -85,7 +115,18 @@ impl Session {
         });
     }
     fn sync(self) {
-        self.run(|| Store::change(&home()?, Store::sync))
+        if self
+            .data
+            .get_untracked()
+            .sources
+            .values()
+            .any(|source| source.kind == "magpie")
+        {
+            self.run(|| Store::change(&home()?, Store::sync))
+        } else {
+            show();
+            self.navigate("magpie");
+        }
     }
 }
 
@@ -113,15 +154,11 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
     let library = signal(existing.is_none_or(|(_, source)| !source.skip_library));
     let mut form = view()
         .gap_3()
-        .child(
-            view()
-                .flex_row()
-                .gap_2()
-                .child(mark(page.id, &[]))
-                .child(heading(page.title)),
-        )
         .child(if replace {
-            text(name.get_untracked()).into_element()
+            toolbar()
+                .child(mark(page.id, &[]))
+                .child(text(name.get_untracked()))
+                .into_element()
         } else {
             field(t!("source.name"), name, false)
         })
@@ -147,18 +184,51 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
             Field::Icon => toggle(t!("source.icon"), icon),
         });
     }
-    form.child(text(t!("source.warning")).text_sm())
-        .child(action(t!(page.form.submit), true, move || {
-            let input = plugins::Connection {
-                name: name.get(),
-                address: address.get(),
-                key: key.get(),
-                model: model.get(),
-                fetch_icon: icon.get(),
-                skip_mcp: !mcp.get(),
-                skip_library: !library.get(),
-            };
-            session.run(move || Store::change(&home()?, |store| page.save(store, input, replace)));
+    form.child(
+        toolbar()
+            .child(action(t!(page.form.submit), true, move || {
+                let input = plugins::Connection {
+                    name: name.get(),
+                    address: address.get(),
+                    key: key.get(),
+                    model: model.get(),
+                    fetch_icon: icon.get(),
+                    skip_mcp: !mcp.get(),
+                    skip_library: !library.get(),
+                };
+                let saved = input.name.clone();
+                let origin = session.section.get_untracked();
+                session.run_then(
+                    move || Store::change(&home()?, |store| page.save(store, input, replace)),
+                    move || {
+                        if session.section.get_untracked() == origin
+                            && session.draft.get_untracked().is_none()
+                        {
+                            session.browse_source(saved);
+                        }
+                    },
+                );
+            }))
+            .child(dynamic(move || {
+                let value = address.get();
+                let value = value.trim();
+                if !value.is_empty() && !value.to_ascii_lowercase().starts_with("https://") {
+                    text(t!("source.warning")).text_sm().into_element()
+                } else {
+                    view().into_element()
+                }
+            })),
+    )
+    .into_element()
+}
+
+fn add_source(session: Session) -> AnyElement {
+    toolbar()
+        .child(action(t!("source.addMagpie"), true, move || {
+            session.navigate("magpie")
+        }))
+        .child(action(t!("nav.providers"), false, move || {
+            session.navigate("providers")
         }))
         .into_element()
 }
@@ -169,7 +239,7 @@ fn sources(session: Session, pages: Signal<Vec<Page>>) -> AnyElement {
     scroll()
         .flex_1()
         .child(dynamic(move || {
-            let mut list = view().gap_3().child(heading(t!("nav.sources")));
+            let mut list = view().gap_3();
             let selected = editing.get();
             if !selected.is_empty() {
                 let snapshot = session.data.get_untracked();
@@ -177,36 +247,38 @@ fn sources(session: Session, pages: Signal<Vec<Page>>) -> AnyElement {
                     && let Some(page) = pages.get().into_iter().find(|page| page.id == source.icon)
                 {
                     return list
-                        .child(action(t!("source.back"), false, move || {
+                        .child(toolbar().child(action(t!("source.back"), false, move || {
                             editing.set(String::new())
-                        }))
+                        })))
                         .child(connection(session, page, Some((&selected, source))));
                 }
             }
             let data = session.data.get();
+            list = list.child(add_source(session));
             if data.sources.is_empty() {
-                return list.child(text(t!("source.none")));
+                return list;
             }
             for (name, source) in &data.sources {
+                let confirming = pending.get() == *name;
+                let detail = if confirming {
+                    t!("source.keep")
+                } else {
+                    format!("{} · {} · {}", source.kind, source.models.len(), source.url)
+                };
                 let mut row = view()
                     .flex_row()
                     .gap_2()
                     .items_center()
                     .child(mark(&source.icon, &source.favicon))
-                    .child(
-                        view().flex_1().child(text(name.clone())).child(
-                            text(format!(
-                                "{} · {} · {}",
-                                source.kind,
-                                source.models.len(),
-                                source.url
-                            ))
-                            .truncate()
-                            .text_sm(),
-                        ),
-                    );
+                    .child(view().flex_1().child(text(name.clone()).truncate()).child(
+                        if confirming {
+                            text(detail).text_sm().into_element()
+                        } else {
+                            text(detail).truncate().text_sm().into_element()
+                        },
+                    ));
                 let selected = name.clone();
-                if pending.get() == *name {
+                if confirming {
                     row = row
                         .child(action(t!("editor.cancel"), false, move || {
                             pending.set(String::new())
@@ -217,7 +289,6 @@ fn sources(session: Session, pages: Signal<Vec<Page>>) -> AnyElement {
                             session
                                 .run(move || Store::change(&home()?, |store| store.remove(&name)))
                         }));
-                    list = list.child(text(t!("source.keep")).text_sm());
                 } else {
                     let refresh = name.clone();
                     let edit = name.clone();
@@ -287,25 +358,31 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
         }
         let total = items.len();
         let start = offset.get().min(total.saturating_sub(1) / 20 * 20);
-        let mut list = view().gap_2().child(text(t!(
-            "resource.range",
-            total = total,
-            first = (start + 1).min(total),
-            last = (start + 20).min(total)
-        )));
+        let mut list = view().gap_2();
+        if total > 20 {
+            list = list.child(text(t!(
+                "resource.range",
+                total = total,
+                first = (start + 1).min(total),
+                last = (start + 20).min(total)
+            )));
+        }
         if kind == "skill" {
             local_revision.get();
-            list = list.child(
-                text(match home().and_then(|root| pica::local(&root, agent)) {
-                    Ok(names) => t!(
-                        "resource.local",
-                        count = names.len(),
-                        names = names.join(", ")
-                    ),
-                    Err(err) => err.to_string(),
-                })
-                .text_sm(),
-            )
+            match home().and_then(|root| pica::local(&root, agent)) {
+                Ok(names) if names.is_empty() => (),
+                Ok(names) => {
+                    list = list.child(
+                        text(t!(
+                            "resource.local",
+                            count = names.len(),
+                            names = names.join(", ")
+                        ))
+                        .text_sm(),
+                    )
+                }
+                Err(err) => list = list.child(text(err.to_string()).text_sm()),
+            }
         }
         if total == 0 {
             list = list.child(text(t!("resource.none")))
@@ -375,14 +452,11 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
         }
         list
     });
-    let mut pane = view().gap_3().child(heading(match kind {
-        "skill" => t!("nav.skills"),
-        "mcp" => t!("resource.mcp"),
-        _ => t!("nav.prompts"),
-    }));
-    pane = pane
-        .child(agents)
-        .child(text(t!("resource.trust")).text_sm());
+    let mut pane = view().gap_3().child(
+        toolbar()
+            .child(agents)
+            .child(text(t!("resource.trust")).text_sm()),
+    );
     if kind == "skill" {
         effect(move || {
             origin.get();
@@ -393,11 +467,8 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
                 local_revision.update(|revision| *revision += 1)
             }
         });
-        pane = pane.child(text(t!("resource.localHint")).text_sm()).child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap_2()
+        pane = pane.child(
+            toolbar()
                 .child(picker(t!("resource.from"), origin, move || {
                     pica::agents::all()
                         .unwrap_or_default()
@@ -425,7 +496,7 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
                 })),
         );
     }
-    pane.child(field(t!("resource.filter"), query, false))
+    pane.child(search_box(t!("resource.filter"), query))
         .child(rows)
         .into_element()
 }
@@ -478,13 +549,17 @@ pub fn App() -> impl IntoElement {
                 model_query: signal(String::new()),
                 model_provider: signal(String::new()),
                 model_vendor: signal(String::new()),
+                agent_query: signal(String::new()),
+                agent_provider: signal(String::new()),
+                agent_vendor: signal(String::new()),
+                agent_favorites: signal(false),
                 favorites: signal(false),
                 prefs: signal(prefs),
                 draft: signal(None),
                 data: signal(Rc::new(Store::default())),
                 status: signal(t!("app.loading")),
                 busy: signal(false),
-                section: signal("magpie"),
+                section: signal("sources"),
                 agent: signal("codex"),
             };
             if !cfg!(test) {
@@ -512,11 +587,12 @@ pub fn App() -> impl IntoElement {
                     Ok(Ok((loaded, store))) => {
                         pages.set(loaded);
                         let sync = store.sources.values().any(|source| source.kind == "magpie");
-                        if !store.sources.is_empty() {
+                        let has_sources = !store.sources.is_empty();
+                        session.data.set(Rc::new(store));
+                        if has_sources && session.section.get_untracked() == "sources" {
                             session.section.set("model")
                         };
-                        session.data.set(Rc::new(store));
-                        session.status.set(t!("app.ready"));
+                        session.status.set(String::new());
                         if sync {
                             session.sync()
                         }
@@ -537,65 +613,131 @@ pub fn App() -> impl IntoElement {
                 }
             });
             let template = signal("openai");
+            let collapsed = signal(false);
             let nav = dynamic(move || {
-                let mut sidebar = view().gap_2();
-                for (id, title) in [
-                    ("model", t!("nav.models")),
-                    ("agents", t!("nav.agents")),
-                    ("magpie", "Magpie".into()),
-                    ("providers", t!("nav.providers")),
-                    ("sources", t!("nav.sources")),
-                    ("skill", t!("nav.skills")),
-                    ("mcp", "MCP".into()),
-                    ("prompt", t!("nav.prompts")),
-                    ("settings", t!("nav.settings")),
-                ] {
-                    sidebar = sidebar.child(action(title, session.section.get() == id, move || {
-                        session.section.set(id)
-                    }))
+                let compact = collapsed.get();
+                let toggle = nav_button(
+                    if compact {
+                        t!("nav.expand")
+                    } else {
+                        t!("nav.collapse")
+                    },
+                    if compact {
+                        Lucide::PanelLeftOpen
+                    } else {
+                        Lucide::PanelLeftClose
+                    },
+                    true,
+                    false,
+                    move || collapsed.set(!compact),
+                );
+                let mut header = view().items_center().gap_2();
+                if !compact {
+                    header = header
+                        .flex_row()
+                        .child(image(icon.clone()).w_10().h_10())
+                        .child(view().flex_1().child(heading("Pica")));
                 }
-                sidebar
+                let mut sidebar = view()
+                    .gap_1()
+                    .p_3()
+                    .child(header.child(toggle))
+                    .child(view().h_3());
+                if compact {
+                    sidebar = sidebar.items_center();
+                }
+                let current = match session.section.get() {
+                    "magpie" | "providers" => "sources",
+                    other => other,
+                };
+                for (id, title, glyph) in [
+                    ("model", t!("nav.models"), Lucide::Boxes),
+                    ("agents", t!("nav.agents"), Lucide::Bot),
+                    ("sources", t!("nav.sources"), Lucide::Database),
+                    ("skill", t!("nav.skills"), Lucide::Puzzle),
+                    ("mcp", "MCP".into(), Lucide::Plug),
+                    ("prompt", t!("nav.prompts"), Lucide::MessageSquare),
+                    ("settings", t!("nav.settings"), Lucide::Settings),
+                ] {
+                    if matches!(id, "skill" | "settings") {
+                        sidebar = sidebar.child(view().h_3());
+                    }
+                    sidebar = sidebar.child(nav_button(
+                        title,
+                        glyph,
+                        compact,
+                        current == id,
+                        move || session.navigate(id),
+                    ))
+                }
+                scroll().w(px(if compact { 68. } else { 224. })).child(
+                    sidebar
+                        .child(view().h_3())
+                        .child(nav_button(
+                            t!("app.hide"),
+                            Lucide::Minimize2,
+                            compact,
+                            false,
+                            || main_window().hide(),
+                        ))
+                        .child(nav_button(
+                            t!("app.quit"),
+                            Lucide::LogOut,
+                            compact,
+                            false,
+                            quit,
+                        )),
+                )
             });
             view()
                 .flex_1()
                 .flex_row()
                 .bg(|| theme().background)
                 .text_color(|| theme().foreground)
-                .child(
-                    scroll().w(px(224.)).child(
-                        view()
-                            .p_4()
-                            .gap_3()
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(image(icon).w_12().h_12())
-                                    .child(heading("Pica")),
-                            )
-                            .child(nav)
-                            .child(dynamic(move || {
-                                action(t!("app.hide"), false, || main_window().hide())
-                            }))
-                            .child(dynamic(move || action(t!("app.quit"), false, quit))),
-                    ),
-                )
+                .child(nav)
                 .child(
                     view()
                         .flex_1()
                         .p_6()
                         .gap_4()
-                        .child(
-                            view()
+                        .child(dynamic(move || {
+                            let title = if session.draft.get().is_some() {
+                                t!("editor.title")
+                            } else {
+                                match session.section.get() {
+                                    "model" => t!("models.title"),
+                                    "agents" => t!("nav.agents"),
+                                    "sources" => t!("nav.sources"),
+                                    "providers" => t!("nav.providers"),
+                                    "skill" => t!("nav.skills"),
+                                    "prompt" => t!("nav.prompts"),
+                                    "mcp" => t!("resource.mcp"),
+                                    "settings" => t!("prefs.title"),
+                                    _ => "Magpie".into(),
+                                }
+                            };
+                            let header = view()
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
                                 .gap_3()
-                                .child(text(move || session.status.get()).flex_1())
-                                .child(dynamic(move || {
-                                    action(t!("app.sync"), true, move || session.sync())
-                                })),
-                        )
+                                .child(heading(title))
+                                .child(
+                                    text(session.status.get()).text_sm().min_w(px(96.)).flex_1(),
+                                );
+                            if session.draft.get().is_none()
+                                && session
+                                    .data
+                                    .get()
+                                    .sources
+                                    .values()
+                                    .any(|source| source.kind == "magpie")
+                            {
+                                header.child(action(t!("app.sync"), false, move || session.sync()))
+                            } else {
+                                header
+                            }
+                        }))
                         .child(dynamic(move || {
                             if let Some(file) = session.draft.get() {
                                 return catalog::editor(session, file);
@@ -634,10 +776,9 @@ pub fn App() -> impl IntoElement {
                                             template.set(page.id)
                                         }
                                     });
-                                let mut form = view()
-                                    .gap_3()
-                                    .child(text(t!("provider.choose")))
-                                    .child(select);
+                                let mut form = view().gap_3().child(
+                                    toolbar().child(mark(template.get(), &[])).child(select),
+                                );
                                 if let Some(page) =
                                     templates.into_iter().find(|page| page.id == template.get())
                                 {
@@ -687,10 +828,14 @@ fn browse() -> Result<(), String> {
         Ok(String::new())
     })
     .map_err(|err| err.to_string())?;
-    let mut app =
-        nsh_testing::Headless::start(EngineConfig::new(root())).map_err(|err| err.to_string())?;
+    let mut config_ui = EngineConfig::new(root());
+    config_ui.viewport = nsh_core::Size::new(px(960.), px(720.));
+    let mut app = nsh_testing::Headless::start(config_ui).map_err(|err| err.to_string())?;
     app.wait_for("模型与提供商")?;
-    app.type_text("搜索模型、别名或提供商，空格分隔关键词", "demo-1399")?;
+    app.type_text("搜索模型、别名或提供商", "demo-1399")?;
+    app.wait_for("匹配 1 / 1400 个模型")?;
+    app.press("收起侧栏")?;
+    app.press("展开侧栏")?;
     app.wait_for("匹配 1 / 1400 个模型")?;
     app.press("配置 Agent")?;
     app.wait_for("预览配置")?;
@@ -710,18 +855,23 @@ fn browse() -> Result<(), String> {
         std::fs::read_to_string(&config).unwrap(),
         "model = 'before'\n"
     );
-    app.press("Magpie")?;
+    app.press("已保存来源")?;
+    app.press("连接 Magpie")?;
     app.wait_for("连接并同步")?;
     app.press("同步 MCP 服务器")?;
     app.press("同步技能和提示词")?;
     app.press("设置")?;
+    app.set_viewport(nsh_core::Size::new(px(390.), px(844.)))?;
     app.press("English")?;
     app.wait_for("Appearance")?;
     app.wait_for("Preferences saved")?;
+    app.wait_for("Check for updates")?;
+    app.set_viewport(nsh_core::Size::new(px(760.), px(640.)))?;
     app.press("Dark")?;
     app.press("System")?;
     app.press("简体中文")?;
     app.wait_for("主题")?;
+    app.press("已保存来源")?;
     app.press("添加提供商")?;
     app.wait_for("保存提供商")?;
     app.press("已保存来源")?;
@@ -730,7 +880,8 @@ fn browse() -> Result<(), String> {
     app.press("返回来源列表")?;
     app.press("移除")?;
     app.press("确认移除")?;
-    app.wait_for("暂无来源，请连接 Magpie 或添加提供商。")?;
+    app.wait_for_gone("确认移除", Duration::from_secs(5))?;
+    app.wait_for("连接 Magpie")?;
     app.press("模型")?;
     app.wait_for("模型与提供商")?;
     app.press("Agent 配置")?;

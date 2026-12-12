@@ -1,7 +1,63 @@
 use nsh_base::theme;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
+use nsh_icon_lucide::{Icon, Lucide};
 use nsh_longbridge as lb;
+
+pub fn nav_button(
+    label: String,
+    glyph: Icon,
+    compact: bool,
+    selected: bool,
+    run: impl Fn() + 'static,
+) -> AnyElement {
+    let mut symbol = view().child(nsh_icon::icon(glyph).size(px(18.)));
+    if !reduce_motion() && glyph != Lucide::LogOut {
+        symbol = symbol
+            .transition_transform()
+            .duration(if glyph == Lucide::Settings {
+                200.
+            } else {
+                140.
+            })
+            .ease_out()
+            .group_hover(move |style| match glyph {
+                Lucide::Settings => style.rotate(deg(30.)),
+                Lucide::PanelLeftOpen => style.translate_x(px(2.)),
+                Lucide::PanelLeftClose => style.translate_x(px(-2.)),
+                Lucide::MessageSquare => style.translate_y(px(-2.)),
+                Lucide::Minimize2 => style.scale(0.9),
+                Lucide::Puzzle => style.rotate(deg(-10.)),
+                _ => style.scale(1.08),
+            });
+    }
+    let button = lb::button()
+        .variant(lb::ButtonVariant::Ghost)
+        .selected(selected)
+        .accessibility_label(label.clone())
+        .on_press(move |_: &_| run());
+    let row = if compact {
+        button
+            .icon_only(true)
+            .tooltip(lb::tooltip().placement(Placement::Right).child(text(label)))
+            .child(symbol)
+    } else {
+        button.child(
+            view()
+                .flex_1()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(symbol)
+                .child(text(label)),
+        )
+    };
+    view().group().child(row).into_element()
+}
+
+pub fn toolbar() -> nsh_core::element::View {
+    view().flex_row().flex_wrap().items_center().gap_2()
+}
 
 pub fn picker(
     label: String,
@@ -85,7 +141,20 @@ pub fn mark(id: &str, bytes: &[u8]) -> AnyElement {
         "openai",
         "anthropic"
     ) {
-        image(ImageSrc::svg_markup(svg)).w_6().h_6().into_element()
+        let logo = image(ImageSrc::svg_markup(svg)).w_6().h_6();
+        if svg.contains("currentColor") {
+            view()
+                .w_6()
+                .h_6()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .bg(rgb(0xffffff))
+                .child(logo)
+                .into_element()
+        } else {
+            logo.into_element()
+        }
     } else {
         view()
             .w_6()
@@ -115,14 +184,19 @@ pub fn field(label: String, draft: Signal<String>, masked: bool) -> AnyElement {
     view()
         .gap_1()
         .child(text(label.clone()).text_sm())
-        .child(
-            lb::input()
-                .masked(masked)
-                .placeholder(label.clone())
-                .accessibility_label(label)
-                .value(move || Some(SharedString::from(draft.get())))
-                .on_change(move |value: &String| draft.set(value.clone())),
-        )
+        .child(input(label, draft, masked, false))
+        .into_element()
+}
+pub fn search_box(label: String, draft: Signal<String>) -> AnyElement {
+    input(label, draft, false, true)
+}
+fn input(label: String, draft: Signal<String>, masked: bool, hint: bool) -> AnyElement {
+    lb::input()
+        .masked(masked)
+        .placeholder(if hint { label.clone() } else { String::new() })
+        .accessibility_label(label)
+        .value(move || Some(SharedString::from(draft.get())))
+        .on_change(move |value: &String| draft.set(value.clone()))
         .into_element()
 }
 pub fn heading(label: impl Into<String>) -> AnyElement {
