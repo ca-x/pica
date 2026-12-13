@@ -37,15 +37,31 @@ Open **Providers → Add provider** and choose Magpie, a vendor preset or a cust
 
 For models only, select **Save provider**. For resources, select **Check sync support** first. Pica shows only the options available to your URL and key. Enable MCP servers or skills and prompts, then save. This also works with custom providers that implement Magpie's resource endpoints.
 
-![Filter models by source, provider and keyword](docs/screenshots/models.en.png)
+| Connect a provider and choose what to sync | Search models and pin favorites |
+| --- | --- |
+| ![Magpie sync options](docs/screenshots/provider.en.png) | ![Model catalog](docs/screenshots/models.en.png) |
 
 1. In **Models**, search by model name, alias or provider. For a large catalog, pick a source first. Mark frequent choices as favorites.
 2. Select **Configure agent** next to the model and choose your agent. Codex needs a Responses endpoint. To verify that a model can reply, select **Test** and confirm the protocol. This sends one short request and may incur charges.
 3. Select **Preview**, check the model and endpoint, then select **Validate and save**. In VS Code, JetBrains Copilot, WorkBuddy and ZCode, select the new model in the app as well.
 
-| Choose a model for Claude Code | Add a custom provider |
+| Choose a model for Codex | Review the configuration with a placeholder key |
 | --- | --- |
-| ![Claude Code configuration](docs/screenshots/agent.en.png) | ![Provider form in dark mode](docs/screenshots/provider.en.png) |
+| ![Select GPT-5.4](docs/screenshots/agent.en.png) | ![Codex configuration preview](docs/screenshots/preview.en.png) |
+
+## Find and assign skills
+
+In **Skills**, search skills.sh by keyword or enter `owner/repo` or a public GitHub or GitLab repository URL. **Add to library** downloads the skill without changing any agent. Check the source and contents before assigning it.
+
+![Find Rust skills online](docs/screenshots/find.en.png)
+
+1. Click **Select**. Mark individual skills, a source or all matching results. Choose **By agent** in the bottom bar, check the targets, click **Enable** and confirm.
+2. Click an agent icon to enable or disable a single skill. **All** targets agents with detected configuration directories. Pica writes to shared directories once. Disabling only removes unmodified copies managed by Pica.
+3. In **Settings**, choose **Copy** (default) or **Symbolic link**. Links to the same version share edits. The setting applies to new installs and updates. Windows may require Developer Mode for links.
+
+| Choose skills and agents | Check assignments and update skills |
+| --- | --- |
+| ![Select multiple agents](docs/screenshots/batch.en.png) | ![Skill library with agent icons](docs/screenshots/skills.en.png) |
 
 ## Manage settings and sync
 
@@ -57,13 +73,21 @@ For models only, select **Save provider**. For resources, select **Check sync su
 
 ## Use the terminal
 
-Run `pica` to open the interactive menu. To connect to Magpie with commands, replace the example URL with your server address and enter your key at the prompt. `remote` is the name you give this source.
+Run `pica` in a terminal. Use `1` through `6` or `Tab` to switch tabs, `↑` `↓` or `j` `k` to move, `/` to search and `Enter` to select. Press `Esc` to go back, `?` for shortcuts or `q` to quit.
+
+![Terminal model browser and keyboard shortcuts](docs/screenshots/tui.en.png)
+
+Press `n` to add a provider, `s` to sync or `f` to favorite a model. On tab `2`, select an agent or press `e` to edit its configuration. To assign a batch, use Space to mark skills on tab `4` and agents on tab `2`. Press `b` to review, `y` to confirm or `x` to clear. Without marked agents, Pica uses the current target.
+
+To connect to Magpie with commands, replace the example URL with your server address and enter your key at the prompt. `remote` is the name you give this source.
 
 ```sh
 pica add remote https://magpie.example.org
 pica probe remote
 pica sync
 pica search 'deepseek flash' --source remote --limit 20
+pica find-skills rust
+pica install-skill apollographql/skills rust-best-practices
 ```
 
 | Task | Command |

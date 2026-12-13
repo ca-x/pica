@@ -132,37 +132,66 @@ pub fn page(session: Session) -> AnyElement {
             session.change(Preferences { theme, ..prefs })
         }))
     }
-    view()
+    scroll()
         .flex_1()
-        .gap_4()
-        .child(text(t!("prefs.language")))
         .child(
-            toolbar()
-                .child(action("简体中文", !prefs.english, move || {
-                    session.change(Preferences {
-                        english: false,
-                        ..prefs
-                    })
+            view()
+                .gap_2()
+                .child(text(t!("prefs.language")))
+                .child(
+                    toolbar()
+                        .child(action("简体中文", !prefs.english, move || {
+                            session.change(Preferences {
+                                english: false,
+                                ..prefs
+                            })
+                        }))
+                        .child(action("English", prefs.english, move || {
+                            session.change(Preferences {
+                                english: true,
+                                ..prefs
+                            })
+                        })),
+                )
+                .child(text(t!("prefs.theme")))
+                .child(modes)
+                .child(text(t!("skills.mode")))
+                .child(
+                    toolbar()
+                        .child(action(t!("skills.copy"), !prefs.link_skills, move || {
+                            session.change(Preferences {
+                                link_skills: false,
+                                ..prefs
+                            })
+                        }))
+                        .child(action(t!("skills.link"), prefs.link_skills, move || {
+                            session.change(Preferences {
+                                link_skills: true,
+                                ..prefs
+                            })
+                        })),
+                )
+                .child(dynamic(move || {
+                    if prefs.link_skills {
+                        text(t!("skills.modeHint"))
+                            .text_sm()
+                            .text_color(|| theme().muted_foreground)
+                            .into_element()
+                    } else {
+                        view().into_element()
+                    }
                 }))
-                .child(action("English", prefs.english, move || {
-                    session.change(Preferences {
-                        english: true,
-                        ..prefs
-                    })
-                })),
-        )
-        .child(text(t!("prefs.theme")))
-        .child(modes)
-        .child(text(t!("prefs.close")))
-        .child(closing)
-        .child(
-            toolbar()
-                .child(action(t!("prefs.launch"), false, move || {
-                    session.run(launch)
-                }))
-                .child(action(t!("prefs.update"), false, move || {
-                    session.update(false)
-                })),
+                .child(text(t!("prefs.close")))
+                .child(closing)
+                .child(
+                    toolbar()
+                        .child(action(t!("prefs.launch"), false, move || {
+                            session.run(launch)
+                        }))
+                        .child(action(t!("prefs.update"), false, move || {
+                            session.update(false)
+                        })),
+                ),
         )
         .into_element()
 }

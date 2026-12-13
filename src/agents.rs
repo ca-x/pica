@@ -13,6 +13,9 @@ pub struct Agent {
     pub skills: bool,
 }
 impl Agent {
+    pub fn skill_dir(self) -> Result<&'static str> {
+        crate::apply::folder(self.id)
+    }
     pub fn mcp_path(self, root: &Path) -> Result<PathBuf> {
         ensure!(!self.mcp.is_empty(), "未适配此 Agent 的 MCP 自动写入");
         let separate = self.files.len() > 1 && !matches!(self.mcp, "codex" | "remote" | "gemini");

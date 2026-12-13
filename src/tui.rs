@@ -1,0 +1,699 @@
+use anyhow::{Context, Result, ensure};
+use crossterm::event::{self, Event, KeyCode::*, KeyEventKind, KeyModifiers};
+use pica::{Assignment, SkillBatch, Store, agents, search};
+use ratatui::{
+    prelude::*,
+    widgets::{Block, Paragraph, Tabs, Wrap},
+};
+use std::{path::Path, process::Command, time::Duration};
+
+const PAGES: [&str; 6] = ["model", "agent", "provider", "skill", "mcp", "prompt"];
+
+impl App<'_> {
+    fn hint(&self) -> &'static str {
+        match PAGES[self.page] {
+            "agent" => self.tr(
+                "Enter 设为目标    e 编辑配置    Space 勾选批量目标    b 分配",
+                "Enter Target    e Edit config    Space Mark agent    b Assign batch",
+            ),
+            "provider" => self.tr(
+                "n 添加提供商    s 刷新    d 移除    Enter 地址",
+                "n Add provider    s Refresh    d Remove    Enter Endpoint",
+            ),
+            "model" => self.tr(
+                "Enter 配置模型    a 选择 Agent    f 收藏    F 只看收藏    s 同步",
+                "Enter Configure    a Agent    f Favorite    F Favorites only    s Sync",
+            ),
+            "skill" => self.tr(
+                "Space 勾选    2 选 Agent    b 批量分配    Enter 安装或更新    d 移除",
+                "Space Mark    2 Agents    b Assign batch    Enter Install/update    d Remove",
+            ),
+            "mcp" => self.tr(
+                "Enter 分配    d 移除    a 选择 Agent",
+                "Enter Assign    d Remove    a Choose agent",
+            ),
+            _ => self.tr(
+                "Enter 追加到指令文件    a 选择 Agent",
+                "Enter Append to instructions    a Choose agent",
+            ),
+        }
+    }
+    fn draw(&self, frame: &mut Frame) {
+        let area = frame.area();
+        if area.width < 40 || area.height < 10 {
+            frame.render_widget(
+                Paragraph::new(self.tr("请放大终端 · q 退出", "Resize terminal · q Quit")),
+                area,
+            );
+            return;
+        }
+        let [title, tabs, filter, list, hint, footer] = Layout::vertical([
+            Constraint::Length(2),
+            Constraint::Length(2),
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(2),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        let mut header = vec![
+            "  Pica  ".black().on_cyan().bold(),
+            format!("   Agent  {}", self.agent).bold(),
+        ];
+        if !self.batch.skills.is_empty() || !self.batch.targets.is_empty() {
+            header.push(
+                format!(
+                    "     {} {}  ·  Agent {}    x {}",
+                    self.tr("技能", "Skills"),
+                    self.batch.skills.len(),
+                    self.batch.targets.len(),
+                    self.tr("清空", "Clear")
+                )
+                .yellow(),
+            );
+        }
+        frame.render_widget(Line::from(header), title);
+        let labels = if self.english {
+            ["Models", "Agents", "Providers", "Skills", "MCP", "Prompts"]
+        } else {
+            ["模型", "Agent", "提供商", "技能", "MCP", "提示词"]
+        };
+        let names = labels
+            .iter()
+            .enumerate()
+            .map(|(idx, name)| format!("{} {name}", idx + 1));
+        frame.render_widget(
+            Tabs::new(names)
+                .select(self.page)
+                .divider(" ")
+                .highlight_style(Style::new().cyan().bold().underlined()),
+            tabs,
+        );
+        let query = if self.query.is_empty() && !self.typing {
+            self.tr("搜索", "Search")
+        } else {
+            &self.query
+        };
+        let star = if self.stars && self.page == 0 {
+            "★ "
+        } else {
+            ""
+        };
+        frame.render_widget(
+            Line::from(vec![
+                format!(
+                    "  {star}{} / {}    ",
+                    (self.index + 1).min(self.rows.len()),
+                    self.rows.len()
+                )
+                .cyan(),
+                format!("/ {query}{}", if self.typing { "▏" } else { "" }).bold(),
+            ]),
+            filter,
+        );
+        let panel = Block::bordered().border_style(Style::new().dark_gray());
+        let inside = panel.inner(list);
+        frame.render_widget(panel, list);
+        let height = inside.height as usize;
+        let start = self
+            .index
+            .saturating_sub(height / 2)
+            .min(self.rows.len().saturating_sub(height));
+        let kind = PAGES[self.page];
+        for (pos, (name, id, detail)) in self.rows.iter().skip(start).take(height).enumerate() {
+            let active = start + pos == self.index;
+            let key = (name.clone(), id.clone());
+            let mark = match kind {
+                "model" if self.store.favorites.contains(&key) => " ★ ",
+                "skill" if self.batch.skills.contains(&key) => "[x]",
+                "agent" if self.batch.targets.contains(id) => "[x]",
+                "skill" | "agent" => "[ ]",
+                _ => "   ",
+            };
+            let row = Rect::new(inside.x, inside.y + pos as u16, inside.width, 1);
+            let style = if active {
+                Style::new().black().on_cyan().bold()
+            } else {
+                Style::default()
+            };
+            let [item, provider, extra] = Layout::horizontal([
+                Constraint::Percentage(53),
+                Constraint::Percentage(20),
+                Constraint::Percentage(27),
+            ])
+            .areas(row);
+            let meta = if active && matches!(kind, "skill" | "mcp") {
+                match self
+                    .store
+                    .source(name)
+                    .context("Missing source")
+                    .and_then(|source| source.assignment(self.root, self.agent, kind, id))
+                {
+                    Ok(Assignment::Available) => self.tr("未分配", "Available"),
+                    Ok(Assignment::Assigned) => self.tr("已分配", "Assigned"),
+                    Ok(Assignment::Local) => self.tr("本地副本", "Local copy"),
+                    Ok(Assignment::UpdateAvailable) => self.tr("可更新", "Update available"),
+                    Err(_) => self.tr("不可用", "Unavailable"),
+                }
+            } else {
+                detail
+            };
+            let pointer = if active { "›" } else { " " };
+            frame.render_widget(
+                Paragraph::new(format!("{pointer}{mark}  {id}")).style(style),
+                item,
+            );
+            frame.render_widget(
+                Paragraph::new(if kind == "provider" { "" } else { name }).style(if active {
+                    style
+                } else {
+                    style.cyan()
+                }),
+                provider,
+            );
+            frame.render_widget(Paragraph::new(meta).style(style), extra);
+        }
+        if self.rows.is_empty() {
+            frame.render_widget(
+                Paragraph::new(if self.store.sources.is_empty() {
+                    self.tr(" n 添加提供商", " n Add provider")
+                } else {
+                    self.tr(" 没有匹配项", " No results")
+                }),
+                inside,
+            );
+        }
+        frame.render_widget(
+            Paragraph::new(format!("  {}", self.hint()))
+                .cyan()
+                .wrap(Wrap { trim: false }),
+            hint,
+        );
+        frame.render_widget(
+            Paragraph::new(self.tr(
+                "  ↑↓ 选择    Tab 切换    / 搜索    Esc 返回    ? 快捷键    q 退出",
+                "  ↑↓ Move    Tab Switch    / Search    Esc Back    ? Help    q Quit",
+            ))
+            .bold(),
+            footer,
+        );
+        if self.help || !self.message.is_empty() || self.worker.is_some() {
+            let message = if self.help {
+                format!("{}\n\n{}\n\n{}",self.hint(),self.tr("1–6 切换页面 · j/k 上下 · PgUp/PgDn 翻页 · Home/End 首尾\n/ 输入关键词，Enter 保留筛选，Esc 清空 · r 重载 · n 添加提供商","1–6 Tabs · j/k Move · PgUp/PgDn Page · Home/End Jump\n/ Search · Enter Keep filter · Esc Clear · r Reload · n Add provider"),self.tr("在技能和 Agent 页按空格多选，b 核对并分配，x 清空。\n未勾选 Agent 时使用当前目标。","Space marks skills and agents. Press b to review, x to clear.\nWithout marked agents, the current target is used."))
+            } else if self.worker.is_some() {
+                self.tr("同步中…", "Syncing…").into()
+            } else {
+                self.message.clone()
+            };
+            let bottom = if self.pending.is_some() {
+                self.tr(" y 确认 · n 取消 ", " y Confirm · n Cancel ")
+            } else {
+                " Esc "
+            };
+            let popup = area.inner(Margin::new(3, 2));
+            frame.render_widget(ratatui::widgets::Clear, popup);
+            frame.render_widget(
+                Paragraph::new(message)
+                    .block(Block::bordered().title_bottom(bottom).cyan())
+                    .wrap(Wrap { trim: true }),
+                popup,
+            );
+        }
+    }
+    fn external(&self, add: bool) -> Result<()> {
+        let mut command = Command::new(std::env::current_exe()?);
+        if add {
+            let name = super::ask(self.tr("名称", "Name"))?;
+            let kind = super::ask("magpie / openai / chat / anthropic / gemini")?;
+            command.args(["add", "--kind", &kind, "--", &name]);
+        } else {
+            command.args(["edit", &self.selected()?.1]);
+        }
+        ensure!(
+            command.status()?.success(),
+            self.tr("操作未完成", "Operation failed")
+        );
+        Ok(())
+    }
+    fn events(&mut self, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
+        loop {
+            let height = terminal
+                .draw(|frame| self.draw(frame))?
+                .area
+                .height
+                .saturating_sub(10)
+                .max(1);
+            if let Some(worker) = self.worker.as_ref() {
+                if worker.is_finished() {
+                    let result = self
+                        .worker
+                        .take()
+                        .unwrap()
+                        .join()
+                        .map_err(|_| anyhow::anyhow!("Sync interrupted"))?;
+                    self.message = match result {
+                        Ok(message) => {
+                            self.reload()?;
+                            message
+                        }
+                        Err(error) => error.to_string(),
+                    };
+                } else if event::poll(Duration::from_millis(150))? {
+                    event::read()?;
+                }
+                continue;
+            }
+            let Event::Key(key) = event::read()? else {
+                continue;
+            };
+            if key.kind == KeyEventKind::Release {
+                continue;
+            }
+            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == Char('c') {
+                break;
+            }
+            let add = key.code == Char('n');
+            if !self.typing
+                && self.pending.is_none()
+                && !self.help
+                && (add || self.page == 1 && key.code == Char('e'))
+            {
+                ratatui::try_restore()?;
+                let result = self.external(add);
+                crossterm::terminal::enable_raw_mode()?;
+                crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen)?;
+                terminal.clear()?;
+                self.reload()?;
+                self.message = match result {
+                    Ok(()) => self.tr("已保存", "Saved").into(),
+                    Err(error) => error.to_string(),
+                };
+                continue;
+            }
+            match self.key(key.code, height.into()) {
+                Ok(false) => break,
+                Ok(true) => (),
+                Err(error) => self.message = error.to_string(),
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn run(root: &Path, english: bool) -> Result<()> {
+    let mut app = App::new(root, english)?;
+    let mut terminal = ratatui::try_init()?;
+    let result = app.events(&mut terminal);
+    ratatui::try_restore()?;
+    result
+}
+
+#[test]
+fn keyboard_search_cancel_confirm_and_resize() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    Store::change(root, |store| {
+        let mut source = pica::Source::default();
+        source
+            .skills
+            .insert("review".into(), [("SKILL.md".into(), "aGk=".into())].into());
+        store.library.insert("owner/repo".into(), source);
+        Ok(String::new())
+    })?;
+    let mut app = App::new(root, true)?;
+    for key in [
+        Char('4'),
+        Char('/'),
+        Char('r'),
+        Char('e'),
+        Enter,
+        Char(' '),
+        Char('b'),
+        Esc,
+    ] {
+        app.key(key, 12)?;
+    }
+    assert!(app.batch.targets.is_empty());
+    assert!(!root.join(".codex").exists());
+    for key in [Char('2'), Char(' '), Down, Char(' '), Char('b'), Char('y')] {
+        app.key(key, 12)?;
+    }
+    for agent in ["codex", "claude"] {
+        assert_eq!(pica::local(root, agent)?, ["review"]);
+    }
+    for (width, height) in [(1, 1), (40, 10), (96, 30)] {
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(width, height))?;
+        terminal.draw(|frame| app.draw(frame))?;
+    }
+    Ok(())
+}
+type Row = (String, String, String);
+
+enum Pending {
+    Files(Vec<agents::Change>),
+    Skill(&'static str),
+    Remove,
+    Batch(SkillBatch),
+}
+
+struct App<'home> {
+    root: &'home Path,
+    english: bool,
+    store: Store,
+    models: Vec<search::Model>,
+    page: usize,
+    agent: &'static str,
+    query: String,
+    typing: bool,
+    stars: bool,
+    rows: Vec<Row>,
+    index: usize,
+    batch: SkillBatch,
+    message: String,
+    pending: Option<Pending>,
+    help: bool,
+    worker: Option<std::thread::JoinHandle<Result<String>>>,
+}
+
+impl<'home> App<'home> {
+    fn new(root: &'home Path, english: bool) -> Result<Self> {
+        agents::all()?;
+        let mut app = Self {
+            root,
+            english,
+            store: Store::default(),
+            models: vec![],
+            page: 0,
+            agent: "codex",
+            query: String::new(),
+            typing: false,
+            stars: false,
+            rows: vec![],
+            index: 0,
+            batch: SkillBatch::default(),
+            message: String::new(),
+            pending: None,
+            help: false,
+            worker: None,
+        };
+        app.reload()?;
+        if app.store.sources.is_empty() {
+            app.switch(2);
+        }
+        Ok(app)
+    }
+    fn tr(&self, zh: &'static str, en: &'static str) -> &'static str {
+        if self.english { en } else { zh }
+    }
+    fn reload(&mut self) -> Result<()> {
+        self.store = Store::load(self.root)?;
+        self.models = search::index(&self.store);
+        self.filter();
+        Ok(())
+    }
+    fn switch(&mut self, page: usize) {
+        self.page = page % PAGES.len();
+        self.query.clear();
+        self.index = 0;
+        self.filter();
+    }
+    fn filter(&mut self) {
+        self.rows.clear();
+        let query = self.query.to_lowercase();
+        let matches = |label: &str| {
+            query
+                .split_whitespace()
+                .all(|word| label.to_lowercase().contains(word))
+        };
+        match PAGES[self.page] {
+            "model" => {
+                for idx in search::find(&self.models, &query, "", "") {
+                    let model = &self.models[idx];
+                    if !self.stars || model.favorite {
+                        self.rows.push((
+                            model.source.clone(),
+                            model.id.clone(),
+                            model.vendor.clone(),
+                        ));
+                    }
+                }
+            }
+            "agent" => {
+                for plugin in agents::all().unwrap_or_default() {
+                    if matches(&format!("{} {}", plugin.title, plugin.id)) {
+                        self.rows
+                            .push((String::new(), plugin.id.into(), plugin.title.into()));
+                    }
+                }
+            }
+            kind => {
+                for (name, source) in self
+                    .store
+                    .sources
+                    .iter()
+                    .chain(self.store.library.iter().filter(|_| kind == "skill"))
+                {
+                    if kind == "provider" {
+                        if matches(name) {
+                            self.rows.push((
+                                name.clone(),
+                                name.clone(),
+                                format!("{} · {}", source.kind, source.models.len()),
+                            ));
+                        }
+                        continue;
+                    }
+                    let names: Box<dyn Iterator<Item = &String> + '_> = match kind {
+                        "skill" => Box::new(source.skills.keys()),
+                        "mcp" => Box::new(source.mcp.keys()),
+                        _ => Box::new(source.prompts.keys()),
+                    };
+                    for id in names.filter(|id| matches(&format!("{name} {id}"))) {
+                        self.rows.push((name.clone(), id.clone(), String::new()));
+                    }
+                }
+            }
+        }
+        self.index = self.index.min(self.rows.len().saturating_sub(1));
+    }
+    fn selected(&self) -> Result<Row> {
+        self.rows
+            .get(self.index)
+            .cloned()
+            .context(self.tr("没有选中项", "Nothing selected"))
+    }
+    fn plan(&mut self, remove: bool) -> Result<()> {
+        let (source, id, _) = self.selected()?;
+        let mut kind = PAGES[self.page];
+        if kind == "agent" {
+            self.agent = agents::get(&id)?.id;
+            self.switch(0);
+            return Ok(());
+        }
+        let provider = self.store.source(&source).context("Missing source")?;
+        let mut detail = String::new();
+        let action = match kind {
+            "provider" => {
+                if !remove {
+                    self.message = format!("{} · {}", provider.url, provider.kind);
+                    return Ok(());
+                }
+                self.message = format!("{} {source}?", self.tr("移除提供商", "Remove provider"));
+                self.pending = Some(Pending::Remove);
+                return Ok(());
+            }
+            "skill" => {
+                kind = match (
+                    provider.assignment(self.root, self.agent, kind, &id)?,
+                    remove,
+                ) {
+                    (Assignment::Available, false) => "skill",
+                    (Assignment::UpdateAvailable, false) => "update-skill",
+                    (Assignment::Assigned | Assignment::UpdateAvailable, true) => "remove-skill",
+                    (Assignment::Local, _) => {
+                        anyhow::bail!(self.tr("保留本地副本", "Local copy protected"))
+                    }
+                    _ => anyhow::bail!(self.tr("无需更改", "No change needed")),
+                };
+                Pending::Skill(kind)
+            }
+            _ => {
+                if remove {
+                    kind = "remove-mcp";
+                }
+                let files = provider.changes(self.root, self.agent, kind, &id)?;
+                if kind == "model" {
+                    detail = agents::get(self.agent)?.model_endpoint(provider)?;
+                }
+                for (path, _, _) in &files {
+                    detail.push_str(&format!("\n{}", path.display()));
+                }
+                Pending::Files(files)
+            }
+        };
+        self.message = format!("{kind} · {source}/{id} → {}\n{detail}", self.agent);
+        self.pending = Some(action);
+        Ok(())
+    }
+    fn confirm(&mut self, action: Pending) -> Result<()> {
+        let done = self.tr("已保存", "Saved");
+        self.message = match action {
+            Pending::Batch(batch) => {
+                let report = batch.install(self.root, &self.store, self.english)?;
+                self.batch = SkillBatch::default();
+                report
+            }
+            Pending::Files(files) => {
+                agents::save_all(&files)?;
+                done.into()
+            }
+            Pending::Skill(kind) => {
+                let (name, id, _) = self.selected()?;
+                self.store
+                    .source(&name)
+                    .context("Missing source")?
+                    .apply(self.root, self.agent, kind, &id)?;
+                done.into()
+            }
+            Pending::Remove => {
+                let (name, _, _) = self.selected()?;
+                Store::change(self.root, |store| store.remove(&name))?;
+                self.reload()?;
+                done.into()
+            }
+        };
+        Ok(())
+    }
+    fn key(&mut self, key: event::KeyCode, height: usize) -> Result<bool> {
+        if self.help {
+            self.help = false;
+            return Ok(true);
+        }
+        if self.pending.is_some() {
+            if matches!(key, Char('y') | Char('n') | Esc) {
+                self.message.clear();
+                if let Some(action) = self.pending.take()
+                    && key == Char('y')
+                {
+                    self.confirm(action)?;
+                }
+            }
+            return Ok(true);
+        }
+        if self.typing {
+            match key {
+                Char(ch) => self.query.push(ch),
+                Backspace => {
+                    self.query.pop();
+                }
+                Esc => {
+                    self.query.clear();
+                    self.typing = false;
+                }
+                Enter => {
+                    self.typing = false;
+                    return Ok(true);
+                }
+                _ => return Ok(true),
+            }
+            self.index = 0;
+            self.filter();
+            return Ok(true);
+        }
+        self.message.clear();
+        let last = self.rows.len().saturating_sub(1);
+        let kind = PAGES[self.page];
+        match key {
+            Char('q') => return Ok(false),
+            Char('?') => self.help = true,
+            Char('/') => self.typing = true,
+            Esc => {
+                self.query.clear();
+                self.filter();
+            }
+            Char('1'..='6') => {
+                if let Char(digit) = key {
+                    self.switch(digit as usize - '1' as usize);
+                }
+            }
+            Char('a') => self.switch(1),
+            Tab | Right => self.switch(self.page + 1),
+            BackTab | Left => self.switch(self.page + 5),
+            Up | Char('k') => self.index = self.index.saturating_sub(1),
+            Down | Char('j') => self.index = (self.index + 1).min(last),
+            Home => self.index = 0,
+            End => self.index = last,
+            PageDown => self.index = (self.index + height).min(last),
+            PageUp => self.index = self.index.saturating_sub(height),
+            Char('F') if kind == "model" => {
+                self.stars = !self.stars;
+                self.index = 0;
+                self.filter();
+            }
+            Char('f') if kind == "model" => {
+                let row = self.selected()?;
+                Store::change(self.root, |store| {
+                    store.favorite(
+                        &row.0,
+                        &row.1,
+                        !store.favorites.contains(&(row.0.clone(), row.1.clone())),
+                    )
+                })?;
+                self.reload()?;
+                if let Some(index) = self.rows.iter().position(|item| item == &row) {
+                    self.index = index;
+                }
+            }
+            Char(' ') if matches!(kind, "agent" | "skill") => {
+                let (name, id, _) = self.selected()?;
+                if kind == "agent" {
+                    ensure!(
+                        agents::get(&id)?.skills,
+                        self.tr("不支持技能", "Skills not supported")
+                    );
+                    if !self.batch.targets.remove(&id) {
+                        self.batch.targets.insert(id);
+                    }
+                } else if !self.batch.skills.remove(&(name.clone(), id.clone())) {
+                    self.batch.skills.insert((name, id));
+                }
+            }
+            Char('x') => self.batch = SkillBatch::default(),
+            Char('b') => {
+                ensure!(
+                    !self.batch.skills.is_empty(),
+                    self.tr("请在技能页按空格勾选", "Mark skills with Space on tab 4")
+                );
+                let mut batch = self.batch.clone();
+                if batch.targets.is_empty() {
+                    batch.targets.insert(self.agent.into());
+                }
+                self.message = format!(
+                    "{}\n{}",
+                    self.tr("仅安装未分配的技能", "Install missing skills only"),
+                    batch.summary()
+                );
+                self.pending = Some(Pending::Batch(batch));
+            }
+            Char('d') if matches!(kind, "provider" | "skill" | "mcp") => self.plan(true)?,
+            Enter => self.plan(false)?,
+            Char('r') => self.reload()?,
+            Char('s') => {
+                let root = self.root.to_owned();
+                let name = if kind == "provider" {
+                    Some(self.selected()?.0)
+                } else {
+                    None
+                };
+                self.worker = Some(std::thread::spawn(move || {
+                    Store::change(&root, |store| match name {
+                        Some(name) => store.refresh_source(&name),
+                        None => store.sync(),
+                    })
+                }));
+            }
+            _ => (),
+        }
+        Ok(true)
+    }
+}

@@ -1,6 +1,80 @@
 use pica::{Source, Store, plugins};
 
 #[test]
+fn batch_deduplicates_shared_directories_and_protects_edits() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut source = Source::default();
+    for id in ["review", "docs"] {
+        source
+            .skills
+            .insert(id.into(), [("SKILL.md".into(), "aGk=".into())].into());
+    }
+    let mut store = Store::default();
+    store.sources.insert("remote".into(), source);
+    let batch = pica::SkillBatch {
+        targets: ["codex".into(), "goose".into(), "bub".into()].into(),
+        skills: [
+            ("remote".into(), "docs".into()),
+            ("remote".into(), "review".into()),
+        ]
+        .into(),
+    };
+    let local = root.join(".codex/skills/docs");
+    fs::create_dir_all(&local)?;
+    fs::write(local.join("SKILL.md"), "local")?;
+    assert_eq!(
+        batch.install(root, &store, true)?,
+        "Installed 3 · Kept 1 · Failed 0"
+    );
+    let edited = root.join(".agents/skills/review/SKILL.md");
+    fs::write(&edited, "edited")?;
+    assert_eq!(
+        batch.apply(root, &store, true, true)?,
+        "Removed 2 · Kept 2 · Failed 0"
+    );
+    assert_eq!(fs::read_to_string(edited)?, "edited");
+    assert_eq!(fs::read_to_string(local.join("SKILL.md"))?, "local");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn links_share_only_the_same_revision_and_preserve_foreign_links() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    pica::Preferences {
+        link_skills: true,
+        ..Default::default()
+    }
+    .save(root)?;
+    let mut source = Source::default();
+    source
+        .skills
+        .insert("docs".into(), [("SKILL.md".into(), "aGk=".into())].into());
+    for agent in ["codex", "claude"] {
+        source.apply(root, agent, "skill", "docs")?;
+    }
+    let codex = root.join(".codex/skills/docs");
+    let claude = root.join(".claude/skills/docs");
+    assert_eq!(fs::read_link(&codex)?, fs::read_link(&claude)?);
+    source
+        .skills
+        .get_mut("docs")
+        .unwrap()
+        .insert("SKILL.md".into(), "bmV3".into());
+    source.apply(root, "codex", "update-skill", "docs")?;
+    assert_eq!(fs::read_to_string(codex.join("SKILL.md"))?, "new");
+    assert_eq!(fs::read_to_string(claude.join("SKILL.md"))?, "hi");
+    source.apply(root, "codex", "remove-skill", "docs")?;
+    assert!(!codex.is_symlink());
+    std::os::unix::fs::symlink(&claude, &codex)?;
+    assert!(source.apply(root, "codex", "skill", "docs").is_err());
+    assert!(source.apply(root, "codex", "remove-skill", "docs").is_err());
+    Ok(())
+}
+
+#[test]
 fn shared_skills_only_update_unmodified_managed_directories() -> anyhow::Result<()> {
     use pica::Assignment;
     let temp = tempfile::tempdir()?;

@@ -202,9 +202,20 @@ pub fn heading(label: impl Into<String>) -> AnyElement {
     text(label.into()).text_size(px(22.)).into_element()
 }
 pub fn toggle(label: String, enabled: Signal<bool>) -> AnyElement {
+    checkbox(
+        label,
+        move || enabled.get(),
+        move |value| enabled.set(value),
+    )
+}
+pub fn checkbox(
+    label: String,
+    checked: impl Fn() -> bool + 'static,
+    change: impl Fn(bool) + 'static,
+) -> AnyElement {
     lb::checkbox()
-        .checked(move || enabled.get())
-        .on_change(move |value: &bool| enabled.set(*value))
+        .checked(checked)
+        .on_change(move |value: &bool| change(*value))
         .child(text(label))
         .into_element()
 }

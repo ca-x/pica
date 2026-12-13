@@ -1,4 +1,8 @@
 {
+  "skills.forget":"从资源库移除", "skills.forgetHint":"Agent 中安装的文件会保留。如需一并移除，请先关闭分配。",
+  "skills.mode":"技能安装方式", "skills.copy":"复制", "skills.link":"软链接", "skills.modeHint":"仅影响新安装和更新的技能。链接到同一版本的 Agent 共享文件修改。",
+  "skills.find":"查找技能", "skills.input":"关键词、owner/repo 或 GitHub、GitLab 仓库地址", "skills.add":"加入资源库", "skills.refresh":"刷新库中版本", "skills.close":"收起结果", "skills.none":"未找到技能", "skills.local":"本地技能", "skills.select":"选择", "skills.done":"完成", "skills.all":"全部", "skills.targets":"按 Agent", "skills.on":"全部启用", "skills.off":"全部关闭", "skills.remove":"移除分配", "skills.protect":"只移除 Pica 管理的技能，保留本地修改。", "skills.count":"已选 %{count} 个", "skills.sort":"按来源", "skills.agent":"全部 Agent", "skills.target":"选择 Agent", "skills.enable":"启用", "skills.disable":"关闭", "skills.inLibrary":"已入库", "skills.trust":"分配前请核对来源，只安装可信技能。",
+  "batch.target":"添加其他 Agent", "batch.clear":"清空选择", "batch.keep":"只安装缺少的技能，保留所有已有副本。", "batch.assign":"分配 %{skills} 个技能给 %{agents} 个 Agent",
   "option.review_model":"审查模型", "option.verbosity":"回答详细程度", "option.approval":"审批策略", "option.sandbox":"沙箱模式",
   "option.vision":"视觉模型", "option.compression":"压缩模型", "option.approval_model":"审批模型", "option.mcp_model":"MCP 模型", "option.title_generation":"标题模型", "option.memory_query_rewrite":"记忆查询改写模型", "option.tts_audio_tags":"语音标签模型", "option.voice_chat":"语音对话模型", "option.triage_specifier":"分诊模型", "option.kanban_decomposer":"看板任务拆分模型", "option.profile_describer":"档案摘要模型", "option.curator":"整理模型", "option.group_router":"群组路由模型",
   "option.slow":"深度模型", "option.plan":"计划模型", "option.commit":"提交说明模型", "option.tiny":"微型模型", "option.memory":"记忆模型", "option.advisor_review":"顾问审查时机", "option.advisor_wait":"顾问等待策略", "option.advisor_wake":"唤醒顾问的严重程度",

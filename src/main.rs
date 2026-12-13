@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use pica::{Store, home, local, plugins, valid};
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
+mod tui;
 
 fn args(english: bool) -> Args {
     if !english {
@@ -9,6 +10,14 @@ fn args(english: bool) -> Args {
     }
     let mut command = Args::command().about("Pica · Direct Magpie access without a local proxy");
     for (id, description) in [
+        (
+            "find-skills",
+            "Search skills.sh or a GitHub/GitLab repository",
+        ),
+        (
+            "install-skill",
+            "Import a repository skill into the library",
+        ),
         ("search", "Search models by multiple keywords"),
         ("agents", "Show agent capabilities and configuration paths"),
         ("providers", "List API templates and default endpoints"),
@@ -66,6 +75,10 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    #[command(about = "按关键词或仓库查找技能")]
+    FindSkills { query: String },
+    #[command(about = "将仓库中的技能加入资源库")]
+    InstallSkill { source: String, id: String },
     #[command(about = "搜索模型，可组合多个关键词")]
     Search {
         #[arg(long)]
@@ -191,6 +204,9 @@ fn main() -> Result<()> {
     let tr = |zh: &'static str, en: &'static str| if english { en } else { zh };
     let action = match args(english).command {
         Some(action) => action,
+        None if io::stdin().is_terminal() && io::stdout().is_terminal() => {
+            return tui::run(&root, english);
+        }
         None => match ask(tr(
             "1 添加提供商   2 同步   3 查看资源   4 分配资源   5 搜索模型   6 编辑 Agent",
             "1 Add provider   2 Sync   3 List   4 Apply   5 Search   6 Edit agent",
@@ -442,7 +458,7 @@ fn main() -> Result<()> {
             }
             let key = match std::env::var("PICA_KEY") {
                 Ok(key) => key,
-                Err(_) => rpassword::prompt_password("API 密钥：")?,
+                Err(_) => rpassword::prompt_password(tr("API 密钥：", "API key: "))?,
             };
             let capabilities = if kind == "magpie" && !(no_library && no_mcp) {
                 Some(page.probe(&Store::default(), "", &address, key.clone())?)
@@ -465,10 +481,20 @@ fn main() -> Result<()> {
             };
             Store::change(&root, |store| page.save(store, input, replace))?
         }
+        Action::FindSkills { query } => {
+            for hit in pica::online::find(&query)? {
+                println!("{}  {}", hit.source, hit.id);
+            }
+            return Ok(());
+        }
+        Action::InstallSkill { source, id } => {
+            pica::online::install(&root, &pica::online::Hit { source, id })?
+        }
         Action::Sync => Store::change(&root, Store::sync)?,
         Action::Status { agent } => {
             let plugin = pica::agents::get(&agent)?;
-            for (name, source) in Store::load(&root)?.sources {
+            let store = Store::load(&root)?;
+            for (name, source) in store.sources.into_iter().chain(store.library) {
                 let show = |kind: &str, id: &str| -> Result<()> {
                     let label = match source.assignment(&root, &agent, kind, id)? {
                         pica::Assignment::Available => tr("可分配", "Available"),
@@ -500,7 +526,8 @@ fn main() -> Result<()> {
             String::new()
         }
         Action::List => {
-            for (name, source) in Store::load(&root)?.sources {
+            let store = Store::load(&root)?;
+            for (name, source) in store.sources.into_iter().chain(store.library) {
                 println!("{name}  {}", source.url);
                 for (id, vendor) in source.models {
                     println!("  model {id:?}  {vendor:?}")
@@ -538,8 +565,7 @@ fn main() -> Result<()> {
             kind,
             id,
         } => Store::load(&root)?
-            .sources
-            .get(&source)
+            .source(&source)
             .context("来源不存在")?
             .apply(&root, &agent, &kind, &id)?,
     };

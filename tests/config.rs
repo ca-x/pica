@@ -41,6 +41,7 @@ fn connection_replacement_is_explicit_and_endpoint_bound() -> anyhow::Result<()>
 fn preferences_and_search() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let prefs = Preferences {
+        link_skills: true,
         close_action: pica::CloseAction::Tray,
         english: true,
         theme: Theme::Dark,

@@ -1,10 +1,12 @@
 pub mod agents;
 mod api;
 mod apply;
+pub mod online;
 mod resources;
 pub mod search;
 mod skills;
 pub use resources::Capabilities;
+pub use skills::SkillBatch;
 pub mod updates;
 #[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Theme {
@@ -23,6 +25,7 @@ pub enum CloseAction {
 #[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub link_skills: bool,
     pub close_action: CloseAction,
     pub english: bool,
     pub theme: Theme,
@@ -62,6 +65,8 @@ use std::{
 
 #[derive(Default, Serialize, Deserialize, PartialEq)]
 pub struct Store {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub library: BTreeMap<String, Source>,
     pub sources: BTreeMap<String, Source>,
     #[serde(default)]
     pub favorites: std::collections::BTreeSet<(String, String)>,

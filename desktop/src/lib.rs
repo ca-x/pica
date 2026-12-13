@@ -1,5 +1,6 @@
 mod catalog;
 mod settings;
+mod skills;
 mod ui;
 use anyhow::{Context, Result};
 use nsh_base::theme;
@@ -401,8 +402,7 @@ fn skill_action(
                 session.run(move || {
                     let root = home()?;
                     Store::load(&root)?
-                        .sources
-                        .get(&name)
+                        .source(&name)
                         .context("来源已移除")?
                         .apply(&root, agent, kind, &id)
                 });
@@ -419,7 +419,6 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
         offset.set(0)
     });
     let compatible = |plugin: &pica::agents::Agent| match kind {
-        "skill" => plugin.skills,
         "mcp" => !plugin.mcp.is_empty(),
         _ => plugin.instructions().is_some(),
     };
@@ -430,9 +429,6 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
         session.agent.set("codex")
     }
     let agents = catalog::choose_agent(session, kind);
-    let origin = signal(String::new());
-    let selected = signal(String::new());
-    let local_revision = signal(0usize);
     let rows = dynamic(move || {
         let data = session.data.get();
         let agent = session.agent.get();
@@ -441,7 +437,6 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
         for (name, source) in &data.sources {
             let ids: Vec<_> = match kind {
                 "model" => source.models.keys().collect(),
-                "skill" => source.skills.keys().collect(),
                 "mcp" => source.mcp.keys().collect(),
                 _ => source.prompts.keys().collect(),
             };
@@ -463,23 +458,6 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
                 last = (start + 20).min(total)
             )));
         }
-        if kind == "skill" {
-            local_revision.get();
-            match home().and_then(|root| pica::local(&root, agent)) {
-                Ok(names) if names.is_empty() => (),
-                Ok(names) => {
-                    list = list.child(
-                        text(t!(
-                            "resource.local",
-                            count = names.len(),
-                            names = names.join(", ")
-                        ))
-                        .text_sm(),
-                    )
-                }
-                Err(err) => list = list.child(text(err.to_string()).text_sm()),
-            }
-        }
         if total == 0 {
             list = list.child(text(t!("resource.none")))
         }
@@ -487,52 +465,19 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
             if kind == "prompt" {
                 list = list.child(text(data.sources[&name].prompts[&id].clone()));
             }
-            let title = if kind != "skill" {
-                t!("resource.preview", agent = agent)
-            } else {
-                t!("resource.assign", agent = agent)
-            };
+            let title = t!("resource.preview", agent = agent);
             let mut row = view()
                 .flex_row()
                 .items_center()
                 .gap_2()
                 .child(text(label).flex_1());
-            if matches!(kind, "skill" | "mcp") {
+            if kind == "mcp" {
                 match home()
                     .and_then(|root| data.sources[&name].assignment(&root, agent, kind, &id))
                 {
                     Ok(pica::Assignment::Available) => (),
-                    Ok(pica::Assignment::UpdateAvailable) => {
-                        list = list.child(
-                            row.child(skill_action(
-                                session,
-                                name.clone(),
-                                agent,
-                                id.clone(),
-                                "update-skill",
-                            ))
-                            .child(skill_action(
-                                session,
-                                name,
-                                agent,
-                                id,
-                                "remove-skill",
-                            )),
-                        );
-                        continue;
-                    }
-                    Ok(pica::Assignment::Assigned) => {
+                    Ok(pica::Assignment::Assigned | pica::Assignment::UpdateAvailable) => {
                         row = row.child(text(t!("resource.assigned")).text_sm());
-                        if kind == "skill" {
-                            list = list.child(row.child(skill_action(
-                                session,
-                                name,
-                                agent,
-                                id,
-                                "remove-skill",
-                            )));
-                            continue;
-                        }
                         list = list.child(row.child(action(
                             t!("resource.detach"),
                             false,
@@ -552,17 +497,7 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
             }
             list = list.child(row.child(action(title, false, move || {
                 let (name, id) = (name.clone(), id.clone());
-                if kind != "skill" {
-                    return session.preview(name, kind, id);
-                }
-                session.run(move || {
-                    let root = home()?;
-                    Store::load(&root)?
-                        .sources
-                        .get(&name)
-                        .context("来源已移除")?
-                        .apply(&root, agent, kind, &id)
-                })
+                session.preview(name, kind, id)
             })));
         }
         if start > 0 {
@@ -577,22 +512,39 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
         }
         list
     });
-    let mut pane = view().gap_3().child(
+    let pane = view().gap_3().child(
         toolbar()
             .child(agents)
             .child(text(t!("resource.trust")).text_sm()),
     );
-    if kind == "skill" {
-        effect(move || {
-            origin.get();
-            selected.set(String::new())
-        });
-        effect(move || {
-            if !session.busy.get() {
-                local_revision.update(|revision| *revision += 1)
-            }
-        });
-        pane = pane.child(
+    pane.child(search_box(t!("resource.filter"), query))
+        .child(rows)
+        .into_element()
+}
+
+fn local_skills(session: Session) -> AnyElement {
+    let origin = signal(String::new());
+    let selected = signal(String::new());
+    effect(move || {
+        origin.get();
+        selected.set(String::new())
+    });
+    view()
+        .gap_2()
+        .child(catalog::choose_agent(session, "skill"))
+        .child(dynamic(move || {
+            session.data.get();
+            let names = home()
+                .and_then(|root| pica::local(&root, session.agent.get()))
+                .unwrap_or_default();
+            text(t!(
+                "resource.local",
+                count = names.len(),
+                names = names.join(", ")
+            ))
+            .text_sm()
+        }))
+        .child(
             toolbar()
                 .child(picker(t!("resource.from"), origin, move || {
                     pica::agents::all()
@@ -619,10 +571,7 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
                     }
                     session.run(move || pica::copy_skill(&home()?, &from, to, &id));
                 })),
-        );
-    }
-    pane.child(search_box(t!("resource.filter"), query))
-        .child(rows)
+        )
         .into_element()
 }
 
@@ -860,6 +809,9 @@ pub fn App() -> impl IntoElement {
                                 return catalog::editor(session, file);
                             }
                             let section = session.section.get();
+                            if section == "skill" {
+                                return skills::page(session);
+                            }
                             if section == "sources" {
                                 return sources(session, pages);
                             }
@@ -927,6 +879,9 @@ fn browse() -> Result<(), String> {
                 .models
                 .insert(format!("demo-{index:04}"), "example".into());
         }
+        source
+            .skills
+            .insert("review".into(), [("SKILL.md".into(), "aGk=".into())].into());
         store.sources.insert("test".into(), source);
         Ok(String::new())
     })
@@ -972,6 +927,19 @@ fn browse() -> Result<(), String> {
     app.wait_for("检测同步能力")?;
     app.wait_for_gone("同步 MCP 服务器", Duration::from_secs(1))?;
     app.wait_for_gone("同步技能和提示词", Duration::from_secs(1))?;
+    app.press("技能")?;
+    app.wait_for("review")?;
+    app.press("选择")?;
+    app.wait_for("已选 0 个")?;
+    app.press("全部 1")?;
+    app.wait_for("已选 1 个")?;
+    app.press("按 Agent")?;
+    app.wait_for("Claude Code")?;
+    app.press("Claude Code")?;
+    app.press("启用")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
+    assert!(!temp.path().join(".claude/skills/review").exists());
+    app.press_key("Escape")?;
     app.press("设置")?;
     app.set_viewport(nsh_core::Size::new(px(390.), px(844.)))?;
     app.press("English")?;

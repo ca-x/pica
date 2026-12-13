@@ -37,15 +37,31 @@ AUR 提供两个独立的包，按需安装。以下命令使用 `yay`，也可�
 
 只需要模型时，直接点「保存提供商」。要同步资源，先点「检测同步能力」。Pica 只显示当前地址和密钥能读取的选项：勾选「同步 MCP 服务器」或「同步技能和提示词」再保存。自定义提供商只要兼容 Magpie 的资源接口，也可以使用这两项。
 
-![在模型页按来源、提供商和关键词筛选模型](docs/screenshots/models.zh-CN.png)
+| 连接提供商，选择同步内容 | 搜索模型，收藏常用项 |
+| --- | --- |
+| ![Magpie 的同步选项](docs/screenshots/provider.zh-CN.png) | ![模型列表](docs/screenshots/models.zh-CN.png) |
 
 1. 在「模型」中搜索模型名、别名或提供商。模型较多时，先限定来源，再输入关键词。常用模型可以收藏。
 2. 点击模型旁的「配置 Agent」，选择目标 Agent。Codex 需要 Responses 接口。要验证模型能否回复，点击「测试」并确认协议。这会发送一次简短请求，可能产生费用。
 3. 点击「预览配置」，核对模型和地址，再点「校验并保存」。使用 VS Code、JetBrains Copilot、WorkBuddy 或 ZCode 时，还需要在对应应用中选中新增的模型。
 
-| 为 Claude Code 选择模型 | 添加自定义提供商 |
+| 为 Codex 选择模型 | 保存前核对配置，图中密钥为示例 |
 | --- | --- |
-| ![Claude Code 的配置页](docs/screenshots/agent.zh-CN.png) | ![深色模式下的提供商表单](docs/screenshots/provider.zh-CN.png) |
+| ![选择 GPT-5.4](docs/screenshots/agent.zh-CN.png) | ![Codex 配置预览](docs/screenshots/preview.zh-CN.png) |
+
+## 查找和分配技能
+
+在「技能」顶部输入关键词搜索 skills.sh，或粘贴 `owner/repo`、公开的 GitHub 或 GitLab 仓库地址。点「加入资源库」下载技能。加入资源库不会写入 Agent，分配前请核对来源和文件内容。
+
+![在线查找 Rust 技能](docs/screenshots/find.zh-CN.png)
+
+1. 点「选择」，勾选技能、整个来源或全部筛选结果。底部点「按 Agent」，勾选目标，点「启用」并确认。
+2. 也可以点击技能右侧的 Agent 图标单独启用或关闭。「全部」针对本机检测到配置目录的 Agent，共用技能目录只写一次。关闭只移除 Pica 管理且未修改的副本。
+3. 在「设置 → 技能安装方式」选择复制或软链接。默认复制。软链接让相同版本共享文件，编辑会影响其他链接。切换方式仅影响新安装和更新。Windows 创建软链接可能需要开启开发者模式。
+
+| 批量选择技能和 Agent | 查看分配状态，更新技能 |
+| --- | --- |
+| ![勾选多个 Agent](docs/screenshots/batch.zh-CN.png) | ![技能和已分配的 Agent 图标](docs/screenshots/skills.zh-CN.png) |
 
 ## 管理配置和同步
 
@@ -57,13 +73,21 @@ AUR 提供两个独立的包，按需安装。以下命令使用 `yay`，也可�
 
 ## 在终端中使用
 
-直接运行 `pica` 打开交互菜单。也可以用命令连接 Magpie。把示例地址换成你的服务器地址，按提示输入密钥。`remote` 是你给这个来源起的名字。
+直接运行 `pica` 打开键盘界面。`1` 至 `6` 或 `Tab` 切换页面，`↑` `↓` 或 `j` `k` 移动，`/` 搜索，`Enter` 选择，`Esc` 返回，`?` 查看快捷键，`q` 退出。
+
+![终端模型列表与快捷键](docs/screenshots/tui.zh-CN.png)
+
+按 `n` 添加提供商，`s` 同步，`f` 收藏模型。按 `2` 选择 Agent，按 `e` 编辑配置。批量分配时，在技能页 `4` 和 Agent 页 `2` 用空格勾选，按 `b` 核对，`y` 确认，`x` 清空。未勾选 Agent 时使用顶部显示的目标。
+
+也可以用命令连接 Magpie。把示例地址换成你的服务器地址，按提示输入密钥。`remote` 是你给这个来源起的名字。
 
 ```sh
 pica add remote https://magpie.example.org
 pica probe remote
 pica sync
 pica search 'deepseek flash' --source remote --limit 20
+pica find-skills rust
+pica install-skill apollographql/skills rust-best-practices
 ```
 
 | 想做什么 | 命令 |

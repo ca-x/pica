@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -11,11 +11,154 @@ use std::{
 const MAX_BYTES: u64 = 64 << 20;
 const MAX_ENTRIES: usize = 4096;
 
+#[derive(Clone, Default, PartialEq)]
+pub struct SkillBatch {
+    pub targets: BTreeSet<String>,
+    pub skills: BTreeSet<(String, String)>,
+}
+
+impl SkillBatch {
+    pub fn summary(&self) -> String {
+        let names = self
+            .skills
+            .iter()
+            .map(|(source, id)| format!("{source}/{id}"))
+            .collect::<Vec<_>>();
+        format!(
+            "{} → {}",
+            names.join(", "),
+            self.targets.iter().cloned().collect::<Vec<_>>().join(", ")
+        )
+    }
+
+    pub fn install(&self, root: &Path, store: &crate::Store, english: bool) -> Result<String> {
+        self.apply(root, store, english, false)
+    }
+    pub fn apply(
+        &self,
+        root: &Path,
+        store: &crate::Store,
+        english: bool,
+        remove: bool,
+    ) -> Result<String> {
+        ensure!(
+            !self.targets.is_empty() && !self.skills.is_empty(),
+            "Select skills and agents / 请选择技能和 Agent"
+        );
+        let mut ids = BTreeSet::new();
+        for (name, id) in &self.skills {
+            valid(id)?;
+            ensure!(ids.insert(id), "Duplicate skill / 同名技能: {id}");
+            ensure!(
+                store
+                    .source(name)
+                    .is_some_and(|source| source.skills.contains_key(id)),
+                "Missing skill / 技能不存在: {name}/{id}"
+            );
+        }
+        let mut folders = BTreeMap::new();
+        for agent in &self.targets {
+            folders.insert(folder(agent)?, agent);
+        }
+        let (mut installed, mut skipped) = (0, 0);
+        let mut failures = vec![];
+        for agent in folders.values() {
+            for (name, id) in &self.skills {
+                let source = store.source(name).context("Missing source")?;
+                match source.skill_status(root, agent, id) {
+                    Ok(status)
+                        if if remove {
+                            matches!(status, Assignment::Assigned | Assignment::UpdateAvailable)
+                        } else {
+                            status == Assignment::Available
+                        } =>
+                    {
+                        match source.apply(
+                            root,
+                            agent,
+                            if remove { "remove-skill" } else { "skill" },
+                            id,
+                        ) {
+                            Ok(_) => installed += 1,
+                            Err(error) => failures.push(format!("{agent}/{id}: {error}")),
+                        }
+                    }
+                    Ok(_) => skipped += 1,
+                    Err(error) => failures.push(format!("{agent}/{id}: {error}")),
+                }
+            }
+        }
+        let failed = failures.len();
+        let report = if english {
+            format!(
+                "{} {installed} · Kept {skipped} · Failed {failed}",
+                if remove { "Removed" } else { "Installed" }
+            )
+        } else {
+            format!(
+                "{} {installed} · 已保留 {skipped} · 失败 {failed}",
+                if remove { "已移除" } else { "已安装" }
+            )
+        };
+        ensure!(failures.is_empty(), "{report} · {}", failures.join("; "));
+        Ok(report)
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Receipt {
+    #[serde(default)]
+    linked: bool,
     origin: String,
     revision: String,
     files: BTreeMap<String, String>,
+}
+
+impl Receipt {
+    fn shared(&self, root: &Path) -> Result<PathBuf> {
+        ensure!(
+            self.revision.len() == 64 && self.revision.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "Invalid revision"
+        );
+        Ok(root.join(".pica/skill-library").join(&self.revision))
+    }
+    fn matches(&self, root: &Path, target: &Path) -> Result<bool> {
+        if self.linked {
+            let shared = self.shared(root)?;
+            if !target.is_symlink() || fs::read_link(target)? != shared || shared.is_symlink() {
+                return Ok(false);
+            }
+        } else if target.is_symlink() {
+            return Ok(false);
+        }
+        Ok(fingerprint(target)? == self.files)
+    }
+    fn place(&self, root: &Path, staging: &Path, target: &Path) -> Result<()> {
+        if !self.linked {
+            return Ok(fs::rename(staging, target)?);
+        }
+        let shared = self.shared(root)?;
+        let library = root.join(".pica/skill-library");
+        ensure!(
+            !library.is_symlink() && !shared.is_symlink(),
+            "Invalid skill library"
+        );
+        fs::create_dir_all(library)?;
+        if shared.try_exists()? {
+            ensure!(
+                fingerprint(&shared)? == self.files,
+                "Shared skill modified / 共享技能已修改"
+            );
+        } else {
+            fs::rename(staging, &shared)?;
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(shared, target)?;
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(shared, target)
+            .context("Enable Developer Mode or select Copy / 请启用开发者模式或选择复制")?;
+        Ok(())
+    }
 }
 
 fn receipt_path(root: &Path, dir: &str, id: &str) -> PathBuf {
@@ -80,18 +223,17 @@ impl Source {
         let dir = folder(agent)?;
         let base = root.join(dir).join("skills");
         let target = base.join(id);
-        if base.is_symlink() || target.is_symlink() {
+        if base.is_symlink() {
             return Ok(Assignment::Local);
         }
-        if !target.try_exists()? {
+        if !target.is_symlink() && !target.try_exists()? {
             return Ok(Assignment::Available);
         }
         let bytes = read(&receipt_path(root, dir, id))?;
         let Ok(receipt) = serde_json::from_slice::<Receipt>(&bytes) else {
             return Ok(Assignment::Local);
         };
-        if receipt.origin != self.skill_origin()
-            || !fingerprint(&target).is_ok_and(|actual| actual == receipt.files)
+        if receipt.origin != self.skill_origin() || !receipt.matches(root, &target).unwrap_or(false)
         {
             return Ok(Assignment::Local);
         }
@@ -159,6 +301,7 @@ impl Source {
             }
         }
         let next = Receipt {
+            linked: kind != "remove-skill" && crate::Preferences::load(root)?.link_skills,
             origin: self.skill_origin(),
             revision: revision(files),
             files: fingerprint(staging.path())?,
@@ -174,18 +317,22 @@ impl Source {
         let result = (|| -> Result<()> {
             if let Some(saved) = &backup {
                 let prior: Receipt = serde_json::from_slice(&read(&receipt)?)?;
-                ensure!(
-                    !saved.is_symlink() && fingerprint(saved)? == prior.files,
-                    "技能已被修改"
-                );
+                ensure!(prior.matches(root, saved)?, "技能已被修改");
             }
             if kind == "remove-skill" {
                 fs::remove_file(&receipt)?;
             } else {
                 ensure!(!target.is_symlink() && !target.try_exists()?, "目标已存在");
-                fs::rename(staging.path(), &target)?;
+                next.place(root, staging.path(), &target)?;
                 if let Err(err) = write(&receipt, &serde_json::to_vec(&next)?) {
-                    fs::rename(&target, staging.path())?;
+                    if next.linked {
+                        #[cfg(unix)]
+                        fs::remove_file(&target)?;
+                        #[cfg(windows)]
+                        fs::remove_dir(&target)?;
+                    } else {
+                        fs::rename(&target, staging.path())?;
+                    }
                     return Err(err);
                 }
             }
