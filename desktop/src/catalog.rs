@@ -3,9 +3,81 @@ use pica::{
     agents::{self, Agent, ModelAction},
     search,
 };
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 const PINNED: [&str; 4] = ["codex", "claude", "gemini", "opencode"];
+
+type ModelPath = (String, String);
+
+#[derive(Clone, PartialEq)]
+enum CatalogRow {
+    Model(usize),
+    Path(ModelPath, usize),
+}
+
+fn path_rows(
+    rows: &[search::Model],
+    hits: &[usize],
+    folded: &BTreeSet<ModelPath>,
+) -> Vec<CatalogRow> {
+    let mut groups = BTreeMap::<(&str, &str), Vec<usize>>::new();
+    let mut order = Vec::new();
+    for &index in hits {
+        let row = &rows[index];
+        let path = row.id.rsplit_once('/').map_or("", |(path, _)| path);
+        let key = (row.source.as_str(), path);
+        let group = groups.entry(key).or_default();
+        if group.is_empty() {
+            order.push(key);
+        }
+        group.push(index);
+    }
+    let mut result = Vec::with_capacity(hits.len() + order.len());
+    for (source, path) in order {
+        let group = &groups[&(source, path)];
+        if !path.is_empty() {
+            let key = (source.to_owned(), path.to_owned());
+            let collapsed = folded.contains(&key);
+            result.push(CatalogRow::Path(key, group.len()));
+            if collapsed {
+                continue;
+            }
+        }
+        result.extend(group.iter().copied().map(CatalogRow::Model));
+    }
+    result
+}
+
+#[test]
+fn collapsed_paths_are_scoped_to_the_source_and_parent_path() {
+    let rows = [
+        ("work", "team/a/first"),
+        ("home", "team/a/first"),
+        ("work", "team/b/first"),
+        ("work", "plain"),
+        ("work", "team/a/second"),
+    ]
+    .map(|(name, id)| {
+        let mut row = search::Model::default();
+        row.source = name.into();
+        row.id = id.into();
+        row
+    });
+    let closed = [("work".into(), "team/a".into())].into();
+    let visible = path_rows(&rows, &[0, 1, 2, 3, 4], &closed);
+    assert!(matches!(visible.first(), Some(CatalogRow::Path(_, 2))));
+    let models: Vec<_> = visible
+        .iter()
+        .filter_map(|item| match item {
+            CatalogRow::Model(index) => Some(*index),
+            CatalogRow::Path(_, _) => None,
+        })
+        .collect();
+    assert_eq!(models, [1, 2, 3]);
+}
 
 fn operation(agent: Agent) -> (&'static str, &'static str) {
     match agent.model_action() {
@@ -182,9 +254,13 @@ impl Draft {
         let Some((provider, model)) = selection else {
             return Ok((self.content.clone(), self.companions.clone()));
         };
-        let mut updated =
-            Session::model_files(agent, &provider.get_untracked(), &model.get_untracked())?
-                .into_iter();
+        let mut updated = Session::model_files(
+            agent,
+            &provider.get_untracked(),
+            &model.get_untracked(),
+            t!("profile.choose"),
+        )?
+        .into_iter();
         let (path, original, bytes) = updated.next().context("缺少选项文件")?;
         let companions: Vec<_> = updated.collect();
         anyhow::ensure!(
@@ -222,15 +298,16 @@ impl Session {
             move || self.config_revision.update(|revision| *revision += 1),
         );
     }
-    fn model_files(agent: Agent, name: &str, model: &str) -> Result<Vec<agents::Change>> {
+    fn model_files(
+        agent: Agent,
+        name: &str,
+        model: &str,
+        missing_model: String,
+    ) -> Result<Vec<agents::Change>> {
         let root = home()?;
         let store = Store::load(&root)?;
         let source = store.sources.get(name).context("来源不存在")?;
-        anyhow::ensure!(
-            source.models.contains_key(model),
-            "{}",
-            t!("profile.choose")
-        );
+        anyhow::ensure!(source.models.contains_key(model), missing_model);
         let mut files = source.changes(&root, agent.id, "model", model)?;
         let path = agent.path(&root, agent.option_file())?;
         let index = files
@@ -241,8 +318,9 @@ impl Session {
         Ok(files)
     }
     fn prepare_model(self, agent: Agent, name: String, model: String) {
+        let missing_model = t!("profile.choose");
         self.open(true, Some((name.clone(), model.clone())), move || {
-            Self::model_files(agent, &name, &model)
+            Self::model_files(agent, &name, &model, missing_model)
         });
     }
     fn open(
@@ -721,10 +799,14 @@ fn model_list(
     let advanced = signal(false);
     let grouped = signal(configure);
     let by_source = computed(move || grouped.get() && query.get().trim().is_empty());
+    let folded = session.folded_paths;
     let hits = computed(move || {
         let hits = matches.get();
+        if !configure && query.get().trim().is_empty() {
+            return Rc::new(path_rows(&rows.get(), &hits, &folded.get()));
+        }
         if !by_source.get() {
-            return hits;
+            return Rc::new(hits.iter().copied().map(CatalogRow::Model).collect());
         }
         let rows = rows.get();
         let mut seen = BTreeSet::new();
@@ -736,7 +818,7 @@ fn model_list(
         if let Some((Some(name), _)) = current.get() {
             sources.sort_by_key(|index| rows[*index].source != name);
         }
-        Rc::new(sources)
+        Rc::new(sources.into_iter().map(CatalogRow::Model).collect())
     });
     let edit_model = move |agent: Agent, name: String, model: String| {
         if agent.options().is_empty() {
@@ -841,12 +923,73 @@ fn model_list(
             vendor.set(String::new());
             provider.set(String::new())
         }));
+    let controls = if configure {
+        controls
+    } else {
+        controls.child(dynamic(move || {
+            let paths: BTreeSet<_> = hits
+                .get()
+                .iter()
+                .filter_map(|row| match row {
+                    CatalogRow::Path(key, _) => Some(key.clone()),
+                    CatalogRow::Model(_) => None,
+                })
+                .collect();
+            if paths.is_empty() {
+                return view().into_element();
+            }
+            let expand = paths.is_subset(&folded.get());
+            action(
+                t!(if expand {
+                    "models.expandPaths"
+                } else {
+                    "models.foldPaths"
+                }),
+                false,
+                move || {
+                    folded.update(|closed| {
+                        if expand {
+                            closed.retain(|key| !paths.contains(key));
+                        } else {
+                            closed.extend(paths.iter().cloned());
+                        }
+                    });
+                },
+            )
+        }))
+    };
     let result = nsh_core::element::list(
         move || hits.get().len(),
         move |at| {
             dynamic(move || {
-                let Some(&index) = hits.get().get(at.index()) else {
-                    return view().into_element();
+                let index = match hits.get().get(at.index()) {
+                    None => return view().into_element(),
+                    Some(CatalogRow::Model(index)) => *index,
+                    Some(CatalogRow::Path(key, count)) => {
+                        let key = key.clone();
+                        let source = key.0.clone();
+                        let arrow = if folded.get().contains(&key) {
+                            "▸"
+                        } else {
+                            "▾"
+                        };
+                        let label = format!("{arrow}  {}   {count}", key.1);
+                        return toolbar()
+                            .py_2()
+                            .child(action(label, false, move || {
+                                folded.update(|closed| {
+                                    if !closed.remove(&key) {
+                                        closed.insert(key.clone());
+                                    }
+                                });
+                            }))
+                            .child(
+                                text(source)
+                                    .text_sm()
+                                    .text_color(|| theme().muted_foreground),
+                            )
+                            .into_element();
+                    }
                 };
                 let data = session.data.get();
                 let rows = rows.get();
@@ -908,11 +1051,12 @@ fn model_list(
                                     && protocol.as_str() != "cancel"
                                 {
                                     let protocol = protocol.to_string();
+                                    let missing_source = t!("profile.noSource");
                                     session.run(move || {
                                         Store::load(&home()?)?
                                             .sources
                                             .get(&name)
-                                            .context(t!("profile.noSource"))?
+                                            .context(missing_source)?
                                             .test_model(&id, &protocol)
                                     })
                                 }
@@ -1029,8 +1173,12 @@ fn model_list(
         let rows = rows.get();
         hits.get()
             .iter()
-            .filter_map(|idx| rows.get(*idx))
-            .map(|row| (row.source.clone(), row.id.clone()))
+            .map(|item| match item {
+                CatalogRow::Path((source, path), _) => (true, source.clone(), path.clone()),
+                CatalogRow::Model(index) => {
+                    (false, rows[*index].source.clone(), rows[*index].id.clone())
+                }
+            })
             .collect::<Vec<_>>()
     })
     .estimated_item_size(px(62.))

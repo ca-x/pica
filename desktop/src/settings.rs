@@ -5,6 +5,61 @@ use nsh_core::{
 };
 use pica::{CloseAction, Preferences, Theme, updates};
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Startup {
+    Loading,
+    Unknown,
+    Ready(bool),
+}
+
+#[cfg(not(test))]
+fn startup_state(desired: Option<bool>) -> Result<bool> {
+    let path = std::env::current_exe()?;
+    let entry = auto_launch::AutoLaunchBuilder::new()
+        .set_app_name("Pica")
+        .set_app_path(path.to_str().context("路径无效")?)
+        .build()?;
+    if let Some(enabled) = desired
+        && entry.is_enabled()? != enabled
+    {
+        if enabled {
+            entry.enable()?
+        } else {
+            entry.disable()?
+        }
+    }
+    Ok(entry.is_enabled()?)
+}
+
+#[cfg(test)]
+fn startup_state(desired: Option<bool>) -> Result<bool> {
+    let path = home()?.join("mock-startup");
+    match desired {
+        Some(true) => std::fs::write(&path, [])?,
+        Some(false) if path.exists() => std::fs::remove_file(&path)?,
+        _ => {}
+    }
+    Ok(path.try_exists()?)
+}
+
+fn startup_row(session: Session) -> AnyElement {
+    dynamic(move || {
+        let (label, button, desired) = match session.startup.get() {
+            Startup::Loading => return text(t!("prefs.launchLoading")).into_element(),
+            Startup::Unknown => ("prefs.launchUnknown", "prefs.launchRetry", None),
+            Startup::Ready(true) => ("prefs.launchOn", "prefs.launchDisable", Some(false)),
+            Startup::Ready(false) => ("prefs.launchOff", "prefs.launchEnable", Some(true)),
+        };
+        toolbar()
+            .child(text(t!(label)))
+            .child(action(t!(button), false, move || {
+                session.refresh_startup(desired)
+            }))
+            .into_element()
+    })
+    .into_element()
+}
+
 pub fn appearance(prefs: Preferences) {
     use nsh_longbridge::labels::Label;
     nsh_longbridge::set_translator(|label| {
@@ -31,6 +86,29 @@ pub fn appearance(prefs: Preferences) {
     });
 }
 impl Session {
+    pub(super) fn refresh_startup(self, desired: Option<bool>) {
+        if self.startup.get_untracked() == Startup::Loading {
+            return;
+        }
+        self.startup.set(Startup::Loading);
+        self.task(async move {
+            let result = blocking(move || startup_state(desired)).await;
+            let state = match result {
+                Ok(Ok(enabled)) => Startup::Ready(enabled),
+                _ => Startup::Unknown,
+            };
+            self.startup.set(state);
+            if let Some(enabled) = desired
+                && self.section.get_untracked() == "settings"
+            {
+                self.status.set(if state == Startup::Ready(enabled) {
+                    String::new()
+                } else {
+                    t!("prefs.launchFailed")
+                });
+            }
+        });
+    }
     pub fn install_close_handler(self) {
         let asking = signal(false);
         let app_window = current_window();
@@ -207,9 +285,24 @@ impl Session {
         });
     }
 }
+fn section(title: String) -> nsh_core::element::View {
+    view().gap_2().child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .child(text(title).text_size(px(17.)))
+            .child(view().flex_1().h(px(1.)).bg(|| theme().border)),
+    )
+}
+
+fn preference(label: String) -> nsh_core::element::View {
+    toolbar().child(text(label).w(px(164.)))
+}
+
 pub fn page(session: Session) -> AnyElement {
     let prefs = session.prefs.get();
-    let mut closing = toolbar();
+    let mut closing = preference(t!("prefs.close"));
     for (close_action, label) in [
         (CloseAction::Ask, t!("prefs.ask")),
         (CloseAction::Tray, t!("app.hide")),
@@ -226,7 +319,7 @@ pub fn page(session: Session) -> AnyElement {
             },
         ));
     }
-    let mut modes = toolbar();
+    let mut modes = preference(t!("prefs.theme"));
     for (theme, label) in [
         (Theme::System, t!("prefs.system")),
         (Theme::Light, t!("prefs.light")),
@@ -236,66 +329,135 @@ pub fn page(session: Session) -> AnyElement {
             session.change(Preferences { theme, ..prefs })
         }))
     }
+    let mut intervals = toolbar();
+    for sync_minutes in [0, 1, 5, 15, 30, 60] {
+        let label = if sync_minutes == 0 {
+            t!("prefs.off")
+        } else {
+            t!("prefs.minutes", count = sync_minutes)
+        };
+        intervals = intervals.child(action(
+            label,
+            prefs.sync_minutes == sync_minutes,
+            move || {
+                session.change(Preferences {
+                    sync_minutes,
+                    ..prefs
+                });
+            },
+        ));
+    }
     scroll()
         .flex_1()
         .child(
             view()
-                .gap_2()
-                .child(text(t!("prefs.language")))
+                .gap_6()
                 .child(
-                    toolbar()
-                        .child(action("简体中文", !prefs.english, move || {
-                            session.change(Preferences {
-                                english: false,
-                                ..prefs
-                            })
-                        }))
-                        .child(action("English", prefs.english, move || {
-                            session.change(Preferences {
-                                english: true,
-                                ..prefs
-                            })
-                        })),
+                    section(t!("prefs.interface"))
+                        .child(
+                            preference(t!("prefs.language"))
+                                .child(action("简体中文", !prefs.english, move || {
+                                    session.change(Preferences {
+                                        english: false,
+                                        ..prefs
+                                    })
+                                }))
+                                .child(action("English", prefs.english, move || {
+                                    session.change(Preferences {
+                                        english: true,
+                                        ..prefs
+                                    })
+                                })),
+                        )
+                        .child(modes),
                 )
-                .child(text(t!("prefs.theme")))
-                .child(modes)
-                .child(text(t!("skills.mode")))
                 .child(
-                    toolbar()
-                        .child(action(t!("skills.copy"), !prefs.link_skills, move || {
-                            session.change(Preferences {
-                                link_skills: false,
-                                ..prefs
-                            })
-                        }))
-                        .child(action(t!("skills.link"), prefs.link_skills, move || {
-                            session.change(Preferences {
-                                link_skills: true,
-                                ..prefs
-                            })
-                        })),
+                    section(t!("prefs.window"))
+                        .child(startup_row(session))
+                        .child(closing),
                 )
-                .child(dynamic(move || {
-                    if prefs.link_skills {
-                        text(t!("skills.modeHint"))
+                .child(
+                    section(t!("prefs.sync")).child(intervals).child(
+                        text(t!("prefs.syncHint"))
                             .text_sm()
-                            .text_color(|| theme().muted_foreground)
-                            .into_element()
-                    } else {
-                        view().into_element()
-                    }
-                }))
-                .child(text(t!("prefs.close")))
-                .child(closing)
+                            .text_color(|| theme().muted_foreground),
+                    ),
+                )
                 .child(
-                    toolbar()
-                        .child(action(t!("prefs.launch"), false, move || {
-                            session.run(launch)
-                        }))
-                        .child(action(t!("prefs.update"), false, move || {
-                            session.update(false)
+                    section(t!("prefs.skills"))
+                        .child(
+                            preference(t!("skills.mode"))
+                                .child(action(t!("skills.copy"), !prefs.link_skills, move || {
+                                    session.change(Preferences {
+                                        link_skills: false,
+                                        ..prefs
+                                    })
+                                }))
+                                .child(action(t!("skills.link"), prefs.link_skills, move || {
+                                    session.change(Preferences {
+                                        link_skills: true,
+                                        ..prefs
+                                    })
+                                })),
+                        )
+                        .child(dynamic(move || {
+                            if prefs.link_skills {
+                                text(t!("skills.modeHint"))
+                                    .text_sm()
+                                    .text_color(|| theme().muted_foreground)
+                                    .into_element()
+                            } else {
+                                view().into_element()
+                            }
                         })),
                 ),
+        )
+        .into_element()
+}
+
+pub fn about(session: Session, logo: ImageSrc) -> AnyElement {
+    let mut links = toolbar();
+    for (label, url) in [
+        ("GitHub".into(), "https://github.com/ca-x/pica"),
+        (
+            t!("about.releases"),
+            "https://github.com/ca-x/pica/releases",
+        ),
+        (t!("about.issues"), "https://github.com/ca-x/pica/issues"),
+    ] {
+        links = links.child(action(label, false, move || {
+            session.task(async move {
+                if !open_url(url).await && session.section.get_untracked() == "about" {
+                    session.status.set(t!("about.failed"));
+                }
+            });
+        }));
+    }
+    scroll()
+        .flex_1()
+        .child(
+            view()
+                .gap_6()
+                .child(
+                    view()
+                        .gap_3()
+                        .child(
+                            toolbar()
+                                .child(image(logo).w(px(64.)).h(px(64.)))
+                                .child(heading(concat!("Pica ", env!("CARGO_PKG_VERSION")))),
+                        )
+                        .child(
+                            text(t!("about.description")).text_color(|| theme().muted_foreground),
+                        )
+                        .child(toolbar().child(dynamic(move || {
+                            if session.checking.get() {
+                                text(t!("update.checking")).into_element()
+                            } else {
+                                action(t!("prefs.update"), true, move || session.update(false))
+                            }
+                        }))),
+                )
+                .child(section(t!("about.links")).child(links)),
         )
         .into_element()
 }

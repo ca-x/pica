@@ -70,12 +70,14 @@ In **Skills**, search skills.sh by keyword or enter `owner/repo` or a public Git
 * **Edit or restore a file.** In **Agent configuration**, choose an agent and open the file under **Advanced configuration**. To undo the last write, select **Preview last backup**, review it and save. Edit YAML manually to preserve comments. Automatic writes for Qwen target version 1.x.
 * **Assign resources.** Choose an agent and a resource in **Skills**, **MCP** or **Prompts**. Pica never uploads local skills or overwrites a skill with the same name. It keeps MCP entries you edited when you remove a server. Prompts append to the agent's global instructions. Only assign resources you trust.
 * **Update skills.** Sync refreshes the library, not installed copies. Select **Update skill** under **Skills** to apply a new version. Pica backs up managed copies in `~/.pica/skill-backups` before an update or removal and protects local edits and unrelated copies. Changes affect all agents sharing that skill directory.
-* **Keep syncing in the background.** Pica syncs enabled providers at startup and every five minutes while running. The first time you close the window, choose whether to quit or minimize to the tray and keep syncing. To change your choice, open **Settings** and look for **When closing the window**.
+* **Automatic sync.** By default, the desktop app refreshes discovered models and enabled resources for Magpie and custom providers at startup and every five minutes. Manually entered models stay unchanged. In **Settings → Automatic sync**, choose 1, 5, 15, 30 or 60 minutes, or turn it off and use **Sync now**. **Startup and window** shows login status and lets you minimize to the tray to keep syncing.
 * **Remove a provider.** Removing a provider leaves agent files and credentials intact. To disable a key, revoke it with the service that issued it.
+
+* **About Pica.** Open **About** in the sidebar to see the installed version, check for updates, read release notes or report an issue.
 
 ## Use the terminal
 
-Run `pica` in a terminal. Use `1` through `6` or `Tab` to switch tabs, `↑` `↓` or `j` `k` to move, `/` to search and `Enter` to select. Press `Esc` to go back, `?` for shortcuts or `q` to quit.
+Run `pica` in a terminal. Use `1` through `6` or `Tab` to switch tabs, `↑` `↓` or `j` `k` to move, `/` to search and the arrow keys to browse results. Press `Enter` to select, `Esc` to clear the filter, `?` for shortcuts or `q` to quit. Scroll long dialogs with `↑` `↓` and close them with `Esc`.
 
 ![Terminal model browser and keyboard shortcuts](docs/screenshots/tui.en.png)
 

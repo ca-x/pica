@@ -266,7 +266,7 @@ fn badge(session: Session, agent: Agent, key: Key, status: Assignment) -> AnyEle
     let label = if protected {
         t!("resource.protected")
     } else if enabled {
-        t!("skills.disable")
+        format!("{} · {}", t!("resource.assigned"), t!("skills.disable"))
     } else {
         t!("skills.enable")
     };
@@ -276,20 +276,27 @@ fn badge(session: Session, agent: Agent, key: Key, status: Assignment) -> AnyEle
         "claude" => "anthropic",
         other => other,
     };
+    let mut content = view().flex_row().items_center().gap_1().child(
+        view()
+            .opacity(if enabled { 1.0 } else { 0.35 })
+            .child(mark(icon, &[])),
+    );
+    if enabled {
+        content = content.child(text("✓"));
+    } else if protected {
+        content = content.child(nsh_icon::icon(Lucide::Lock).size(px(12.)));
+    }
     lb::button()
         .variant(if enabled {
-            lb::ButtonVariant::Outline
+            lb::ButtonVariant::Secondary
         } else {
             lb::ButtonVariant::Ghost
         })
-        .icon_only(true)
+        .selected(enabled)
+        .icon_only(!enabled && !protected)
         .accessibility_label(tip.clone())
         .tooltip(lb::tooltip().child(text(tip)))
-        .child(
-            view()
-                .opacity(if enabled { 1.0 } else { 0.35 })
-                .child(mark(icon, &[])),
-        )
+        .child(content)
         .on_press(move |_: &_| {
             if protected {
                 session.status.set(t!("resource.protected"));
@@ -353,7 +360,8 @@ pub fn page(session: Session) -> AnyElement {
                 .flex_1()
                 .child(search_box(t!("resource.filter"), query)),
         )
-        .child(picker(t!("skills.agent"), filter, || {
+        .child(picker(t!("skills.agent"), filter, move || {
+            session.config_revision.get();
             available().iter().map(|agent| agent.id.into()).collect()
         }))
         .child(dynamic(move || {
@@ -380,6 +388,7 @@ pub fn page(session: Session) -> AnyElement {
             )
         }));
     let body = dynamic(move || {
+        session.config_revision.get();
         let store = session.data.get();
         let search = query.get().to_lowercase();
         let target = filter.get();
@@ -517,10 +526,22 @@ pub fn page(session: Session) -> AnyElement {
             let mut icons = view().flex_row().items_center().gap_1();
             let mut updates = vec![];
             let mut other = vec![];
-            for (index, agent) in visible.iter().enumerate() {
-                let status = source
-                    .assignment(&root, agent.id, "skill", &id)
-                    .unwrap_or(Assignment::Local);
+            let mut assignments: Vec<_> = visible
+                .iter()
+                .map(|agent| {
+                    let status = source
+                        .assignment(&root, agent.id, "skill", &id)
+                        .unwrap_or(Assignment::Local);
+                    (agent, status)
+                })
+                .collect();
+            assignments.sort_by_key(|(agent, status)| {
+                (
+                    agent.id != target,
+                    !matches!(status, Assignment::Assigned | Assignment::UpdateAvailable),
+                )
+            });
+            for (index, (agent, status)) in assignments.into_iter().enumerate() {
                 if status == Assignment::UpdateAvailable {
                     updates.push(agent);
                 }

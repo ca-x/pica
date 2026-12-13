@@ -56,6 +56,53 @@ fn aimux_routes_real_generation_only_on_request() -> Result<()> {
 }
 
 #[test]
+fn sync_refreshes_catalogs_without_overwriting_manual_models() -> Result<()> {
+    let (address, task) = server(vec![
+        r#"{"data":[{"id":"old"}]}"#,
+        r#"{"data":[{"id":"new"}]}"#,
+        r#"{"data":[{"id":"remote"}]}"#,
+        r#"{"servers":[{"name":"tools","path":"/mcp/tools"}]}"#,
+    ])?;
+    let pages = plugins::pages()?;
+    let endpoint = format!("{address}/v1");
+    let mut store = Store::default();
+    let custom = Source::new(pages[1], &endpoint, "test".into(), "")?;
+    assert!(custom.can_sync() && !custom.sync_enabled());
+    store.sources.insert("custom".into(), custom);
+    let mut magpie = Source::new(pages[0], &address, "test".into(), "")?;
+    magpie.capabilities = Some(Capabilities::default());
+    magpie.skip_mcp = true;
+    magpie.skip_library = true;
+    assert!(magpie.can_sync() && !magpie.sync_enabled());
+    store.sources.insert("magpie".into(), magpie);
+    let mut manual = Source::new(pages[1], &endpoint, "test".into(), "pinned")?;
+    assert!(!manual.can_sync());
+    manual.capabilities = Some(Capabilities {
+        mcp: true,
+        library: false,
+    });
+    manual.skip_library = true;
+    store.sources.insert("manual".into(), manual);
+    store.sync()?;
+    let requests = task.join().unwrap();
+    assert!(
+        requests[..3]
+            .iter()
+            .all(|request| request.starts_with("get /prefix/v1/models "))
+    );
+    assert!(requests[3].starts_with("get /prefix/v1/magpie/mcp "));
+    assert!(store.sources["custom"].models.contains_key("new"));
+    assert!(!store.sources["custom"].models.contains_key("old"));
+    assert!(store.sources["magpie"].models.contains_key("remote"));
+    assert!(store.sources["manual"].models.contains_key("pinned"));
+    assert!(store.sources["manual"].mcp.contains_key("tools"));
+    let cached = serde_json::to_value(&store)?;
+    assert!(store.sync().is_err());
+    assert_eq!(serde_json::to_value(&store)?, cached);
+    Ok(())
+}
+
+#[test]
 fn discovery_preserves_prefix_auth_and_pagination() -> Result<()> {
     let (address, task) = server(vec![
         r#"{"data":[{"id":"a"}]}"#,

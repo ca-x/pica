@@ -38,7 +38,7 @@ impl App<'_> {
             ),
         }
     }
-    fn draw(&self, frame: &mut Frame) {
+    fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         if area.width < 40 || area.height < 10 {
             frame.render_widget(
@@ -47,9 +47,11 @@ impl App<'_> {
             );
             return;
         }
+        let compact = area.width < 72;
+        let spacing = if area.height < 16 { 1 } else { 2 };
         let [title, tabs, filter, list, hint, footer] = Layout::vertical([
-            Constraint::Length(2),
-            Constraint::Length(2),
+            Constraint::Length(spacing),
+            Constraint::Length(spacing),
             Constraint::Length(1),
             Constraint::Min(1),
             Constraint::Length(2),
@@ -78,10 +80,13 @@ impl App<'_> {
         } else {
             ["模型", "Agent", "提供商", "技能", "MCP", "提示词"]
         };
-        let names = labels
-            .iter()
-            .enumerate()
-            .map(|(idx, name)| format!("{} {name}", idx + 1));
+        let names = labels.iter().enumerate().map(|(idx, name)| {
+            if compact && idx != self.page {
+                (idx + 1).to_string()
+            } else {
+                format!("{} {name}", idx + 1)
+            }
+        });
         frame.render_widget(
             Tabs::new(names)
                 .select(self.page)
@@ -99,19 +104,29 @@ impl App<'_> {
         } else {
             ""
         };
-        frame.render_widget(
-            Line::from(vec![
-                format!(
-                    "  {star}{} / {}    ",
-                    (self.index + 1).min(self.rows.len()),
-                    self.rows.len()
-                )
-                .cyan(),
-                format!("/ {query}{}", if self.typing { "▏" } else { "" }).bold(),
-            ]),
-            filter,
+        let counter = format!(
+            "  {star}{} / {}   / ",
+            (self.index + 1).min(self.rows.len()),
+            self.rows.len()
         );
-        let panel = Block::bordered().border_style(Style::new().dark_gray());
+        let [count, search] = Layout::horizontal([
+            Constraint::Length(Line::from(counter.as_str()).width() as u16),
+            Constraint::Fill(1),
+        ])
+        .areas(filter);
+        frame.render_widget(counter.cyan(), count);
+        let entry = Line::from(format!("{query}{}", if self.typing { "▏" } else { "" }));
+        let entry = if entry.width() > search.width as usize {
+            entry.right_aligned()
+        } else {
+            entry
+        };
+        frame.render_widget(entry.bold(), search);
+        let panel = Block::bordered().border_style(if self.typing {
+            Style::new().cyan()
+        } else {
+            Style::new().dark_gray()
+        });
         let inside = panel.inner(list);
         frame.render_widget(panel, list);
         let height = inside.height as usize;
@@ -136,10 +151,16 @@ impl App<'_> {
             } else {
                 Style::default()
             };
+            let (source_width, detail_width) = match kind {
+                "agent" | "provider" => (0, 42),
+                "prompt" => (32, 0),
+                "model" if compact => (33, 0),
+                _ => (20, 27),
+            };
             let [item, provider, extra] = Layout::horizontal([
-                Constraint::Percentage(53),
-                Constraint::Percentage(20),
-                Constraint::Percentage(27),
+                Constraint::Fill(1),
+                Constraint::Percentage(source_width),
+                Constraint::Percentage(detail_width),
             ])
             .areas(row);
             let meta = if active && matches!(kind, "skill" | "mcp") {
@@ -175,7 +196,12 @@ impl App<'_> {
         }
         if self.rows.is_empty() {
             frame.render_widget(
-                Paragraph::new(if self.store.sources.is_empty() {
+                Paragraph::new(if !self.query.is_empty() {
+                    self.tr(
+                        " 没有匹配项 · Esc 清空搜索",
+                        " No results · Esc Clear search",
+                    )
+                } else if self.store.sources.is_empty() {
                     self.tr(" n 添加提供商", " n Add provider")
                 } else {
                     self.tr(" 没有匹配项", " No results")
@@ -183,20 +209,31 @@ impl App<'_> {
                 inside,
             );
         }
+        let actions = if self.typing {
+            self.tr("Enter 保留筛选   Esc 清空", "Enter Keep filter   Esc Clear")
+        } else {
+            self.hint()
+        };
         frame.render_widget(
-            Paragraph::new(format!("  {}", self.hint()))
+            Paragraph::new(format!("  {actions}"))
                 .cyan()
                 .wrap(Wrap { trim: false }),
             hint,
         );
-        frame.render_widget(
-            Paragraph::new(self.tr(
+        let shortcuts = if self.typing {
+            self.tr("  ↑↓ 进入结果列表", "  ↑↓ Browse results")
+        } else if compact {
+            self.tr(
+                " ↑↓移动 Tab切页 /搜索 ?帮助 q退出",
+                " ↑↓ Move Tab Page / Find ? Help q Quit",
+            )
+        } else {
+            self.tr(
                 "  ↑↓ 选择    Tab 切换    / 搜索    Esc 返回    ? 快捷键    q 退出",
                 "  ↑↓ Move    Tab Switch    / Search    Esc Back    ? Help    q Quit",
-            ))
-            .bold(),
-            footer,
-        );
+            )
+        };
+        frame.render_widget(Paragraph::new(shortcuts).bold(), footer);
         if self.help || !self.message.is_empty() || self.worker.is_some() {
             let message = if self.help {
                 format!("{}\n\n{}\n\n{}",self.hint(),self.tr("1–6 切换页面 · j/k 上下 · PgUp/PgDn 翻页 · Home/End 首尾\n/ 输入关键词，Enter 保留筛选，Esc 清空 · r 重载 · n 添加提供商","1–6 Tabs · j/k Move · PgUp/PgDn Page · Home/End Jump\n/ Search · Enter Keep filter · Esc Clear · r Reload · n Add provider"),self.tr("在技能和 Agent 页按空格多选，b 核对并分配，x 清空。\n未勾选 Agent 时使用当前目标。","Space marks skills and agents. Press b to review, x to clear.\nWithout marked agents, the current target is used."))
@@ -205,19 +242,32 @@ impl App<'_> {
             } else {
                 self.message.clone()
             };
-            let bottom = if self.pending.is_some() {
+            let bottom = if self.worker.is_some() {
+                ""
+            } else if self.pending.is_some() {
                 self.tr(" y 确认 · n 取消 ", " y Confirm · n Cancel ")
             } else {
                 " Esc "
             };
-            let popup = area.inner(Margin::new(3, 2));
-            frame.render_widget(ratatui::widgets::Clear, popup);
-            frame.render_widget(
-                Paragraph::new(message)
-                    .block(Block::bordered().title_bottom(bottom).cyan())
-                    .wrap(Wrap { trim: true }),
-                popup,
+            let available = area.inner(Margin::new(2, 1));
+            let body = Paragraph::new(message).wrap(Wrap { trim: true });
+            let lines = body.line_count(available.width - 2).min(u16::MAX as usize) as u16;
+            let height = lines.saturating_add(2).min(available.height);
+            let popup = Rect::new(
+                available.x,
+                available.y + (available.height - height) / 2,
+                available.width,
+                height,
             );
+            let max_scroll = lines.saturating_sub(height - 2);
+            self.max_scroll = max_scroll;
+            self.scroll = self.scroll.min(max_scroll);
+            let mut block = Block::bordered().title_bottom(bottom).cyan();
+            if max_scroll > 0 {
+                block = block.title(self.tr(" ↑↓ 滚动 ", " ↑↓ Scroll "));
+            }
+            frame.render_widget(ratatui::widgets::Clear, popup);
+            frame.render_widget(body.block(block).scroll((self.scroll, 0)), popup);
         }
     }
     fn external(&self, add: bool) -> Result<()> {
@@ -237,12 +287,8 @@ impl App<'_> {
     }
     fn events(&mut self, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
         loop {
-            let height = terminal
-                .draw(|frame| self.draw(frame))?
-                .area
-                .height
-                .saturating_sub(10)
-                .max(1);
+            let rows = terminal.draw(|frame| self.draw(frame))?.area.height;
+            let height = rows.saturating_sub(if rows < 16 { 8 } else { 10 }).max(1);
             if let Some(worker) = self.worker.as_ref() {
                 if worker.is_finished() {
                     let result = self
@@ -274,6 +320,7 @@ impl App<'_> {
             }
             let add = key.code == Char('n');
             if !self.typing
+                && self.message.is_empty()
                 && self.pending.is_none()
                 && !self.help
                 && (add || self.page == 1 && key.code == Char('e'))
@@ -347,6 +394,48 @@ fn keyboard_search_cancel_confirm_and_resize() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+fn compact_navigation_and_dialog_focus() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(temp.path(), true)?;
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(40, 10))?;
+    app.key(Char('6'), 2)?;
+    terminal.draw(|frame| app.draw(frame))?;
+    let screen = || {
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    };
+    assert!(screen().contains("6 Prompts") && screen().contains("q Quit"));
+    app.key(Char('/'), 2)?;
+    app.query = "长搜索词".repeat(20);
+    terminal.draw(|frame| app.draw(frame))?;
+    assert!(
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .any(|cell| cell.symbol() == "▏")
+    );
+    app.key(Down, 2)?;
+    assert!(!app.typing && !app.query.is_empty());
+    app.key(Esc, 2)?;
+    app.key(Char('?'), 2)?;
+    terminal.draw(|frame| app.draw(frame))?;
+    app.key(End, 2)?;
+    assert!(app.help && app.scroll > 0);
+    app.key(Esc, 2)?;
+    app.message = "Saved".into();
+    app.key(Char('d'), 2)?;
+    assert!(!app.help && app.scroll == 0 && app.message.is_empty());
+    Ok(())
+}
+
 type Row = (String, String, String);
 
 enum Pending {
@@ -370,6 +459,8 @@ struct App<'home> {
     index: usize,
     batch: SkillBatch,
     message: String,
+    scroll: u16,
+    max_scroll: u16,
     pending: Option<Pending>,
     help: bool,
     worker: Option<std::thread::JoinHandle<Result<String>>>,
@@ -392,6 +483,8 @@ impl<'home> App<'home> {
             index: 0,
             batch: SkillBatch::default(),
             message: String::new(),
+            scroll: 0,
+            max_scroll: 0,
             pending: None,
             help: false,
             worker: None,
@@ -565,9 +658,26 @@ impl<'home> App<'home> {
         Ok(())
     }
     fn key(&mut self, key: event::KeyCode, height: usize) -> Result<bool> {
-        if self.help {
-            self.help = false;
-            return Ok(true);
+        if self.help || !self.message.is_empty() {
+            let limit = self.max_scroll;
+            let offset = self.scroll.min(limit);
+            match key {
+                Up | Char('k') => self.scroll = offset.saturating_sub(1),
+                Down | Char('j') => self.scroll = offset.saturating_add(1).min(limit),
+                Home => self.scroll = 0,
+                End => self.scroll = limit,
+                _ => {
+                    self.scroll = 0;
+                    if self.pending.is_none() {
+                        self.help = false;
+                        self.message.clear();
+                        return Ok(true);
+                    }
+                }
+            }
+            if matches!(key, Up | Down | Char('j' | 'k') | Home | End) {
+                return Ok(true);
+            }
         }
         if self.pending.is_some() {
             if matches!(key, Char('y') | Char('n') | Esc) {
@@ -590,7 +700,7 @@ impl<'home> App<'home> {
                     self.query.clear();
                     self.typing = false;
                 }
-                Enter => {
+                Enter | Down | Up => {
                     self.typing = false;
                     return Ok(true);
                 }

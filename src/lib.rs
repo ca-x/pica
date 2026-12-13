@@ -22,13 +22,25 @@ pub enum CloseAction {
     Tray,
     Quit,
 }
-#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub sync_minutes: u16,
     pub link_skills: bool,
     pub close_action: CloseAction,
     pub english: bool,
     pub theme: Theme,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            sync_minutes: 5,
+            link_skills: false,
+            close_action: CloseAction::default(),
+            english: false,
+            theme: Theme::default(),
+        }
+    }
 }
 impl Preferences {
     pub fn load(root: &Path) -> Result<Self> {
@@ -177,25 +189,20 @@ impl Store {
         if source.kind == "magpie" {
             return source.refresh();
         }
-        let title = source
-            .models
-            .values()
-            .next()
-            .cloned()
-            .unwrap_or_else(|| name.into());
-        source.discover(&title)?;
-        source.discovered = true;
-        if source.sync_enabled() {
-            source.refresh_resources(&Source::resource_client(90)?)?;
-        }
+        source.refresh_catalog(name)?;
         Ok(format!("{name}：已获取 {} 个模型", source.models.len()))
     }
     pub fn sync(&mut self) -> Result<String> {
         let mut results = vec![];
         let mut succeeded = false;
         for (name, source) in &mut self.sources {
-            if source.sync_enabled() || source.kind == "magpie" && source.capabilities.is_none() {
-                match source.refresh() {
+            if source.can_sync() {
+                let result = if source.discovered && source.kind != "magpie" {
+                    source.refresh_catalog(name).map(|()| source.sync_report())
+                } else {
+                    source.refresh()
+                };
+                match result {
                     Ok(message) => {
                         succeeded = true;
                         results.push(format!("{name}：{message}"))
@@ -210,6 +217,27 @@ impl Store {
     }
 }
 impl Source {
+    pub fn can_sync(&self) -> bool {
+        self.kind == "magpie" || self.discovered || self.sync_enabled()
+    }
+    fn refresh_catalog(&mut self, name: &str) -> Result<()> {
+        let models = std::mem::take(&mut self.models);
+        let labels = std::mem::take(&mut self.labels);
+        let title = models.values().next().map_or(name, String::as_str);
+        let result = self.discover(title).and_then(|()| {
+            if self.sync_enabled() {
+                self.refresh_resources(&Self::resource_client(90)?)?;
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            self.models = models;
+            self.labels = labels;
+            return Err(error);
+        }
+        self.discovered = true;
+        Ok(())
+    }
     pub fn fetch_icon(&mut self) -> Result<()> {
         let url = Url::parse(&self.url)?.join("/favicon.ico")?;
         let client = Client::builder()

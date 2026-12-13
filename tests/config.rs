@@ -41,6 +41,7 @@ fn connection_replacement_is_explicit_and_endpoint_bound() -> anyhow::Result<()>
 fn preferences_and_search() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let prefs = Preferences {
+        sync_minutes: 30,
         link_skills: true,
         close_action: pica::CloseAction::Tray,
         english: true,
@@ -50,6 +51,7 @@ fn preferences_and_search() -> anyhow::Result<()> {
     assert!(Preferences::load(temp.path())? == prefs);
     let legacy: Preferences = serde_json::from_str(r#"{"english":true,"theme":"Dark"}"#)?;
     assert!(legacy.close_action == pica::CloseAction::Ask);
+    assert_eq!(legacy.sync_minutes, 5);
     let mut store = Store::default();
     let source = store.sources.entry("main".into()).or_default();
     for id in ["a/gpt-5-mini", "gpt-5", "b/gpt-5"] {

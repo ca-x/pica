@@ -46,6 +46,7 @@ fn native(registry: &mut Registry) {
 struct Session {
     owner: nsh_core::element::Owner,
     model_query: Signal<String>,
+    folded_paths: Signal<std::collections::BTreeSet<(String, String)>>,
     model_provider: Signal<String>,
     model_vendor: Signal<String>,
     agent_query: Signal<String>,
@@ -55,6 +56,7 @@ struct Session {
     config_revision: Signal<u64>,
     favorites: Signal<bool>,
     prefs: Signal<pica::Preferences>,
+    startup: Signal<settings::Startup>,
     draft: Signal<Option<Rc<catalog::Draft>>>,
     data: Signal<Rc<Store>>,
     status: Signal<String>,
@@ -73,6 +75,9 @@ impl Session {
             self.status.set(String::new());
         }
         self.section.set(section);
+        if section == "settings" {
+            self.refresh_startup(None);
+        }
     }
     fn browse_source(self, name: String) {
         self.model_provider.set(name);
@@ -114,6 +119,9 @@ impl Session {
                 Ok(Err(err)) => self.status.set(format!("{err:#}")),
                 Err(err) => self.status.set(err.to_string()),
             }
+            if self.section.get_untracked() == "skill" {
+                self.config_revision.update(|revision| *revision += 1);
+            }
             self.busy.set(false);
         });
     }
@@ -123,7 +131,7 @@ impl Session {
             .get_untracked()
             .sources
             .values()
-            .any(Source::sync_enabled)
+            .any(Source::can_sync)
         {
             self.run(|| Store::change(&home()?, Store::sync))
         }
@@ -582,20 +590,6 @@ fn show(main: &WindowRef) {
     main.restore();
     main.focus()
 }
-fn launch() -> Result<String> {
-    let path = std::env::current_exe()?;
-    let entry = auto_launch::AutoLaunchBuilder::new()
-        .set_app_name("Pica")
-        .set_app_path(path.to_str().context("路径无效")?)
-        .build()?;
-    if entry.is_enabled()? {
-        entry.disable()?;
-        Ok("已关闭开机启动".into())
-    } else {
-        entry.enable()?;
-        Ok("已开启开机启动".into())
-    }
-}
 
 #[component]
 pub fn App() -> impl IntoElement {
@@ -610,17 +604,14 @@ pub fn App() -> impl IntoElement {
                 .thumbnail(96, 96)
                 .into_rgba8();
             let icon = ImageSrc::rgba(logo.width(), logo.height(), logo.into_raw());
-            let prefs = if cfg!(test) {
-                Default::default()
-            } else {
-                home()
-                    .and_then(|root| pica::Preferences::load(&root))
-                    .unwrap_or_default()
-            };
+            let prefs = home()
+                .and_then(|root| pica::Preferences::load(&root))
+                .unwrap_or_default();
             settings::appearance(prefs);
             let session = Session {
                 owner: nsh_core::element::Owner::current(),
                 model_query: signal(String::new()),
+                folded_paths: signal(Default::default()),
                 model_provider: signal(String::new()),
                 model_vendor: signal(String::new()),
                 agent_query: signal(String::new()),
@@ -630,6 +621,7 @@ pub fn App() -> impl IntoElement {
                 config_revision: signal(0),
                 favorites: signal(false),
                 prefs: signal(prefs),
+                startup: signal(settings::Startup::Unknown),
                 draft: signal(None),
                 data: signal(Rc::new(Store::default())),
                 status: signal(t!("app.loading")),
@@ -647,8 +639,14 @@ pub fn App() -> impl IntoElement {
             let reopen_window = app_window.clone();
             on_reopen(move || show(&reopen_window));
             app_window.on_focus_change(move |focused| {
-                if focused && session.section.get_untracked() == "agents" {
-                    session.config_revision.update(|revision| *revision += 1);
+                if focused {
+                    match session.section.get_untracked() {
+                        "agents" | "skill" => {
+                            session.config_revision.update(|revision| *revision += 1)
+                        }
+                        "settings" => session.refresh_startup(None),
+                        _ => {}
+                    }
                 }
             });
             effect(move || {
@@ -656,13 +654,7 @@ pub fn App() -> impl IntoElement {
                 let click_window = app_window.clone();
                 let mut items =
                     vec![MenuItem::new(t!("app.show")).on_select(move || show(&menu_window))];
-                if session
-                    .data
-                    .get()
-                    .sources
-                    .values()
-                    .any(Source::sync_enabled)
-                {
+                if session.data.get().sources.values().any(Source::can_sync) {
                     items.push(MenuItem::new(t!("app.sync")).on_select(move || session.sync()));
                 }
                 items.push(MenuItem::new(t!("app.quit")).on_select(quit));
@@ -681,14 +673,13 @@ pub fn App() -> impl IntoElement {
                 {
                     Ok(Ok((loaded, store))) => {
                         pages.set(loaded);
-                        let sync = store.sources.values().any(Source::sync_enabled);
                         let has_sources = !store.sources.is_empty();
                         session.data.set(Rc::new(store));
                         if has_sources && session.section.get_untracked() == "sources" {
                             session.section.set("model")
                         };
                         session.status.set(String::new());
-                        if sync {
+                        if session.prefs.get_untracked().sync_minutes != 0 {
                             session.sync()
                         }
                     }
@@ -696,21 +687,29 @@ pub fn App() -> impl IntoElement {
                     Err(err) => session.status.set(err.to_string()),
                 }
             });
-            set_interval(Duration::from_secs(300), move || {
-                if session
-                    .data
-                    .get_untracked()
-                    .sources
-                    .values()
-                    .any(Source::sync_enabled)
-                {
-                    session.sync()
+            let interval = computed(move || session.prefs.get().sync_minutes);
+            let timer = std::cell::Cell::new(None::<nsh_core::element::Spawned<()>>);
+            effect(move || {
+                let minutes = interval.get();
+                if let Some(previous) = timer.take() {
+                    previous.cancel();
+                }
+                if minutes != 0 {
+                    let period = Duration::from_secs(u64::from(minutes) * 60);
+                    timer.set(Some(set_interval(period, move || session.sync())));
                 }
             });
             let template = signal("magpie");
             let collapsed = signal(false);
+            let about_icon = icon.clone();
+            let narrow = signal(false);
+            let narrow_expanded = signal(false);
             let nav = dynamic(move || {
-                let compact = collapsed.get();
+                let compact = if narrow.get() {
+                    !narrow_expanded.get()
+                } else {
+                    collapsed.get()
+                };
                 let toggle = nav_button(
                     if compact {
                         t!("nav.expand")
@@ -724,7 +723,13 @@ pub fn App() -> impl IntoElement {
                     },
                     true,
                     false,
-                    move || collapsed.set(!compact),
+                    move || {
+                        if narrow.get_untracked() {
+                            narrow_expanded.set(compact);
+                        } else {
+                            collapsed.set(!compact);
+                        }
+                    },
                 );
                 let mut header = view().items_center().gap_2();
                 if !compact {
@@ -753,6 +758,7 @@ pub fn App() -> impl IntoElement {
                     ("mcp", "MCP".into(), Lucide::Plug),
                     ("prompt", t!("nav.prompts"), Lucide::MessageSquare),
                     ("settings", t!("nav.settings"), Lucide::Settings),
+                    ("about", t!("nav.about"), Lucide::Info),
                 ] {
                     if matches!(id, "skill" | "settings") {
                         sidebar = sidebar.child(view().h_3());
@@ -762,7 +768,10 @@ pub fn App() -> impl IntoElement {
                         glyph,
                         compact,
                         current == id,
-                        move || session.navigate(id),
+                        move || {
+                            narrow_expanded.set(false);
+                            session.navigate(id);
+                        },
                     ))
                 }
                 scroll()
@@ -774,6 +783,9 @@ pub fn App() -> impl IntoElement {
                 .flex_row()
                 .bg(|| theme().background)
                 .text_color(|| theme().foreground)
+                .on_layout(move |bounds: &nsh_core::Bounds<nsh_core::Points>| {
+                    narrow.set(bounds.size.width < px(800.));
+                })
                 .child(nav)
                 .child(
                     view()
@@ -797,6 +809,7 @@ pub fn App() -> impl IntoElement {
                                     "prompt" => t!("nav.prompts"),
                                     "mcp" => t!("resource.mcp"),
                                     "settings" => t!("prefs.title"),
+                                    "about" => t!("about.title"),
                                     _ => "Magpie".into(),
                                 }
                             };
@@ -810,12 +823,8 @@ pub fn App() -> impl IntoElement {
                                     text(session.status.get()).text_sm().min_w(px(96.)).flex_1(),
                                 );
                             if session.draft.get().is_none()
-                                && session
-                                    .data
-                                    .get()
-                                    .sources
-                                    .values()
-                                    .any(Source::sync_enabled)
+                                && session.section.get() != "about"
+                                && session.data.get().sources.values().any(Source::can_sync)
                             {
                                 header.child(action(t!("app.sync"), false, move || session.sync()))
                             } else {
@@ -835,6 +844,9 @@ pub fn App() -> impl IntoElement {
                             }
                             if section == "settings" {
                                 return settings::page(session);
+                            }
+                            if section == "about" {
+                                return settings::about(session, about_icon.clone());
                             }
                             if matches!(section, "model" | "agents") {
                                 return catalog::models(session, section == "agents");
@@ -892,7 +904,10 @@ fn browse() -> Result<(), String> {
     let address = format!("http://{}/v1", listener.local_addr().unwrap());
     Store::change(temp.path(), |store| {
         let mut source = Source::new(plugins::pages()?[1], &address, "mock".into(), "demo-0000")?;
-        for index in 1..1400 {
+        for model in ["agy-cli/claude", "agy-cli/gemini"] {
+            source.models.insert(model.into(), "agy-cli".into());
+        }
+        for index in 3..1400 {
             source
                 .models
                 .insert(format!("demo-{index:04}"), "example".into());
@@ -917,8 +932,55 @@ fn browse() -> Result<(), String> {
         Some("关闭窗口时如何处理？")
     );
     app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
+    app.wait_for("agy-cli/claude")?;
+    app.press("▾  agy-cli   2")?;
+    app.wait_for_gone("agy-cli/claude", Duration::from_secs(2))?;
+    app.type_text("搜索模型、别名或提供商", "agy-cli/claude")?;
+    app.wait_for("agy-cli/claude")?;
+    app.clear("搜索模型、别名或提供商")?;
+    app.wait_for("▸  agy-cli   2")?;
+    app.press("展开全部路径")?;
+    app.wait_for("agy-cli/gemini")?;
     app.type_text("搜索模型、别名或提供商", "demo-1399")?;
     app.wait_for("匹配 1 / 1400 个模型")?;
+    app.press("测试")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
+    let model_listener = listener.try_clone().unwrap();
+    let model_server = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let (mut stream, _) = model_listener.accept().unwrap();
+        let mut reader = BufReader::new(&stream);
+        let headers = reader
+            .by_ref()
+            .lines()
+            .map(Result::unwrap)
+            .take_while(|line| !line.is_empty())
+            .collect::<Vec<_>>();
+        assert!(headers[0].starts_with("POST /v1/responses "));
+        let length = headers
+            .iter()
+            .find_map(|line| {
+                line.to_lowercase()
+                    .strip_prefix("content-length: ")?
+                    .parse()
+                    .ok()
+            })
+            .unwrap();
+        let mut request = vec![0; length];
+        reader.read_exact(&mut request).unwrap();
+        assert!(String::from_utf8(request).unwrap().contains("demo-1399"));
+        let body = r#"{"id":"resp_1","object":"response","created_at":1,"model":"demo-1399","status":"completed","output":[{"type":"message","id":"msg_1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"OK","annotations":[]}]}],"usage":{"input_tokens":3,"output_tokens":1,"total_tokens":4}}"#;
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    });
+    app.press("测试")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("Responses".into()))?;
+    app.wait_until("model test result", Duration::from_secs(5), |screen| {
+        screen
+            .texts()
+            .iter()
+            .any(|text| text.starts_with("✓ openai · demo-1399 · "))
+    })?;
+    model_server.join().unwrap();
     app.press("收起侧栏")?;
     app.press("展开侧栏")?;
     app.wait_for("匹配 1 / 1400 个模型")?;
@@ -1048,17 +1110,80 @@ fn browse() -> Result<(), String> {
     app.press("启用")?;
     app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
     assert!(!temp.path().join(".claude/skills/review").exists());
+    app.press("启用")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press(
+        "分配 1 个技能给 1 个 Agent".into(),
+    ))?;
+    app.wait_for("已安装 1 · 已保留 0 · 失败 0")?;
+    assert!(temp.path().join(".claude/skills/review/SKILL.md").exists());
     app.press_key("Escape")?;
+    app.wait_for("✓")?;
+    app.press("Claude Code · 已分配 · 关闭")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("移除分配".into()))?;
+    app.wait_for("已移除 1 · 已保留 0 · 失败 0")?;
+    app.wait_for_gone("✓", Duration::from_secs(2))?;
+    assert!(!temp.path().join(".claude/skills/review").exists());
     app.press("设置")?;
+    app.wait_for("开机启动：已关闭")?;
+    for section in ["界面与语言", "启动与窗口", "自动同步", "技能管理"] {
+        app.wait_for(section)?;
+    }
+    app.press("15 分钟")?;
+    assert_eq!(
+        pica::Preferences::load(temp.path()).unwrap().sync_minutes,
+        15
+    );
+    app.press("关闭自动同步")?;
+    assert_eq!(
+        pica::Preferences::load(temp.path()).unwrap().sync_minutes,
+        0
+    );
+    app.press("开启开机启动")?;
+    app.wait_for("开机启动：已开启")?;
+    std::fs::remove_file(temp.path().join("mock-startup")).unwrap();
+    app.press("技能")?;
+    app.press("设置")?;
+    app.wait_for("开机启动：已关闭")?;
+    app.press("开启开机启动")?;
+    app.wait_for("开机启动：已开启")?;
+    #[cfg(unix)]
+    {
+        app.press("软链接")?;
+        app.press("技能")?;
+        app.press("Claude Code · 启用")?;
+        app.answer_dialog(nsh_testing::DialogAnswer::Press(
+            "分配 1 个技能给 1 个 Agent".into(),
+        ))?;
+        app.wait_for("✓")?;
+        let target = temp.path().join(".claude/skills/review");
+        assert!(target.is_symlink());
+        app.press("Claude Code · 已分配 · 关闭")?;
+        app.answer_dialog(nsh_testing::DialogAnswer::Press("移除分配".into()))?;
+        app.wait_for_gone("✓", Duration::from_secs(2))?;
+        assert!(!target.is_symlink());
+        app.press("设置")?;
+        app.wait_for("开机启动：已开启")?;
+    }
     app.set_viewport(nsh_core::Size::new(px(390.), px(844.)))?;
+    app.wait_for("展开侧栏")?;
     app.press("English")?;
+    app.wait_for("Automatic sync")?;
     app.wait_for("Appearance")?;
     app.wait_for("Preferences saved")?;
+    app.wait_for("Launch at login: On")?;
+    app.press("Disable launch at login")?;
+    app.wait_for("Launch at login: Off")?;
+    assert!(!app.shows("Check for updates"));
+    app.press("About")?;
+    app.wait_for("About Pica")?;
+    app.wait_for(concat!("Pica ", env!("CARGO_PKG_VERSION")))?;
+    app.wait_for("Release notes")?;
     app.wait_for("Check for updates")?;
     app.press("Check for updates")?;
     app.wait_for("Up to date")?;
     assert!(app.pending_dialog().is_none());
     app.set_viewport(nsh_core::Size::new(px(760.), px(640.)))?;
+    app.press("Settings")?;
     let saved_close = || pica::Preferences::load(temp.path()).unwrap().close_action;
     app.press("Quit")?;
     assert!(saved_close() == pica::CloseAction::Quit);
@@ -1068,6 +1193,10 @@ fn browse() -> Result<(), String> {
     app.press("System")?;
     app.press("简体中文")?;
     app.wait_for("主题")?;
+    assert!(!app.shows("检查更新"));
+    app.press("关于")?;
+    app.wait_for("关于 Pica")?;
+    app.wait_for("反馈问题")?;
     app.press("检查更新")?;
     app.wait_for("已是最新版本")?;
     assert!(app.pending_dialog().is_none());
@@ -1126,10 +1255,12 @@ fn browse() -> Result<(), String> {
     app.reopen()?;
     assert!(app.window_state("main")?.unwrap().visible);
     drop(app);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
     Store::change(temp.path(), |store| {
         let mut source = Source::new(
             plugins::pages()?[0],
-            "https://example.org",
+            &endpoint,
             "private-test-key".into(),
             "",
         )?;
@@ -1142,10 +1273,52 @@ fn browse() -> Result<(), String> {
         Ok(String::new())
     })
     .map_err(|err| err.to_string())?;
+    let mut timed = EngineConfig::new(root());
+    timed.clock = nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+    let mut app = nsh_testing::Headless::start(timed).map_err(|err| err.to_string())?;
+    app.wait_for("立即同步")?;
+    app.fast_forward(Duration::from_secs(301))?;
+    app.press("设置")?;
+    app.wait_for("自动同步")?;
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    listener.set_nonblocking(false).unwrap();
+    let server = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Write};
+        for body in [
+            r#"{"data":[{"id":"timed"}]}"#,
+            r#"{"data":[{"id":"first"},{"id":"second"}]}"#,
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(&stream).lines().map(Result::unwrap);
+            assert!(lines.next().unwrap().starts_with("GET /v1/models "));
+            lines.take_while(|line| !line.is_empty()).for_each(drop);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    app.press("1 分钟")?;
+    app.fast_forward(Duration::from_secs(61))?;
+    app.wait_for("work：已同步 1 个模型、0 个技能、0 个 MCP、0 组提示词")?;
+    app.press("关闭自动同步")?;
+    app.fast_forward(Duration::from_secs(121))?;
+    app.wait_for("偏好已保存")?;
+    app.press("立即同步")?;
+    app.wait_for("work：已同步 2 个模型、0 个技能、0 个 MCP、0 组提示词")?;
+    server.join().unwrap();
+    drop(app);
     let mut config_ui = EngineConfig::new(root());
     config_ui.viewport = nsh_core::Size::new(px(960.), px(720.));
     let mut app = nsh_testing::Headless::start(config_ui).map_err(|err| err.to_string())?;
     app.wait_for("模型与提供商")?;
+    app.wait_for("立即同步")?;
     app.press("Agent 配置")?;
     app.wait_for("2 个模型")?;
     app.press("按来源分组")?;
