@@ -7,8 +7,6 @@ pub const PAGE: Page = Page {
     url: "",
     model: "",
     form: super::Form {
-        fields: &[super::Field::Mcp, super::Field::Library],
-        submit: "source.connect",
-        sync: true,
+        fields: &[super::Field::Icon],
     },
 };

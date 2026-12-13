@@ -83,7 +83,7 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
         .child(text(t!("editor.warning")).text_sm());
     if let Ok(agent) = agents::get(file.agent)
         && !agent.options().is_empty()
-        && file.path.ends_with(agent.files[0])
+        && file.path.ends_with(agent.files[agent.option_file()])
     {
         panel = panel.child(option_bar(session, agent, draft));
     }
@@ -98,6 +98,12 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
             Some("yml" | "yaml") => "yaml",
             _ => "json",
         };
+        if let Ok(agent) = agents::get(file.agent)
+            && !agent.options().is_empty()
+            && path.ends_with(agent.files[agent.option_file()])
+        {
+            panel = panel.child(option_bar(session, agent, content));
+        }
         editors = editors
             .child(text(path.display().to_string()))
             .child(code(content, syntax));
@@ -136,6 +142,7 @@ fn option_bar(session: Session, agent: agents::Agent, draft: Signal<SharedString
         .collect::<Vec<_>>();
     let select = nsh_longbridge::select()
         .items(choices)
+        .searchable(true)
         .accessibility_label(t!("option.field"))
         .value(move || Some(SharedString::from(selected.get())))
         .on_change(move |choice: &Option<SharedString>| {
@@ -293,7 +300,11 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
                     })
                 }))
             }
-            if agent.model.is_empty() {
+            if agent.files.is_empty() {
+                files = files.child(text(t!("models.inApp")))
+            } else if matches!(agent.id, "infinitary" | "zoo-code") {
+                files = files.child(text(t!("models.import")))
+            } else if agent.model.is_empty() {
                 files = files.child(text(t!("models.manual")))
             }
         }
@@ -360,7 +371,46 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
                     let protocol = source.kind.clone();
                     let starred = row.favorite;
                     let pair = (name.clone(), id.clone());
+                    let target = pair.clone();
                     line = line
+                        .child(action(t!("models.test"), false, move || {
+                            let (name, id) = target.clone();
+                            let data = session.data.get_untracked();
+                            let Some(source) = data.sources.get(&name) else {
+                                return;
+                            };
+                            let mut dialog = nsh_base::alert_dialog()
+                                .title(format!("{name} · {id}"))
+                                .description(t!("models.testCost"));
+                            for protocol in source.protocols() {
+                                let label = match protocol {
+                                    "openai" => "Responses",
+                                    "chat" => "Chat Completions",
+                                    "anthropic" => "Messages",
+                                    _ => "Gemini",
+                                };
+                                dialog = dialog.action(protocol.to_owned(), label);
+                            }
+                            let answer = dialog
+                                .cancel("cancel", t!("editor.cancel"))
+                                .close_on_escape(true)
+                                .show();
+                            session.task(async move {
+                                if let Ok(reply) = answer.await
+                                    && let Some(protocol) = reply.action
+                                    && protocol.as_str() != "cancel"
+                                {
+                                    let protocol = protocol.to_string();
+                                    session.run(move || {
+                                        Store::load(&home()?)?
+                                            .sources
+                                            .get(&name)
+                                            .context("Provider unavailable")?
+                                            .test_model(&id, &protocol)
+                                    })
+                                }
+                            });
+                        }))
                         .child(action(
                             t!(if starred {
                                 "models.unstar"
@@ -394,12 +444,63 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
                         }));
                     return line.into_element();
                 }
-                if agents::get(session.agent.get()).is_ok_and(|agent| agent.accepts(&source.kind)) {
+                let target = agents::get(session.agent.get()).ok();
+                if target.is_some_and(|agent| agent.accepts(&source.kind)) {
                     line = line.child(action(t!("models.preview"), false, move || {
                         session.preview(name.clone(), "model", id.clone())
                     }))
+                } else if let Some(agent) = target.filter(|agent| agent.model.is_empty()) {
+                    let urls = source
+                        .protocols()
+                        .into_iter()
+                        .filter_map(|protocol| {
+                            let url = source.connection_url(protocol).ok()?;
+                            Some((protocol.to_owned(), url))
+                        })
+                        .collect::<Vec<_>>();
+                    line = line.child(action(t!("models.connect"), false, move || {
+                        let mut dialog = nsh_base::alert_dialog()
+                            .title(format!("{} · {name}", agent.title))
+                            .description(format!(
+                                "{}\n{}",
+                                id,
+                                urls.iter()
+                                    .map(|(protocol, url)| format!("{protocol}: {url}"))
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            ));
+                        let mut values = vec![id.clone()];
+                        dialog = dialog.action("0", t!("models.copyId"));
+                        for (_, url) in &urls {
+                            if !values.contains(url) {
+                                let suffix = if urls.len() > 1 && url.ends_with("/v1") {
+                                    " /v1"
+                                } else {
+                                    ""
+                                };
+                                dialog = dialog.action(
+                                    values.len().to_string(),
+                                    format!("{}{suffix}", t!("models.copyUrl")),
+                                );
+                                values.push(url.clone());
+                            }
+                        }
+                        let answer = dialog
+                            .cancel("cancel", t!("editor.cancel"))
+                            .close_on_escape(true)
+                            .show();
+                        session.task(async move {
+                            if let Ok(reply) = answer.await
+                                && let Some(index) =
+                                    reply.action.and_then(|value| value.parse::<usize>().ok())
+                                && let Some(value) = values.get(index)
+                            {
+                                let _ = nsh_core::element::set_clipboard_text(value.clone()).await;
+                            }
+                        });
+                    }))
                 } else {
-                    line = line.child(text(t!("models.readonly")).text_sm())
+                    line = line.child(text(t!("models.mismatch")).text_sm())
                 }
                 line.into_element()
             })

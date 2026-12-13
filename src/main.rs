@@ -19,6 +19,18 @@ fn args(english: bool) -> Args {
             "Copy a local skill without uploading or overwriting it",
         ),
         ("refresh", "Refresh a single source"),
+        (
+            "probe",
+            "Check resource support; opt in with --mcp or --library",
+        ),
+        (
+            "test",
+            "Send one short inference request (may incur charges)",
+        ),
+        (
+            "connection",
+            "Show direct connection details without credentials",
+        ),
         ("remove", "Forget a source without deleting agent files"),
         (
             "set",
@@ -30,7 +42,7 @@ fn args(english: bool) -> Args {
         ),
         ("edit", "Edit with EDITOR and validate before saving"),
         ("add", "Connect Magpie or an API using a prompt or PICA_KEY"),
-        ("sync", "Sync all Magpie sources"),
+        ("sync", "Sync enabled providers"),
         ("list", "List resources and local skills"),
         (
             "status",
@@ -71,6 +83,19 @@ enum Action {
     },
     #[command(about = "查看 Agent 能力及配置路径")]
     Agents,
+    #[command(about = "显示手动配置的地址和模型，不输出密钥")]
+    Connection {
+        source: String,
+        agent: String,
+        model: String,
+    },
+    #[command(about = "发送一次短推理请求，可能产生费用")]
+    Test {
+        source: String,
+        model: String,
+        #[arg(long, value_parser = ["openai", "chat", "anthropic", "gemini"])]
+        protocol: Option<String>,
+    },
     #[command(about = "查看提供商和默认 API 地址")]
     Providers,
     #[command(about = "列出本地来源及模型数量，不显示密钥")]
@@ -90,6 +115,16 @@ enum Action {
     },
     #[command(about = "刷新指定来源的模型或 Magpie 资源库")]
     Refresh { name: String },
+    #[command(about = "探测来源资源；用 --mcp 或 --library 启用同步")]
+    Probe {
+        name: String,
+        #[arg(long)]
+        mcp: bool,
+        #[arg(long)]
+        library: bool,
+        #[arg(long, conflicts_with_all = ["mcp", "library"])]
+        disable: bool,
+    },
     #[command(about = "移除本地来源，不删除 Agent 配置")]
     Remove { name: String },
     #[command(about = "修改 Agent 选项，传空字符串移除选项")]
@@ -127,7 +162,7 @@ enum Action {
         #[arg(long)]
         fetch_icon: bool,
     },
-    #[command(about = "更新所有 Magpie 资源库")]
+    #[command(about = "同步已启用的提供商")]
     Sync,
     #[command(about = "查看资源和本地技能")]
     List,
@@ -157,15 +192,18 @@ fn main() -> Result<()> {
     let action = match args(english).command {
         Some(action) => action,
         None => match ask(tr(
-            "1 连接 Magpie   2 同步   3 查看资源   4 分配资源   5 搜索模型   6 编辑 Agent",
-            "1 Connect Magpie   2 Sync   3 List   4 Apply   5 Search   6 Edit agent",
+            "1 添加提供商   2 同步   3 查看资源   4 分配资源   5 搜索模型   6 编辑 Agent",
+            "1 Add provider   2 Sync   3 List   4 Apply   5 Search   6 Edit agent",
         ))?
         .as_str()
         {
             "1" => Action::Add {
                 name: ask(tr("名称", "Name"))?,
                 address: None,
-                kind: "magpie".into(),
+                kind: ask(tr(
+                    "提供商 ID（magpie / openai / chat / anthropic / gemini）",
+                    "Provider ID (magpie / openai / chat / anthropic / gemini)",
+                ))?,
                 model: String::new(),
                 no_mcp: false,
                 no_library: false,
@@ -192,13 +230,41 @@ fn main() -> Result<()> {
                     "Agent ID（运行 pica agents 查看能力）",
                     "Agent ID (see pica agents)",
                 ))?,
-                kind: ask("model / skill / mcp / remove-mcp / prompt")?,
+                kind: ask(
+                    "model / skill / update-skill / remove-skill / mcp / remove-mcp / prompt",
+                )?,
                 id: ask(tr("资源 ID", "Resource ID"))?,
             },
             _ => return Ok(()),
         },
     };
     let message = match action {
+        Action::Connection {
+            source,
+            agent,
+            model,
+        } => {
+            let store = Store::load(&root)?;
+            let provider = store.sources.get(&source).context("找不到提供商")?;
+            let plugin = pica::agents::get(&agent)?;
+            anyhow::ensure!(provider.models.contains_key(&model), "找不到模型");
+            for protocol in provider.protocols() {
+                println!("{protocol}: {}", provider.connection_url(protocol)?);
+            }
+            format!("{} · {model}", plugin.title)
+        }
+        Action::Test {
+            source,
+            model,
+            protocol,
+        } => {
+            let store = Store::load(&root)?;
+            let provider = store.sources.get(&source).context("找不到提供商")?;
+            provider.test_model(
+                &model,
+                protocol.as_deref().unwrap_or(provider.protocols()[0]),
+            )?
+        }
         Action::Search {
             favorites,
             query,
@@ -223,6 +289,37 @@ fn main() -> Result<()> {
                 format!("{} results; use --offset for more", hits.len())
             } else {
                 format!("共 {} 项，使用 --offset 翻页", hits.len())
+            }
+        }
+        Action::Probe {
+            name,
+            mcp,
+            library,
+            disable,
+        } => {
+            let probe = |store: &mut Store| -> Result<String> {
+                let source = store.sources.get_mut(&name).context("找不到来源")?;
+                if disable {
+                    source.configure_resources(
+                        source.capabilities.unwrap_or_default(),
+                        false,
+                        false,
+                    )?;
+                    return Ok(tr("已关闭资源同步", "Resource sync disabled").into());
+                }
+                let caps = source.probe_resources()?;
+                if mcp || library {
+                    source.configure_resources(caps, mcp, library)?;
+                }
+                Ok(format!(
+                    "{name} · MCP: {} · Skills + prompts: {}",
+                    caps.mcp, caps.library
+                ))
+            };
+            if mcp || library || disable {
+                Store::change(&root, probe)?
+            } else {
+                probe(&mut Store::load(&root)?)?
             }
         }
         Action::Agents => {
@@ -277,7 +374,10 @@ fn main() -> Result<()> {
             value,
         } => {
             let plugin = pica::agents::get(&agent)?;
-            let path = plugin.path(&root, 0)?;
+            if plugin.model == "opencode" && plugin.path(&root, 1)?.exists() {
+                anyhow::bail!("已有 JSONC 配置，请使用 pica edit {agent} 1 手动编辑");
+            }
+            let path = plugin.path(&root, plugin.option_file())?;
             let original = pica::read(&path)?;
             let updated = plugin.set_option(std::str::from_utf8(&original)?, &option, &value)?;
             pica::agents::save(&path, &original, updated.as_bytes())?
@@ -344,7 +444,13 @@ fn main() -> Result<()> {
                 Ok(key) => key,
                 Err(_) => rpassword::prompt_password("API 密钥：")?,
             };
+            let capabilities = if kind == "magpie" && !(no_library && no_mcp) {
+                Some(page.probe(&Store::default(), "", &address, key.clone())?)
+            } else {
+                None
+            };
             let input = plugins::Connection {
+                capabilities,
                 name,
                 address,
                 key,
@@ -367,6 +473,7 @@ fn main() -> Result<()> {
                     let label = match source.assignment(&root, &agent, kind, id)? {
                         pica::Assignment::Available => tr("可分配", "Available"),
                         pica::Assignment::Assigned => tr("已分配", "Assigned"),
+                        pica::Assignment::UpdateAvailable => tr("可更新", "Update available"),
                         pica::Assignment::Local => tr("本地同名，已保留", "Local copy protected"),
                     };
                     println!("{name}  {kind}  {id:?}  {label}");

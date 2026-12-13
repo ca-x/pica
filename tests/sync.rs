@@ -1,4 +1,64 @@
 use pica::{Source, Store, plugins};
+
+#[test]
+fn shared_skills_only_update_unmodified_managed_directories() -> anyhow::Result<()> {
+    use pica::Assignment;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "test".into(),
+        "",
+    )?;
+    source.skills.insert(
+        "docs".into(),
+        [
+            ("SKILL.md".into(), "aGk=".into()),
+            ("old".into(), "YQ==".into()),
+        ]
+        .into(),
+    );
+    source.apply(root, "goose", "skill", "docs")?;
+    let path = root.join(".agents/skills/docs");
+    assert_eq!(
+        source.assignment(root, "bub", "skill", "docs")?,
+        Assignment::Assigned
+    );
+    assert!(source.apply(root, "goose", "skill", "docs").is_err());
+    source
+        .skills
+        .insert("docs".into(), [("SKILL.md".into(), "???".into())].into());
+    assert!(source.apply(root, "bub", "update-skill", "docs").is_err());
+    assert_eq!(fs::read_to_string(path.join("SKILL.md"))?, "hi");
+    source
+        .skills
+        .insert("docs".into(), [("SKILL.md".into(), "bmV3".into())].into());
+    assert_eq!(
+        source.assignment(root, "goose", "skill", "docs")?,
+        Assignment::UpdateAvailable
+    );
+    fs::write(path.join(".local"), "keep")?;
+    assert_eq!(
+        source.assignment(root, "goose", "skill", "docs")?,
+        Assignment::Local
+    );
+    for kind in ["remove-skill", "update-skill"] {
+        assert!(source.apply(root, "goose", kind, "docs").is_err());
+    }
+    fs::remove_file(path.join(".local"))?;
+    source.apply(root, "bub", "update-skill", "docs")?;
+    assert!(!path.join("old").exists());
+    assert_eq!(fs::read_to_string(path.join("SKILL.md"))?, "new");
+    let backup = fs::read_dir(root.join(".pica/skill-backups/bub"))?
+        .next()
+        .unwrap()?
+        .path();
+    assert_eq!(fs::read_to_string(backup.join("docs/old"))?, "a");
+    source.apply(root, "goose", "remove-skill", "docs")?;
+    assert!(!path.exists());
+    Ok(())
+}
 use std::{
     fs,
     io::{BufRead, BufReader, Write},

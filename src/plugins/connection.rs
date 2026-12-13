@@ -1,32 +1,27 @@
 use super::Page;
-use crate::{Source, Store, valid};
+use crate::{Capabilities, Source, Store, valid};
 use anyhow::{Context, Result, ensure};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Field {
     Model,
     Icon,
-    Mcp,
-    Library,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Form {
     pub fields: &'static [Field],
-    pub submit: &'static str,
-    pub sync: bool,
 }
 
 impl Form {
     pub const API: Self = Self {
         fields: &[Field::Model, Field::Icon],
-        submit: "source.save",
-        sync: false,
     };
 }
 
 #[derive(Default)]
 pub struct Connection {
+    pub capabilities: Option<Capabilities>,
     pub name: String,
     pub address: String,
     pub key: String,
@@ -37,6 +32,31 @@ pub struct Connection {
 }
 
 impl Page {
+    pub fn probe(
+        self,
+        store: &Store,
+        name: &str,
+        address: &str,
+        key: String,
+    ) -> Result<Capabilities> {
+        let key = if key.is_empty() {
+            store
+                .sources
+                .get(name)
+                .filter(|source| {
+                    source.url == address.trim()
+                        && source.icon == self.id
+                        && source.kind == self.protocol
+                })
+                .context("请先输入 API 密钥")?
+                .key
+                .clone()
+        } else {
+            key
+        };
+        Source::credentials(self, address, key)?.probe_resources()
+    }
+
     pub fn save(self, store: &mut Store, input: Connection, replace: bool) -> Result<String> {
         valid(&input.name)?;
         let previous = store.sources.get(&input.name);
@@ -65,26 +85,26 @@ impl Page {
             !input.fetch_icon || fields.contains(&Field::Icon),
             "此插件不支持获取图标"
         );
-        ensure!(
-            !input.skip_mcp || fields.contains(&Field::Mcp),
-            "此插件没有 MCP 同步选项"
-        );
-        ensure!(
-            !input.skip_library || fields.contains(&Field::Library),
-            "此插件没有资源库同步选项"
-        );
         let mut source = Source::new(self, &input.address, key, &input.model)?;
-        source.skip_mcp = input.skip_mcp;
-        source.skip_library = input.skip_library;
+        let caps = input.capabilities.unwrap_or_default();
+        if same.is_some_and(|old| old.sync_enabled()) && input.capabilities.is_none() && replace {
+            anyhow::bail!("请先重新检测同步能力，避免丢失已同步的资源");
+        }
+        source.capabilities = Some(caps);
+        source.skip_mcp = input.skip_mcp || !caps.mcp;
+        source.skip_library = input.skip_library || !caps.library;
         if let Some(old) = same {
             source.favicon.clone_from(&old.favicon);
         }
-        let status = if self.form.sync {
+        let status = if !fields.contains(&Field::Model) || source.sync_enabled() {
             source.refresh()?
-        } else if input.fetch_icon && source.fetch_icon().is_err() {
-            "已保存提供商，未获取到图标".into()
         } else {
             format!("{} · {} 个模型", input.name, source.models.len())
+        };
+        let status = if input.fetch_icon && source.fetch_icon().is_err() {
+            format!("{status}，未获取到图标")
+        } else {
+            status
         };
         store
             .favorites

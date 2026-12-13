@@ -3,6 +3,151 @@ use pica::{Assignment, Source, agents, plugins};
 use std::fs;
 
 #[test]
+fn upstream_inventory_and_direct_profiles() -> Result<()> {
+    let inventory = "claude cc-haha claude-desktop claude-science codex gemini agy dim antigravity opencode openchamber mimocode deveco pi stepcode mothx penguin aside omo prime-agent mu feynman goose cursor cursor-local zed vscode vscode-insiders vscodium zoo-code copilot-jetbrains air air-ide copilot copilot-app crush dsh ds-bot reasonix commandcode fx omp devin hermes morph kimi qwen muse oi empryo nanobot miniq paimon ante astrbot qwenpaw openclaw jcode vibe bub minimax-code droid cline qoder qoder-cn grok kigi grok-app zcode workbuddy workbuddy-ai codebuddy pencil infinitary paseo openpencil openbot craft-agents obsidian tuanjie-cowork newmax popagent pi-desktop liveagent raycast tinycast wox juggler nextai-translator kirocrew t3code orca openmausbot avibe kun nowledge-mem hanako atomcode open-code-review snow alma shelley cindy aionui cherrystudio lody";
+    let mut unique = std::collections::HashSet::new();
+    for name in inventory.split_whitespace() {
+        assert!(unique.insert(agents::get(name).context(name)?.id));
+    }
+    assert_eq!(unique.len(), 106);
+    let plugins = "claude claude-desktop codex gemini grokbuild opencode openclaw hermes pi mcode kimi dsh agy omp copilot workbuddy codebuddy zcode qoder";
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org/path",
+        "test-key".into(),
+        "",
+    )?;
+    source.models.insert("test-model".into(), "custom".into());
+    for name in plugins.split_whitespace() {
+        let temp = tempfile::tempdir()?;
+        let changes = source
+            .changes(temp.path(), name, "model", "test-model")
+            .context(name)?;
+        assert!(
+            changes
+                .iter()
+                .all(|(path, _, _)| path.starts_with(temp.path()) && !path.exists())
+        );
+        agents::save_all(&changes)?;
+        if name == "dsh" {
+            let home = temp.path().join(".dsh");
+            assert!(home.join("profiles/desktop/cordis.patch.yml").exists());
+            assert!(!home.join("profiles/headless").exists());
+            assert!(
+                !fs::read_to_string(home.join("profiles/web/cordis.patch.yml"))?
+                    .contains("test-key")
+            );
+            assert!(
+                fs::read_to_string(home.join(".credentials.yaml"))?
+                    .contains("PICA_DSH_KEY: test-key")
+            );
+        } else if name == "claude-desktop" {
+            let meta: serde_json::Value = serde_json::from_slice(&fs::read(&changes[1].0)?)?;
+            assert_eq!(
+                changes[0].0.file_stem().unwrap().to_str(),
+                meta["appliedId"].as_str()
+            );
+            assert_eq!(meta["entries"][0]["id"], meta["appliedId"]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn protocol_switches_keep_unrelated_settings_and_remove_stale_keys() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let pages = plugins::pages()?;
+    let provider = |kind: &str, url: &str, model: &str| {
+        Source::new(
+            *pages.iter().find(|page| page.id == kind).unwrap(),
+            url,
+            format!("{kind}-secret"),
+            model,
+        )
+    };
+    let google = provider(
+        "gemini",
+        "https://generativelanguage.googleapis.com/v1beta",
+        "models/flash",
+    )?;
+    let chat = provider("chat", "https://example.org/api/v1", "chat-model")?;
+    let responses = provider("openai", "https://example.org/api/v1", "new-model")?;
+    let messages = provider("anthropic", "https://example.org/claude", "sonnet")?;
+    let doc = |agent| -> Result<serde_json::Value> {
+        Ok(serde_json::from_slice(&fs::read(
+            agents::get(agent)?.path(root, 0)?,
+        )?)?)
+    };
+    google.apply(root, "agy", "model", "flash")?;
+    assert_eq!(doc("agy")?["gateway"]["apiKey"], "");
+    assert_eq!(
+        doc("agy")?["gateway"]["customHeaders"]["x-goog-api-key"],
+        "gemini-secret"
+    );
+    chat.apply(root, "agy", "model", "chat-model")?;
+    assert_eq!(doc("agy")?["gateway"]["url"], "https://example.org/api");
+    assert!(!doc("agy")?.to_string().contains("gemini-secret"));
+    responses.apply(root, "copilot", "model", "new-model")?;
+    assert_eq!(doc("copilot")?["providers"][0]["wireApi"], "responses");
+    messages.apply(root, "copilot", "model", "sonnet")?;
+    let copilot = doc("copilot")?;
+    assert_eq!(copilot["providers"][0]["type"], "anthropic");
+    assert!(copilot["providers"][0].get("wireApi").is_none());
+    assert!(!copilot.to_string().contains("new-model"));
+    assert!(chat.changes(root, "codex", "model", "chat-model").is_err());
+    for (source, model, api) in [
+        (&google, "flash", "google-generative-ai"),
+        (&responses, "new-model", "openai-responses"),
+        (&messages, "sonnet", "anthropic-messages"),
+    ] {
+        source.apply(root, "pi", "model", model)?;
+        assert_eq!(doc("pi")?["providers"]["pica"]["api"], api);
+    }
+    Ok(())
+}
+
+#[test]
+fn companion_options_round_trip() -> Result<()> {
+    for (agent, original, option, value) in [
+        (
+            "kimi",
+            "[models.worker]\nmodel='keep'\n[thinking]\nenabled=false\n",
+            "subagent",
+            "worker",
+        ),
+        (
+            "cline",
+            r#"{"lastUsedProvider":"keep","providers":{"keep":{"settings":{}}}}"#,
+            "effort",
+            "none",
+        ),
+        ("snow", r#"{"keep":true}"#, "effort", "high"),
+        ("omp", "keep: true", "advisor_review", "off"),
+        ("omp", "keep: true", "advisor_wait", "3"),
+        ("hermes", "keep: true", "vision", "image-model"),
+        ("codex", "# keep\n", "review_model", "review"),
+    ] {
+        let plugin = agents::get(agent)?;
+        let updated = plugin.set_option(original, option, value)?;
+        assert_eq!(
+            plugin.option_value(&updated, option)?.as_deref(),
+            Some(value),
+            "{agent}"
+        );
+        let removed = plugin.set_option(&updated, option, "")?;
+        assert_eq!(plugin.option_value(&removed, option)?, None);
+        assert!(removed.contains("keep"));
+    }
+    assert!(
+        agents::get("kimi")?
+            .set_option("", "subagent", "unknown")
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn role_choices_follow_credentials_and_vscode_keeps_other_models() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -70,8 +215,11 @@ fn every_registered_capability_can_write_in_isolation() -> Result<()> {
             let text = std::str::from_utf8(&updated)?;
             assert!(
                 text.contains("https://gateway.example.org/prefix")
-                    && (agent.id == "gemini" || text.contains(model))
-                    && text.contains("demo-key"),
+                    && text.contains(model)
+                    && source
+                        .changes(root, agent.id, "model", model)?
+                        .iter()
+                        .any(|(_, _, bytes)| String::from_utf8_lossy(bytes).contains("demo-key")),
                 "{}",
                 agent.id
             );
@@ -110,7 +258,7 @@ fn every_registered_capability_can_write_in_isolation() -> Result<()> {
             source.apply(root, agent.id, "skill", "demo")?;
             assert_eq!(
                 source.assignment(root, agent.id, "skill", "demo")?,
-                Assignment::Local
+                Assignment::Assigned
             );
             assert_eq!(pica::local(root, agent.id)?, ["demo"]);
         }

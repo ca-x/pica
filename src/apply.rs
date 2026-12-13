@@ -1,5 +1,4 @@
 use super::*;
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
 use toml_edit::{DocumentMut, Item, Table, value};
 
@@ -7,6 +6,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 pub enum Assignment {
     Available,
     Assigned,
+    UpdateAvailable,
     Local,
 }
 
@@ -34,10 +34,13 @@ fn table<'data>(doc: &'data mut DocumentMut, key: &str) -> Result<&'data mut Tab
         .as_table_mut()
         .context("配置表格式不兼容")
 }
-fn folder(agent: &str) -> Result<&'static str> {
+pub(crate) fn folder(agent: &str) -> Result<&'static str> {
     let plugin = agents::get(agent)?;
     ensure!(plugin.skills, "此 Agent 未适配技能目录");
-    Ok(plugin.dir)
+    Ok(match plugin.id {
+        "craftagents" | "tuanjie-cowork" | "openbot" | "bub" | "goose" => ".agents",
+        _ => plugin.dir,
+    })
 }
 pub fn local(root: &Path, agent: &str) -> Result<Vec<String>> {
     let dir = root.join(folder(agent)?).join("skills");
@@ -98,13 +101,7 @@ impl Source {
     pub fn assignment(&self, root: &Path, agent: &str, kind: &str, id: &str) -> Result<Assignment> {
         valid(id)?;
         if kind == "skill" {
-            ensure!(self.skills.contains_key(id), "找不到技能");
-            let path = root.join(folder(agent)?).join("skills").join(id);
-            return Ok(if path.is_symlink() || path.try_exists()? {
-                Assignment::Local
-            } else {
-                Assignment::Available
-            });
+            return self.skill_status(root, agent, id);
         }
         ensure!(kind == "mcp", "请选择 skill 或 mcp");
         match self.preview(root, agent, "mcp", id) {
@@ -119,39 +116,9 @@ impl Source {
             Err(error) => Err(error),
         }
     }
-    fn install(&self, dir: &Path, id: &str) -> Result<String> {
-        valid(id)?;
-        let files = self.skills.get(id).context("找不到技能")?;
-        ensure!(files.contains_key("SKILL.md"), "技能不完整");
-        let base = dir.join("skills");
-        fs::create_dir_all(&base)?;
-        let target = base.join(id);
-        ensure!(
-            !target.try_exists()? && !target.is_symlink(),
-            "已保留同名本地技能，远程资源库仍可同步"
-        );
-        let staging = tempfile::tempdir_in(&base)?;
-        for (name, encoded) in files {
-            for part in name.split('/') {
-                ensure!(
-                    !part.is_empty()
-                        && part != "."
-                        && part != ".."
-                        && !part.contains(['\\', ':', '\0']),
-                    "技能路径无效"
-                )
-            }
-            write(&staging.path().join(name), &STANDARD.decode(encoded)?)?;
-        }
-        fs::rename(staging.path(), &target)?;
-        Ok(format!(
-            "已安装 {}。本地副本不会被同步覆盖",
-            target.display()
-        ))
-    }
     pub fn apply(&self, root: &Path, agent: &str, kind: &str, id: &str) -> Result<String> {
-        if kind == "skill" {
-            return self.install(&root.join(folder(agent)?), id);
+        if matches!(kind, "skill" | "update-skill" | "remove-skill") {
+            return self.manage_skill(root, agent, id, kind);
         }
         agents::save_all(&self.changes(root, agent, kind, id)?)
     }
@@ -163,8 +130,11 @@ impl Source {
         id: &str,
     ) -> Result<Vec<agents::Change>> {
         let mut changes = vec![self.preview(root, agent, kind, id)?];
+        if kind == "model" {
+            plugins::profiles::companions(&mut changes, agents::get(agent)?, root, self, id)?;
+        }
         if kind == "model"
-            && let Some(extra) = plugins::defaults::companion(agents::get(agent)?, root, id)?
+            && let Some(extra) = plugins::defaults::companion(agents::get(agent)?, root, id, self)?
         {
             changes.push(extra)
         }
@@ -214,10 +184,13 @@ impl Source {
         if model && plugin.model == "gemini" {
             let path = plugin.path(root, 1)?;
             let original = read(&path)?;
-            let updated = plugins::defaults::gemini_env(
+            let updated = plugins::defaults::patch_env(
                 std::str::from_utf8(&original)?,
-                &self.url,
-                &self.key,
+                &[
+                    ("GOOGLE_GEMINI_BASE_URL", &self.url),
+                    ("GEMINI_API_KEY", &self.key),
+                    ("GEMINI_MODEL", id),
+                ],
             )?;
             return Ok((path, original, updated.into_bytes()));
         }
@@ -233,6 +206,10 @@ impl Source {
             )
         }
         let original = read(&path)?;
+        if model && plugin.model == "dsh" {
+            let updated = plugins::profiles::dsh(&original, &endpoint, &self.kind, id)?;
+            return Ok((path, original, updated));
+        }
         let name = format!("pica-{id}");
         let auth = format!("Bearer {}", self.key);
         let updated = if model && plugin.model == "vscode" {
@@ -350,6 +327,8 @@ impl Source {
                     _ => object(&mut doc, "mcpServers")?,
                 };
                 let mut server = match plugin.mcp {
+                    "cline" => json!({"transport":{"type":"streamableHttp","url":endpoint}}),
+                    "antigravity" => json!({"serverUrl":endpoint}),
                     "gemini" => json!({"httpUrl":endpoint}),
                     "hermes" | "url" | "zed" => json!({"url":endpoint}),
                     "openclaw" => json!({"url":endpoint,"transport":"streamable-http"}),
@@ -361,7 +340,12 @@ impl Source {
                     "transport" => json!({"transport":"http","url":endpoint}),
                     _ => json!({"type":"http","url":endpoint}),
                 };
-                server["headers"] = json!({"Authorization":auth});
+                let connection = if plugin.mcp == "cline" {
+                    &mut server["transport"]
+                } else {
+                    &mut server
+                };
+                connection["headers"] = json!({"Authorization":auth});
                 if detach {
                     ensure!(
                         servers.get(&name) == Some(&server),
@@ -376,10 +360,16 @@ impl Source {
                     servers[name] = server;
                 }
             } else if plugin.model == "opencode" {
-                let npm = if self.kind == "chat" {
-                    "@ai-sdk/openai-compatible"
-                } else {
-                    "@ai-sdk/openai"
+                let npm = match self.kind.as_str() {
+                    "chat" => "@ai-sdk/openai-compatible",
+                    "anthropic" => "@ai-sdk/anthropic",
+                    "gemini" => "@ai-sdk/google",
+                    _ => "@ai-sdk/openai",
+                };
+                let endpoint = match self.kind.as_str() {
+                    "anthropic" => format!("{endpoint}/v1"),
+                    "gemini" => format!("{endpoint}/v1beta"),
+                    _ => endpoint,
                 };
                 let provider = object(object(&mut doc, "provider")?, "pica")?;
                 if provider["options"]["baseURL"] != endpoint {

@@ -21,7 +21,12 @@ impl Agent {
 
     pub fn model_endpoint(self, source: &Source) -> Result<String> {
         ensure!(self.accepts(&source.kind), "模型协议不匹配");
-        if source.kind == "magpie" && !matches!(self.model, "claude" | "mcode" | "zcode") {
+        if source.kind == "magpie"
+            && !matches!(
+                self.model,
+                "claude" | "claude-desktop" | "cc-haha" | "mcode" | "zcode" | "gemini" | "agy"
+            )
+        {
             Ok(format!("{}/v1", source.url))
         } else {
             Ok(source.url.clone())
@@ -30,7 +35,9 @@ impl Agent {
     pub fn instructions(self) -> Option<&'static str> {
         match self.id {
             "claude" => Some("CLAUDE.md"),
-            "gemini" | "agy" => Some("GEMINI.md"),
+            "copilot" => Some("copilot-instructions.md"),
+            "gemini" | "agy" | "antigravity" => Some("GEMINI.md"),
+            "dsh" | "ds-bot" | "qoder" | "qoder-cn" => Some("AGENTS.md"),
             "qwen" => Some("QWEN.md"),
             "crush" => Some("CRUSH.md"),
             "hermes" => Some("SOUL.md"),
@@ -70,13 +77,29 @@ impl Agent {
             "jcode" | "miniq" | "ocr" | "nextai" | "openpencil" | "paimon" => {
                 matches!(protocol, "magpie" | "chat" | "openai")
             }
-            "opencode" | "openclaw" | "qwen" | "buddy" | "vscode" | "nanobot" | "crush"
-            | "copilot" | "jetbrains" | "qoder" | "atomcode" | "mothx" | "omp" => {
-                matches!(protocol, "magpie" | "openai" | "chat")
+            "opencode" | "openclaw" | "pi" | "omp" | "dsh" => {
+                matches!(
+                    protocol,
+                    "magpie" | "openai" | "anthropic" | "chat" | "gemini"
+                )
             }
-            "claude" | "zcode" | "mcode" => matches!(protocol, "magpie" | "anthropic"),
-            "kimi" | "gemini" | "bub" => protocol == "magpie",
-            "pi" | "droid" | "hermes" | "grok" => {
+            "qwen" | "buddy" | "vscode" | "nanobot" | "crush" | "jetbrains" | "qoder"
+            | "atomcode" | "mothx" => matches!(protocol, "magpie" | "chat"),
+            "claude" | "claude-desktop" | "cc-haha" | "zcode" | "mcode" => {
+                matches!(protocol, "magpie" | "anthropic")
+            }
+            "raycast" | "cline" | "snow" | "zoo-code" | "liveagent" => {
+                matches!(protocol, "magpie" | "chat")
+            }
+            "penguin" | "tuanjie" => matches!(protocol, "magpie" | "chat" | "openai"),
+            "gemini" => matches!(protocol, "magpie" | "gemini"),
+            "agy" => matches!(protocol, "magpie" | "gemini" | "chat"),
+            "kimi" if self.id == "kimi" => matches!(
+                protocol,
+                "magpie" | "openai" | "chat" | "anthropic" | "gemini"
+            ),
+            "kimi" | "bub" => protocol == "magpie",
+            "droid" | "hermes" | "grok" | "copilot" => {
                 matches!(protocol, "magpie" | "openai" | "anthropic" | "chat")
             }
             _ => false,
@@ -105,20 +128,20 @@ fn load() -> Result<Vec<Agent>> {
         register!(1,"claude","Claude Code",".claude",["settings.json","~/.claude.json"],"claude","http",true);
         register!(2,"opencode","OpenCode",".config/opencode",["opencode.json","opencode.jsonc"],"opencode","remote",true);
         register!(3,"gemini","Gemini CLI",".gemini",["settings.json",".env"],"gemini","gemini",true);
-        register!(4,"claude-desktop","Claude Desktop","@/Claude",["claude_desktop_config.json"],"","",false);
+        register!(4,"claude-desktop","Claude Desktop","@/",["Claude-3p/configLibrary/4ca02fbc-add6-4ded-b0c2-68b484edbe35.json","Claude-3p/configLibrary/_meta.json","Claude-3p/claude_desktop_config.json","Claude/claude_desktop_config.json"],"claude-desktop","",false);
         register!(5,"grokbuild","Grok Build",".grok",["config.toml"],"grok","grok",true);
         register!(6,"openclaw","OpenClaw",".openclaw",["openclaw.json"],"openclaw","openclaw",true);
         register!(7,"hermes","Hermes",if cfg!(windows){"AppData/Local/hermes"}else{".hermes"},["config.yaml"],"hermes","hermes",true);
         register!(8,"pi","Pi",".pi/agent",["models.json","mcp.json","settings.json"],"pi","url",true);
         register!(9,"mcode","MiniMax Code",".minimax",["config.yaml","mcp.json"],"mcode","http",true);
         register!(10,"kimi","Kimi Code",".kimi-code",["config.toml","mcp.json"],"kimi","transport",true);
-        register!(11,"dsh","DSH",".dsh",["cordis.patch.yml"],"","",true);
-        register!(12,"agy","Antigravity CLI",".gemini/config",["config.json","mcp_config.json"],"","http",true);
+        register!(11,"dsh","DeepSeek Harness",".dsh",["profiles/web/cordis.patch.yml","cordis.patch.yml",".credentials.yaml","profiles/desktop/cordis.patch.yml","profiles/headless/cordis.patch.yml","profiles/acp/cordis.patch.yml",".env"],"dsh","",true);
+        register!(12,"agy","Antigravity CLI",".gemini/config",["config.json","mcp_config.json","~/.gemini/antigravity-cli/settings.json"],"agy","antigravity",true);
         register!(13,"omp","Oh My Pi",".omp/agent",["models.yml","mcp.json","config.yml"],"omp","http",true);
         register!(14,"copilot","GitHub Copilot CLI",".copilot",["providers.json","mcp-config.json","settings.json"],"copilot","http",true);
         register!(15,"workbuddy","WorkBuddy",".workbuddy",["models.json","mcp.json"],"buddy","http",true);
         register!(16,"codebuddy","CodeBuddy CLI / IDE",".codebuddy",["models.json",".mcp.json","settings.json","mcp.json"],"buddy","http",true);
-        register!(17,"zcode","ZCode 3.14+",".zcode",["v2/provider_config.json","cli/config.json"],"zcode","zcode",true);
+        register!(17,"zcode","ZCode 3.14+",".zcode",["v2/provider_config.json","cli/config.json","v2/config.json"],"zcode","zcode",true);
         register!(18,"qoder","Qoder",".qoder",["settings.json"],"qoder","http",true);
         register!(19,"qoder-cn","Qoder 国内版",".qoder-cn",["settings.json"],"qoder","http",true);
         register!(20,"vscode","VS Code","@/Code/User",["chatLanguageModels.json","mcp.json","settings.json"],"vscode","vscode",false);
@@ -133,7 +156,7 @@ fn load() -> Result<Vec<Agent>> {
         register!(29,"droid","Factory Droid",".factory",["settings.json","mcp.json"],"droid","http",true);
         register!(30,"nanobot","NanoBot",".nanobot",["config.json"],"nanobot","",false);
         register!(31,"crush","Crush",if cfg!(windows){"AppData/Local/crush"}else{".config/crush"},["crush.json"],"crush","crush",true);
-        register!(32,"goose","Goose",".config/goose",["config.yaml"],"","goose",false);
+        register!(32,"goose","Goose",".config/goose",["config.yaml"],"","goose",true);
         register!(33,"devin","Devin",if cfg!(windows){"AppData/Roaming/devin"}else{".config/devin"},["config.json","mcp_config.json"],"","url",true);
         register!(34,"fx","FX",".fx",["settings.json","mcp.json"],"","",true);
         register!(35,"commandcode","Command Code",".commandcode",["settings.json","mcp.json","providers.json"],"","commandcode",true);
@@ -156,7 +179,7 @@ fn load() -> Result<Vec<Agent>> {
         register!(52,"ocr","Open Code Review",".opencodereview",["config.json"],"ocr","",false);
         register!(53,"nextai","NextAI Translator","@/xyz.yetone.apps.openai-translator",["config.json"],"nextai","",false);
         register!(54,"paimon","Paimon",".config/paimon",["config.json"],"paimon","",false);
-        register!(55,"bub","Bub",".bub",["config.yml"],"bub","",false);
+        register!(55,"bub","Bub",".bub",["config.yml"],"bub","",true);
         register!(56,"morph","Mister Morph",".morph",["config.yaml"],"morph","",false);
         register!(57,"kiro","Kiro CLI / IDE",".kiro",["settings/mcp.json"],"","url",true);
         register!(58,"kirocrew","Kiro Crew",".kiro/crew",["config.json","config.local.json"],"","",false);
@@ -167,12 +190,49 @@ fn load() -> Result<Vec<Agent>> {
         register!(63,"empryo","Empryo",".empryo",["config.json"],"","",false);
         register!(64,"t3code","T3 Code",".t3/userdata",["settings.json"],"","",false);
         register!(65,"astrbot","AstrBot",".astrbot/data",["cmd_config.json"],"","",false);
-        register!(66,"craftagents","Craft Agents",".craft-agent",["config.json"],"","",false);
+        register!(66,"craftagents","Craft Agents",".craft-agent",["config.json"],"","",true);
         register!(67,"avibe","AVibe",".avibe/config",["config.json"],"","",false);
         register!(68,"kun","Kun",".kun/data",["model-connections.v2.json"],"","",false);
         register!(69,"muse","Muse",".config/muse",["settings.json"],"","",false);
         register!(70,"trae-cn","TRAE CN",".trae-cn",["@/Trae CN/User/mcp.json"],"","url",true);
-        register!(71,"juggler","Juggler",if cfg!(target_os="linux"){".config/juggler"}else{".juggler"},["mcp.json"],"","transport",true);
+        register!(71,"juggler","Juggler",if cfg!(target_os="linux"){".config/juggler"}else{".juggler"},["accounts.json","mcp.json"],"","transport",true);
+        register!(72,"cc-haha","CC Haha",".claude",["cc-haha/providers.json","~/.claude.json"],"cc-haha","http",true);
+        register!(73,"antigravity","Antigravity",".gemini/config",["config.json","mcp_config.json","~/.antigravity/settings.json"],"agy","antigravity",true);
+        register!(74,"openchamber","OpenChamber",".config/openchamber",["preferences.json","~/.config/opencode/opencode.json"],"","",false);
+        register!(75,"penguin","PenguinHarness",".penguin/data/default_project",[".project_config.toml"],"penguin","",false);
+        register!(76,"aside","Aside",".aside/u/0",["settings.json","models.json"],"","",false);
+        register!(77,"zoo-code","Zoo Code",".pica/import",["zoo-code.json","@/Code/User/settings.json"],"zoo-code","",false);
+        register!(78,"ds-bot","DS Bot",".ds-bot",["profiles/ds-bot/cordis.patch.yml"],"","",true);
+        register!(79,"ante","Ante",".ante",["catalog.json"],"","",false);
+        register!(80,"qwenpaw","QwenPaw",".qwenpaw",["workspaces/default/agent.json","config.json"],"","",false);
+        register!(81,"cline","Cline CLI",".cline",["data/settings/providers.json","data/settings/cline_mcp_settings.json","data/settings/models.json"],"cline","cline",true);
+        register!(82,"grok-app","Grok App",if cfg!(windows){"AppData/Roaming/grokapp/grok-app/data/agent-home"}else if cfg!(target_os="macos"){"Library/Application Support/com.grokapp.grok-app/agent-home"}else{".local/share/grok-app/agent-home"},["config.toml"],"grok","grok",true);
+        register!(83,"openbot","OpenBot","@/OpenBot",["openbot-custom-providers-v1.json"],"","",true);
+        register!(84,"obsidian","Obsidian Copilot","@/obsidian",["obsidian.json"],"","",false);
+        register!(85,"tuanjie-cowork","Tuanjie Cowork",".codely",["settings.json"],"tuanjie","",true);
+        register!(86,"liveagent","LiveAgent",".liveagent",["config.json"],"liveagent","",true);
+        register!(87,"raycast","Raycast AI",".config/raycast/ai",["providers.yaml"],"raycast","",false);
+        register!(88,"openmausbot","OpenMausBot",".openmausbot",["config.json"],"","",false);
+        register!(89,"hanako","OpenHanako",".hanako",["user/preferences.json"],"","",true);
+        register!(90,"snow","Snow CLI",".snow",["profiles/pica.json","active-profile.json","config.json"],"snow","",false);
+        register!(91,"claude-science","Claude Science","",[],"","",false);
+        register!(92,"dim","Dim",".agents",[],"","",true);
+        register!(93,"cursor-local","Cursor Private Inference","",[],"","",false);
+        register!(94,"copilot-app","GitHub Copilot App","",[],"","",false);
+        register!(95,"infinitary","Infinitary",".pica/import/infinitary",["models.json"],"pi","",false);
+        register!(96,"newmax","NewMax","",[],"","",false);
+        register!(97,"popagent","PopAgent","",[],"","",false);
+        register!(98,"pi-desktop","PI-Desktop",".agents",[],"","",true);
+        register!(99,"tinycast","Tinycast","",[],"","",false);
+        register!(100,"wox","Wox","",[],"","",false);
+        register!(101,"orca","Orca","",[],"","",false);
+        register!(102,"nowledge-mem","Nowledge Mem","",[],"","",false);
+        register!(103,"alma","Alma",".config/alma",[],"","",true);
+        register!(104,"shelley","Shelley","",[],"","",false);
+        register!(105,"cindy","Cindy",".agents",[],"","",true);
+        register!(106,"aionui","AionUi","",[],"","",false);
+        register!(107,"cherrystudio","Cherry Studio","",[],"","",false);
+        register!(108,"lody","Lody","",[],"","",false);
         ctx.shutdown().await.map_err(|err|anyhow::anyhow!("{err}"))?;Ok(agents)
     })
 }
@@ -189,6 +249,15 @@ pub fn all() -> Result<&'static [Agent]> {
         .map_err(|err| anyhow::anyhow!("{err}"))
 }
 pub fn get(id: &str) -> Result<Agent> {
+    let id = match id {
+        "prime-agent" => "primeagent",
+        "grok" => "grokbuild",
+        "minimax-code" => "mcode",
+        "craft-agents" => "craftagents",
+        "nextai-translator" => "nextai",
+        "open-code-review" => "ocr",
+        _ => id,
+    };
     all()?
         .iter()
         .find(|agent| agent.id == id)

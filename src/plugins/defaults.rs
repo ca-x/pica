@@ -8,11 +8,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use toml_edit::{DocumentMut, value};
 
-pub fn gemini_env(original: &str, base: &str, key: &str) -> Result<String> {
-    ensure!(
-        !base.contains(['\'', '\n', '\r']) && !key.contains(['\'', '\n', '\r']),
-        "Gemini .env 不支持此地址或密钥"
-    );
+pub fn patch_env(original: &str, fields: &[(&str, &str)]) -> Result<String> {
     let mut output = String::new();
     for line in original.lines() {
         let trimmed = line.trim_start();
@@ -21,21 +17,28 @@ pub fn gemini_env(original: &str, base: &str, key: &str) -> Result<String> {
             .unwrap_or(trimmed)
             .split_once('=')
             .map(|pair| pair.0.trim());
-        if !matches!(name, Some("GOOGLE_GEMINI_BASE_URL" | "GEMINI_API_KEY")) {
+        if !fields.iter().any(|(field, _)| Some(*field) == name) {
             output.push_str(line);
             output.push('\n');
         }
     }
-    output.push_str(&format!(
-        "GOOGLE_GEMINI_BASE_URL='{base}'\nGEMINI_API_KEY='{key}'\n"
-    ));
+    for (name, value) in fields {
+        ensure!(!value.contains(['\'', '\n', '\r', '\0']), ".env 不支持此值");
+        output.push_str(&format!("{name}='{value}'\n"));
+    }
     Ok(output)
 }
-pub fn companion(agent: Agent, root: &Path, id: &str) -> Result<Option<Change>> {
+pub fn companion(
+    agent: Agent,
+    root: &Path,
+    id: &str,
+    source: &crate::Source,
+) -> Result<Option<Change>> {
     let index = match agent.id {
         "gemini" => 0,
         "pi" | "mu" | "omo" | "feynman" | "omp" | "copilot" | "codebuddy" => 2,
-        "primeagent" | "stepcode" => 1,
+        "primeagent" | "stepcode" | "snow" => 1,
+        "cline" => 2,
         _ => return Ok(None),
     };
     let path = agent.path(root, index)?;
@@ -64,6 +67,25 @@ pub fn companion(agent: Agent, root: &Path, id: &str) -> Result<Option<Change>> 
         ensure!(doc.is_object(), "settings.json 不是对象");
         let reference = format!("pica/{id}");
         match agent.id {
+            "snow" => doc["activeProfile"] = json!("pica"),
+            "cline" => {
+                let entry = object(object(&mut doc, "providers")?, "openai-compatible")?;
+                let provider = object(entry, "provider")?;
+                let base = agent.model_endpoint(source)?;
+                ensure!(
+                    provider.get("baseUrl").is_none() || provider["baseUrl"] == base,
+                    "Cline 模型目录已关联其他接口"
+                );
+                provider["name"] = json!("Pica");
+                provider["baseUrl"] = json!(base);
+                provider["defaultModelId"] = json!(id);
+                let model = object(object(entry, "models")?, id)?;
+                model["id"] = json!(id);
+                model["name"] = json!(id);
+                if model.get("capabilities").is_none() {
+                    model["capabilities"] = json!(["streaming", "tools"]);
+                }
+            }
             "gemini" => {
                 object(object(&mut doc, "security")?, "auth")?["selectedType"] =
                     json!("gemini-api-key");

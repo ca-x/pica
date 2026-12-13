@@ -33,15 +33,14 @@ Extract the archive and open `pica-desktop`. For the CLI, run `./pica` in the ex
 
 ## Set up your first model
 
-When you first open the desktop app, choose one of these options in **Saved sources**:
+Open **Providers → Add provider** and choose Magpie, a vendor preset or a custom endpoint. Enter the HTTPS address and key. For custom endpoints, choose OpenAI Responses, Chat Completions, Anthropic Messages or Google Gemini. Leave the model ID blank to fetch the list, or enter an ID if your provider doesn't offer a list.
 
-* **Connect Magpie**. Enter your server's HTTPS address and key, then select **Connect and sync**. If you only need models, clear **Sync MCP servers** and **Sync skills and prompts**.
-* **Add provider**. Choose a preset or a custom endpoint. Enter the API address and key. Leave the model ID blank to fetch the model list. If your provider doesn't offer a list, enter the model ID yourself.
+For models only, select **Save provider**. For resources, select **Check sync support** first. Pica shows only the options available to your URL and key. Enable MCP servers or skills and prompts, then save. This also works with custom providers that implement Magpie's resource endpoints.
 
 ![Filter models by source, provider and keyword](docs/screenshots/models.en.png)
 
 1. In **Models**, search by model name, alias or provider. For a large catalog, pick a source first. Mark frequent choices as favorites.
-2. Select **Configure agent** next to the model and choose your agent. Codex needs a Responses endpoint. An endpoint that only supports Chat Completions won't work.
+2. Select **Configure agent** next to the model and choose your agent. Codex needs a Responses endpoint. To verify that a model can reply, select **Test** and confirm the protocol. This sends one short request and may incur charges.
 3. Select **Preview**, check the model and endpoint, then select **Validate and save**. In VS Code, JetBrains Copilot, WorkBuddy and ZCode, select the new model in the app as well.
 
 | Choose a model for Claude Code | Add a custom provider |
@@ -52,8 +51,9 @@ When you first open the desktop app, choose one of these options in **Saved sour
 
 * **Edit or restore a file.** In **Agent configuration**, choose an agent and open the file. To undo the last write, select **Preview last backup**, review it and save. Edit YAML manually to preserve comments. Automatic writes for Qwen target version 1.x.
 * **Assign resources.** Choose an agent and a resource in **Skills**, **MCP** or **Prompts**. Pica never uploads local skills or overwrites a skill with the same name. It keeps MCP entries you edited when you remove a server. Prompts append to the agent's global instructions. Only assign resources you trust.
-* **Keep syncing in the background.** Pica syncs Magpie at startup and every five minutes while running. The first time you close the window, choose whether to quit or minimize to the tray and keep syncing. To change your choice, open **Settings** and look for **When closing the window**.
-* **Remove a source.** Removing a source in **Saved sources** leaves agent files and credentials intact. To disable a key, revoke it with the service that issued it.
+* **Update skills.** Sync refreshes the library, not installed copies. Select **Update skill** under **Skills** to apply a new version. Pica backs up managed copies in `~/.pica/skill-backups` before an update or removal and protects local edits and unrelated copies. Changes affect all agents sharing that skill directory.
+* **Keep syncing in the background.** Pica syncs enabled providers at startup and every five minutes while running. The first time you close the window, choose whether to quit or minimize to the tray and keep syncing. To change your choice, open **Settings** and look for **When closing the window**.
+* **Remove a provider.** Removing a provider leaves agent files and credentials intact. To disable a key, revoke it with the service that issued it.
 
 ## Use the terminal
 
@@ -61,6 +61,7 @@ Run `pica` to open the interactive menu. To connect to Magpie with commands, rep
 
 ```sh
 pica add remote https://magpie.example.org
+pica probe remote
 pica sync
 pica search 'deepseek flash' --source remote --limit 20
 ```
@@ -70,9 +71,13 @@ pica search 'deepseek flash' --source remote --limit 20
 | List supported providers and agents | `pica providers`, `pica agents` |
 | List saved sources and resources | `pica sources`, `pica list` |
 | Check the current Codex configuration | `pica status codex` |
+| Check a custom provider and enable both resource types | `pica probe custom --mcp --library` |
+| Send one potentially billable test request | `pica test remote MODEL_ID --protocol gemini` |
+| Adjust Codex reasoning effort | `pica set codex effort high` |
+| Show connection details without the key | `pica connection remote AGENT MODEL_ID` |
 | See all commands | `pica --help` |
 
-`pica apply SOURCE AGENT KIND ID` writes directly without the desktop preview. Choose `model`, `skill`, `mcp`, `remove-mcp` or `prompt` for `KIND`.
+`pica apply SOURCE AGENT KIND ID` writes directly without the desktop preview. Choose `model`, `skill`, `update-skill`, `remove-skill`, `mcp`, `remove-mcp` or `prompt` for `KIND`. Use **Connection details** for clients configured in-app. Zoo Code and Infinitary require importing the generated file.
 
 ## Protect your keys
 

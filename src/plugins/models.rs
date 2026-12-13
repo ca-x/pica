@@ -23,6 +23,15 @@ fn list<'doc>(doc: &'doc mut Value, key: &str) -> &'doc mut Value {
     }
     &mut doc[key]
 }
+pub(super) fn pi_api(protocol: &str) -> &'static str {
+    match protocol {
+        "anthropic" => "anthropic-messages",
+        "openai" => "openai-responses",
+        "gemini" => "google-generative-ai",
+        _ => "openai-completions",
+    }
+}
+
 pub fn merge(
     doc: &mut Value,
     adapter: &str,
@@ -33,6 +42,148 @@ pub fn merge(
 ) -> Result<()> {
     let reference = format!("pica/{id}");
     match adapter {
+        "claude-desktop" => {
+            doc["inferenceGatewayApiKey"] = json!(key);
+            doc["inferenceGatewayAuthScheme"] = json!("bearer");
+            doc["inferenceGatewayBaseUrl"] = json!(base);
+            doc["inferenceProvider"] = json!("gateway");
+            doc["inferenceModels"] = json!([id]);
+        }
+        "cc-haha" => {
+            if doc.get("schemaVersion").is_none() {
+                doc["schemaVersion"] = json!(11);
+            }
+            ensure!(doc["schemaVersion"] == 11, "不支持的 CC Haha 配置版本");
+            doc["activeId"] = json!("pica");
+            let order = list(doc, "providerOrder")
+                .as_array_mut()
+                .context("providerOrder 不是数组")?;
+            if !order.iter().any(|entry| entry == "pica") {
+                order.push(json!("pica"));
+            }
+            let providers = list(doc, "providers");
+            append(
+                providers,
+                json!({"id":"pica","name":"Pica","apiFormat":"anthropic","runtimeKind":"anthropic_compatible","baseUrl":base,"apiKey":key}),
+            )?;
+            let entry = providers
+                .as_array_mut()
+                .and_then(|entries| entries.iter_mut().find(|entry| entry["id"] == "pica"))
+                .context("找不到 Pica")?;
+            let models = object(entry, "models")?;
+            for tier in ["haiku", "sonnet", "opus"] {
+                if models[tier].is_null() || models[tier] == models["main"] {
+                    models[tier] = json!(id);
+                }
+            }
+            models["main"] = json!(id);
+        }
+        "agy" => {
+            let url = base.strip_suffix("/v1").unwrap_or(base);
+            let google =
+                reqwest::Url::parse(url)?.host_str() == Some("generativelanguage.googleapis.com");
+            let genai = protocol != "chat";
+            let mut gateway = json!({"enabled":true,"url":url,"apiKey":if google && genai {""} else {key},"wireProtocol":if genai {"genai"} else {"openai"}});
+            if genai {
+                gateway["customHeaders"] = json!({"x-goog-api-key":key});
+            }
+            doc["gateway"] = gateway;
+            doc["models"] = json!({"defaultModelId":id,"list":[{"modelId":id}]});
+        }
+        "zoo-code" => {
+            let profiles = object(doc, "providerProfiles")?;
+            profiles["currentApiConfigName"] = json!("Pica");
+            let entry = object(object(profiles, "apiConfigs")?, "Pica")?;
+            entry["id"] = json!("pica");
+            entry["apiProvider"] = json!("openai");
+            entry["openAiBaseUrl"] = json!(base);
+            entry["openAiApiKey"] = json!(key);
+            entry["openAiModelId"] = json!(id);
+        }
+        "tuanjie" => {
+            append(
+                list(doc, "customModelProviders"),
+                json!({"id":"pica","name":"Pica","baseUrl":base,"apiKey":key,"authType":"openai"}),
+            )?;
+            let wire = if protocol == "openai" {
+                "responses"
+            } else {
+                "chat"
+            };
+            append(
+                list(doc, "customModels"),
+                json!({"id":"pica","model":id,"providerId":"pica","displayName":id,"roles":["model"],"wireApi":wire}),
+            )?;
+        }
+        "liveagent" => {
+            let provider = object(object(doc, "providers")?, "pica")?;
+            if provider["baseUrl"] != base {
+                provider["models"] = json!([]);
+                provider["modelOrder"] = json!([]);
+            }
+            provider["name"] = json!("Pica");
+            provider["type"] = json!("codex");
+            provider["api"] = json!("openai-completions");
+            provider["requestFormat"] = json!("openai-completions");
+            provider["baseUrl"] = json!(base);
+            provider["apiKey"] = json!(key);
+            append(
+                list(provider, "models"),
+                json!({"id":id,"displayName":id,"input":["text"]}),
+            )?;
+            let order = list(provider, "modelOrder")
+                .as_array_mut()
+                .context("modelOrder 不是数组")?;
+            if !order.iter().any(|entry| entry == id) {
+                order.push(json!(id));
+            }
+        }
+        "raycast" => {
+            let providers = list(doc, "providers");
+            let items = providers.as_array_mut().context("providers 不是数组")?;
+            if !items.iter().any(|entry| entry["id"] == "pica") {
+                items.push(json!({"id":"pica","name":"Pica"}));
+            }
+            let entry = items
+                .iter_mut()
+                .find(|entry| entry["id"] == "pica")
+                .context("找不到 Pica")?;
+            if entry["base_url"] != base {
+                entry["models"] = json!([]);
+            }
+            entry["base_url"] = json!(base);
+            object(entry, "api_keys")?["pica"] = json!(key);
+            append(list(entry, "models"), json!({"id":id,"name":id}))?;
+        }
+        "snow" => {
+            let settings = object(doc, "snowcfg")?;
+            settings["baseUrl"] = json!(base);
+            settings["apiKey"] = json!(key);
+            settings["requestMethod"] = json!("chat");
+            settings["baseUrlMode"] = json!("base");
+            settings["advancedModel"] = json!(id);
+            if !settings["basicModel"].is_string() {
+                settings["basicModel"] = json!(id);
+            }
+        }
+        "cline" => {
+            if doc.get("version").is_none() {
+                doc["version"] = json!(1);
+            }
+            object(doc, "modes")?;
+            doc["lastUsedProvider"] = json!("openai-compatible");
+            let entry = object(object(doc, "providers")?, "openai-compatible")?;
+            entry["tokenSource"] = json!("manual");
+            let settings = object(entry, "settings")?;
+            ensure!(
+                settings.get("baseUrl").is_none() || settings["baseUrl"] == base,
+                "Cline 已配置其他兼容接口，请先手动检查"
+            );
+            settings["provider"] = json!("openai-compatible");
+            settings["model"] = json!(id);
+            settings["baseUrl"] = json!(base);
+            settings["apiKey"] = json!(key);
+        }
         "openpencil" => {
             if doc.get("version").is_none() {
                 doc["version"] = json!(1)
@@ -182,7 +333,7 @@ pub fn merge(
                 doc["defaultProvider"] = json!("pica");
                 doc["defaultModel"] = json!(id);
             } else {
-                provider["api"] = json!("openai-completions");
+                provider["api"] = json!(pi_api(protocol));
                 provider["auth"] = json!("apiKey");
             }
         }
@@ -221,17 +372,31 @@ pub fn merge(
             let providers = list(doc, "providers")
                 .as_array_mut()
                 .context("providers 不是数组")?;
-            let provider = json!({"name":"pica","type":"openai","baseUrl":base,"apiKey":key});
+            let mut provider = json!({"name":"pica","type":"openai","baseUrl":base,"apiKey":key});
+            if protocol == "anthropic" {
+                provider["type"] = json!("anthropic");
+            } else {
+                provider["wireApi"] = json!(if protocol == "openai" {
+                    "responses"
+                } else {
+                    "completions"
+                });
+            }
+            let mut reset = false;
             if let Some(current) = providers.iter_mut().find(|entry| entry["name"] == "pica") {
-                current["baseUrl"] = json!(base);
-                current["apiKey"] = json!(key);
-                current["type"] = json!("openai");
+                reset = current["baseUrl"] != base
+                    || current["type"] != provider["type"]
+                    || current["wireApi"] != provider["wireApi"];
+                *current = provider;
             } else {
                 providers.push(provider)
             }
             let models = list(doc, "models")
                 .as_array_mut()
                 .context("models 不是数组")?;
+            if reset {
+                models.retain(|entry| entry["provider"] != "pica");
+            }
             if !models
                 .iter()
                 .any(|entry| entry["provider"] == "pica" && entry["id"] == id)
@@ -261,10 +426,10 @@ pub fn merge(
             provider["base_url"] = json!(base);
             provider["api_key"] = json!(key);
             if adapter == "hermes" {
-                provider["api_mode"] = json!(if protocol == "anthropic" {
-                    "anthropic_messages"
-                } else {
-                    "chat_completions"
+                provider["api_mode"] = json!(match protocol {
+                    "anthropic" => "anthropic_messages",
+                    "openai" => "codex_responses",
+                    _ => "chat_completions",
                 });
                 let models = list(provider, "models")
                     .as_array_mut()
@@ -330,11 +495,7 @@ pub fn merge(
                 append(list(provider, "models"), json!({"id":id,"displayName":id}))?;
                 object(doc, "model")?["name"] = json!(reference);
             } else {
-                provider["api"] = json!(if protocol == "anthropic" {
-                    "anthropic-messages"
-                } else {
-                    "openai-completions"
-                });
+                provider["api"] = json!(pi_api(protocol));
                 append(list(provider, "models"), json!({"id":id,"name":id}))?;
                 if adapter == "openclaw" {
                     let defaults = object(object(doc, "agents")?, "defaults")?;

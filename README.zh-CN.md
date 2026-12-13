@@ -33,15 +33,14 @@ AUR 提供两个独立的包，按需安装。以下命令使用 `yay`，也可�
 
 ## 配置第一个模型
 
-首次打开桌面版，在「已保存来源」中选择一种方式：
+打开「提供商」→「添加提供商」，选择 Magpie、厂商模板或自定义接口。填写 HTTPS 地址和密钥。自定义接口可选 OpenAI Responses、Chat Completions、Anthropic Messages 或 Google Gemini。模型 ID 留空时自动拉取列表；接口不提供列表时，可以手动填写。
 
-* **连接 Magpie**：填写服务器的 HTTPS 地址和密钥，点击「连接并同步」。如果只需要模型，可以关闭 MCP、技能和提示词同步。
-* **添加提供商**：选择厂商模板或自定义接口，填写 API 地址和密钥。模型 ID 留空时，Pica 会尝试获取模型列表。如果提供商不支持查询，请手动填写模型 ID。
+只需要模型时，直接点「保存提供商」。要同步资源，先点「检测同步能力」。Pica 只显示当前地址和密钥能读取的选项：勾选「同步 MCP 服务器」或「同步技能和提示词」再保存。自定义提供商只要兼容 Magpie 的资源接口，也可以使用这两项。
 
 ![在模型页按来源、提供商和关键词筛选模型](docs/screenshots/models.zh-CN.png)
 
 1. 在「模型」中搜索模型名、别名或提供商。模型较多时，先限定来源，再输入关键词。常用模型可以收藏。
-2. 点击模型旁的「配置 Agent」，选择目标 Agent。使用 Codex 时，请选择支持 Responses 的接口，仅支持 Chat Completions 的接口不适用。
+2. 点击模型旁的「配置 Agent」，选择目标 Agent。Codex 需要 Responses 接口。要验证模型能否回复，点击「测试」并确认协议。这会发送一次简短请求，可能产生费用。
 3. 点击「预览配置」，核对模型和地址，再点「校验并保存」。使用 VS Code、JetBrains Copilot、WorkBuddy 或 ZCode 时，还需要在对应应用中选中新增的模型。
 
 | 为 Claude Code 选择模型 | 添加自定义提供商 |
@@ -52,8 +51,9 @@ AUR 提供两个独立的包，按需安装。以下命令使用 `yay`，也可�
 
 * **修改或恢复配置**：在「Agent 配置」中选择 Agent，打开要编辑的文件。要撤销上次写入，点击「预览上次备份」，确认后保存。自动写入 YAML 可能丢失注释，需要保留注释时请手动编辑。Qwen 自动写入适用于 1.x。
 * **分配资源**：在「技能」「MCP」或「提示词」中选择目标 Agent 和资源。Pica 不会上传本地技能，也不会覆盖同名技能。移除 MCP 时会保留手动修改过的条目。提示词会追加到全局指令文件。只分配你信任的资源。
-* **后台同步**：桌面版启动时同步 Magpie，之后每五分钟同步一次。首次关闭窗口时，可以选择退出或最小化到托盘继续同步。要更改选择，打开「设置」中的「关闭窗口时」。
-* **移除来源**：在「已保存来源」中移除来源不会删除 Agent 配置，也不会使密钥失效。要停用密钥，请到签发密钥的服务中撤销。
+* **更新技能**：同步只更新资源库。要替换 Agent 已安装的技能，在「技能」中点「更新技能」。更新或移除前会备份到 `~/.pica/skill-backups`。同名本地技能或手动改过的副本不会被替换。共用技能目录的 Agent 会看到相同的更改。
+* **后台同步**：桌面版在启动时和运行期间每五分钟同步已启用的提供商。首次关闭窗口时，可以选择退出或最小化到托盘继续同步。要更改选择，打开「设置」中的「关闭窗口时」。
+* **移除提供商**：移除提供商不会删除 Agent 配置，也不会使密钥失效。要停用密钥，请到签发密钥的服务中撤销。
 
 ## 在终端中使用
 
@@ -61,6 +61,7 @@ AUR 提供两个独立的包，按需安装。以下命令使用 `yay`，也可�
 
 ```sh
 pica add remote https://magpie.example.org
+pica probe remote
 pica sync
 pica search 'deepseek flash' --source remote --limit 20
 ```
@@ -70,9 +71,13 @@ pica search 'deepseek flash' --source remote --limit 20
 | 查看支持的提供商和 Agent | `pica providers`、`pica agents` |
 | 查看已保存来源和资源 | `pica sources`、`pica list` |
 | 查看 Codex 当前配置 | `pica status codex` |
+| 探测自定义提供商并启用两项资源同步 | `pica probe custom --mcp --library` |
+| 发送一次可能计费的推理请求 | `pica test remote MODEL_ID --protocol gemini` |
+| 调整 Codex 推理强度 | `pica set codex effort high` |
+| 查看手动接入信息，不显示密钥 | `pica connection remote AGENT MODEL_ID` |
 | 查看全部命令 | `pica --help` |
 
-`pica apply 来源 Agent 类型 资源ID` 会直接写入配置，不显示桌面版的预览。类型可以是 `model`、`skill`、`mcp`、`remove-mcp` 或 `prompt`。
+`pica apply 来源 Agent 类型 资源ID` 会直接写入配置，不显示桌面版的预览。类型可以是 `model`、`skill`、`update-skill`、`remove-skill`、`mcp`、`remove-mcp` 或 `prompt`。需要在应用内设置的客户端，请使用「连接信息」；Zoo Code 和 Infinitary 需要导入生成的文件。
 
 ## 保护密钥
 

@@ -120,12 +120,9 @@ impl Session {
             .get_untracked()
             .sources
             .values()
-            .any(|source| source.kind == "magpie")
+            .any(Source::sync_enabled)
         {
             self.run(|| Store::change(&home()?, Store::sync))
-        } else {
-            show();
-            self.navigate("magpie");
         }
     }
 }
@@ -142,7 +139,10 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
     let model = signal(existing.map_or_else(
         || page.model.to_owned(),
         |(_, source)| {
-            if !page.form.sync && source.models.len() == 1 {
+            if page.form.fields.contains(&Field::Model)
+                && !source.discovered
+                && source.models.len() == 1
+            {
                 source.models.keys().next().cloned().unwrap_or_default()
             } else {
                 String::new()
@@ -150,8 +150,23 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
         },
     ));
     let icon = signal(false);
-    let mcp = signal(existing.is_none_or(|(_, source)| !source.skip_mcp));
-    let library = signal(existing.is_none_or(|(_, source)| !source.skip_library));
+    let mcp = signal(existing.is_some_and(|(_, source)| !source.skip_mcp));
+    let library = signal(existing.is_some_and(|(_, source)| !source.skip_library));
+    let detected = signal(existing.and_then(|(_, source)| source.capabilities));
+    let checking = signal(false);
+    let generation = signal(0_u64);
+    effect(move || {
+        address.get();
+        key.get();
+        let version = generation.get_untracked();
+        if version != 0 {
+            detected.set(None);
+            mcp.set(false);
+            library.set(false);
+            checking.set(false);
+        }
+        generation.set(version + 1);
+    });
     let mut form = view()
         .gap_3()
         .child(if replace {
@@ -178,16 +193,61 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
         ));
     for item in page.form.fields {
         form = form.child(match item {
-            Field::Mcp => toggle(t!("source.mcp"), mcp),
-            Field::Library => toggle(t!("source.library"), library),
             Field::Model => field(t!("source.model"), model, false),
             Field::Icon => toggle(t!("source.icon"), icon),
         });
     }
-    form.child(
+    form.child(dynamic(move || {
+        let mut row = toolbar();
+        if checking.get() {
+            return row.child(text(t!("source.checking")));
+        }
+        row = row.child(action(t!("source.probe"), false, move || {
+            let version = generation.get_untracked();
+            let address = address.get_untracked();
+            let key = key.get_untracked();
+            let saved = if replace {
+                name.get_untracked()
+            } else {
+                String::new()
+            };
+            checking.set(true);
+            detected.set(None);
+            session.task(async move {
+                let result =
+                    blocking(move || page.probe(&Store::load(&home()?)?, &saved, &address, key))
+                        .await;
+                if generation.try_get() != Some(version) {
+                    return;
+                }
+                checking.set(false);
+                match result {
+                    Ok(Ok(caps)) => {
+                        detected.set(Some(caps));
+                        session.status.set(String::new());
+                    }
+                    _ => session.status.set(t!("source.noResources")),
+                }
+            });
+        }));
+        if let Some(caps) = detected.get() {
+            if caps.mcp {
+                row = row.child(toggle(t!("source.mcp"), mcp));
+            }
+            if caps.library {
+                row = row.child(toggle(t!("source.library"), library));
+            }
+        }
+        row
+    }))
+    .child(
         toolbar()
-            .child(action(t!(page.form.submit), true, move || {
+            .child(action(t!("source.save"), true, move || {
+                if checking.get_untracked() {
+                    return;
+                }
                 let input = plugins::Connection {
+                    capabilities: detected.get_untracked(),
                     name: name.get(),
                     address: address.get(),
                     key: key.get(),
@@ -224,10 +284,7 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
 
 fn add_source(session: Session) -> AnyElement {
     toolbar()
-        .child(action(t!("source.addMagpie"), true, move || {
-            session.navigate("magpie")
-        }))
-        .child(action(t!("nav.providers"), false, move || {
+        .child(action(t!("nav.providers"), true, move || {
             session.navigate("providers")
         }))
         .into_element()
@@ -313,6 +370,45 @@ fn sources(session: Session, pages: Signal<Vec<Page>>) -> AnyElement {
             list
         }))
         .into_element()
+}
+
+fn skill_action(
+    session: Session,
+    name: String,
+    agent: &'static str,
+    id: String,
+    kind: &'static str,
+) -> AnyElement {
+    let label = if kind == "update-skill" {
+        t!("resource.update")
+    } else {
+        t!("resource.removeSkill")
+    };
+    action(label.clone(), false, move || {
+        let answer = nsh_base::alert_dialog()
+            .title(format!("{label} · {id}"))
+            .description(t!("resource.backup", agent = agent, source = name.clone()))
+            .action("confirm", label.clone())
+            .cancel("cancel", t!("editor.cancel"))
+            .close_on_escape(true)
+            .show();
+        let (name, id) = (name.clone(), id.clone());
+        session.task(async move {
+            if answer
+                .await
+                .is_ok_and(|reply| reply.action.as_deref() == Some("confirm"))
+            {
+                session.run(move || {
+                    let root = home()?;
+                    Store::load(&root)?
+                        .sources
+                        .get(&name)
+                        .context("来源已移除")?
+                        .apply(&root, agent, kind, &id)
+                });
+            }
+        });
+    })
 }
 
 fn library(session: Session, kind: &'static str) -> AnyElement {
@@ -406,8 +502,37 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
                     .and_then(|root| data.sources[&name].assignment(&root, agent, kind, &id))
                 {
                     Ok(pica::Assignment::Available) => (),
+                    Ok(pica::Assignment::UpdateAvailable) => {
+                        list = list.child(
+                            row.child(skill_action(
+                                session,
+                                name.clone(),
+                                agent,
+                                id.clone(),
+                                "update-skill",
+                            ))
+                            .child(skill_action(
+                                session,
+                                name,
+                                agent,
+                                id,
+                                "remove-skill",
+                            )),
+                        );
+                        continue;
+                    }
                     Ok(pica::Assignment::Assigned) => {
                         row = row.child(text(t!("resource.assigned")).text_sm());
+                        if kind == "skill" {
+                            list = list.child(row.child(skill_action(
+                                session,
+                                name,
+                                agent,
+                                id,
+                                "remove-skill",
+                            )));
+                            continue;
+                        }
                         list = list.child(row.child(action(
                             t!("resource.detach"),
                             false,
@@ -567,16 +692,23 @@ pub fn App() -> impl IntoElement {
             }
             let tray_icon = icon.clone();
             effect(move || {
+                let mut items = vec![MenuItem::new(t!("app.show")).on_select(show)];
+                if session
+                    .data
+                    .get()
+                    .sources
+                    .values()
+                    .any(Source::sync_enabled)
+                {
+                    items.push(MenuItem::new(t!("app.sync")).on_select(move || session.sync()));
+                }
+                items.push(MenuItem::new(t!("app.quit")).on_select(quit));
                 set_tray(
                     tray()
                         .icon(tray_icon.clone())
                         .tooltip("Pica")
                         .on_click(|_| show())
-                        .menu([
-                            MenuItem::new(t!("app.show")).on_select(show),
-                            MenuItem::new(t!("app.sync")).on_select(move || session.sync()),
-                            MenuItem::new(t!("app.quit")).on_select(quit),
-                        ]),
+                        .menu(items),
                 )
             });
             let pages = signal(Vec::<Page>::new());
@@ -586,7 +718,7 @@ pub fn App() -> impl IntoElement {
                 {
                     Ok(Ok((loaded, store))) => {
                         pages.set(loaded);
-                        let sync = store.sources.values().any(|source| source.kind == "magpie");
+                        let sync = store.sources.values().any(Source::sync_enabled);
                         let has_sources = !store.sources.is_empty();
                         session.data.set(Rc::new(store));
                         if has_sources && session.section.get_untracked() == "sources" {
@@ -607,12 +739,12 @@ pub fn App() -> impl IntoElement {
                     .get_untracked()
                     .sources
                     .values()
-                    .any(|source| source.kind == "magpie")
+                    .any(Source::sync_enabled)
                 {
                     session.sync()
                 }
             });
-            let template = signal("openai");
+            let template = signal("magpie");
             let collapsed = signal(false);
             let nav = dynamic(move || {
                 let compact = collapsed.get();
@@ -647,7 +779,7 @@ pub fn App() -> impl IntoElement {
                     sidebar = sidebar.items_center();
                 }
                 let current = match session.section.get() {
-                    "magpie" | "providers" => "sources",
+                    "providers" => "sources",
                     other => other,
                 };
                 for (id, title, glyph) in [
@@ -716,7 +848,7 @@ pub fn App() -> impl IntoElement {
                                     .get()
                                     .sources
                                     .values()
-                                    .any(|source| source.kind == "magpie")
+                                    .any(Source::sync_enabled)
                             {
                                 header.child(action(t!("app.sync"), false, move || session.sync()))
                             } else {
@@ -741,7 +873,6 @@ pub fn App() -> impl IntoElement {
                                 let templates = pages.get();
                                 let choices = templates
                                     .iter()
-                                    .filter(|page| !page.form.sync)
                                     .map(|page| {
                                         nsh_longbridge::SelectItem::new(page.id, page.title)
                                     })
@@ -773,17 +904,7 @@ pub fn App() -> impl IntoElement {
                             }
                             scroll()
                                 .flex_1()
-                                .child(
-                                    if let Some(page) =
-                                        pages.get().into_iter().find(|page| page.id == section)
-                                    {
-                                        connection(session, page, None)
-                                    } else if section == "magpie" {
-                                        text(t!("source.loading")).into_element()
-                                    } else {
-                                        library(session, section)
-                                    },
-                                )
+                                .child(library(session, section))
                                 .into_element()
                         })),
                 )
@@ -797,13 +918,10 @@ fn browse() -> Result<(), String> {
     TEST_ROOT.set(temp.path().to_owned()).unwrap();
     let config = temp.path().join(".codex/config.toml");
     pica::agents::save(&config, b"", b"model = 'before'\n").map_err(|err| err.to_string())?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
     Store::change(temp.path(), |store| {
-        let mut source = Source::new(
-            plugins::pages()?[1],
-            "https://example.org/v1",
-            "mock".into(),
-            "demo-0000",
-        )?;
+        let mut source = Source::new(plugins::pages()?[1], &address, "mock".into(), "demo-0000")?;
         for index in 1..1400 {
             source
                 .models
@@ -849,11 +967,11 @@ fn browse() -> Result<(), String> {
         std::fs::read_to_string(&config).unwrap(),
         "model = 'before'\n"
     );
-    app.press("已保存来源")?;
-    app.press("连接 Magpie")?;
-    app.wait_for("连接并同步")?;
-    app.press("同步 MCP 服务器")?;
-    app.press("同步技能和提示词")?;
+    app.press("提供商")?;
+    app.press("添加提供商")?;
+    app.wait_for("检测同步能力")?;
+    app.wait_for_gone("同步 MCP 服务器", Duration::from_secs(1))?;
+    app.wait_for_gone("同步技能和提示词", Duration::from_secs(1))?;
     app.press("设置")?;
     app.set_viewport(nsh_core::Size::new(px(390.), px(844.)))?;
     app.press("English")?;
@@ -870,17 +988,40 @@ fn browse() -> Result<(), String> {
     app.press("System")?;
     app.press("简体中文")?;
     app.wait_for("主题")?;
-    app.press("已保存来源")?;
+    app.press("提供商")?;
     app.press("添加提供商")?;
     app.wait_for("保存提供商")?;
-    app.press("已保存来源")?;
+    app.press("提供商")?;
     app.press("编辑来源")?;
     app.wait_for("API 密钥（地址不变时可留空沿用）")?;
+    let server = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Write};
+        for body in [r#"{"servers":[]}"#, r#"{"data":[]}"#] {
+            let (mut stream, _) = listener.accept().unwrap();
+            BufReader::new(&stream)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|line| !line.is_empty())
+                .for_each(drop);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    app.press("检测同步能力")?;
+    app.wait_for("同步 MCP 服务器")?;
+    server.join().unwrap();
+    app.wait_for_gone("同步技能和提示词", Duration::from_secs(1))?;
+    app.type_text("API 密钥（地址不变时可留空沿用）", "new")?;
+    app.wait_for_gone("同步 MCP 服务器", Duration::from_secs(1))?;
     app.press("返回来源列表")?;
     app.press("移除")?;
     app.press("确认移除")?;
     app.wait_for_gone("确认移除", Duration::from_secs(5))?;
-    app.wait_for("连接 Magpie")?;
+    app.wait_for("添加提供商")?;
     app.press("模型")?;
     app.wait_for("模型与提供商")?;
     app.press("Agent 配置")?;

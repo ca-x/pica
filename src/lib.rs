@@ -1,6 +1,10 @@
 pub mod agents;
+mod api;
 mod apply;
+mod resources;
 pub mod search;
+mod skills;
+pub use resources::Capabilities;
 pub mod updates;
 #[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Theme {
@@ -64,6 +68,10 @@ pub struct Store {
 }
 #[derive(Default, Serialize, Deserialize, PartialEq)]
 pub struct Source {
+    #[serde(default)]
+    pub discovered: bool,
+    #[serde(default)]
+    pub capabilities: Option<Capabilities>,
     #[serde(default)]
     pub favicon: Vec<u8>,
     #[serde(default)]
@@ -171,13 +179,17 @@ impl Store {
             .cloned()
             .unwrap_or_else(|| name.into());
         source.discover(&title)?;
+        source.discovered = true;
+        if source.sync_enabled() {
+            source.refresh_resources(&Source::resource_client(90)?)?;
+        }
         Ok(format!("{name}：已获取 {} 个模型", source.models.len()))
     }
     pub fn sync(&mut self) -> Result<String> {
         let mut results = vec![];
         let mut succeeded = false;
         for (name, source) in &mut self.sources {
-            if source.kind == "magpie" {
+            if source.sync_enabled() || source.kind == "magpie" && source.capabilities.is_none() {
                 match source.refresh() {
                     Ok(message) => {
                         succeeded = true;
@@ -187,7 +199,7 @@ impl Store {
                 }
             }
         }
-        ensure!(!results.is_empty(), "请先连接 Magpie");
+        ensure!(!results.is_empty(), "尚未启用来源同步");
         ensure!(succeeded, "{}", results.join("\n"));
         Ok(results.join("\n"))
     }
@@ -215,6 +227,26 @@ impl Source {
         Ok(())
     }
     pub fn new(page: plugins::Page, address: &str, key: String, model: &str) -> Result<Self> {
+        let mut source = Self::credentials(page, address, key)?;
+        if page.form.fields.contains(&plugins::Field::Model) {
+            if model.trim().is_empty() {
+                source.discover(page.title)?;
+                source.discovered = true;
+            } else {
+                let mut id = model.trim();
+                if page.protocol == "gemini" {
+                    id = id.strip_prefix("models/").unwrap_or(id);
+                }
+                ensure!(
+                    !id.is_empty() && !id.chars().any(char::is_control),
+                    "模型 ID 无效"
+                );
+                source.models.insert(id.into(), page.title.into());
+            }
+        }
+        Ok(source)
+    }
+    pub(crate) fn credentials(page: plugins::Page, address: &str, key: String) -> Result<Self> {
         let address = address.trim();
         let url = if address.contains("://") {
             Url::parse(address)?
@@ -245,87 +277,36 @@ impl Source {
             key,
             ..Default::default()
         };
-        if !page.form.sync {
-            if model.trim().is_empty() {
-                source.discover(page.title)?
-            } else {
-                source.models.insert(model.trim().into(), page.title.into());
-            }
-        } else if let Some(root) = source.url.strip_suffix("/v1") {
+        if page.protocol == "gemini"
+            && let Some(root) = source
+                .url
+                .strip_suffix("/v1beta")
+                .or_else(|| source.url.strip_suffix("/v1"))
+        {
+            source.url = root.into()
+        } else if page.protocol == "magpie"
+            && let Some(root) = source.url.strip_suffix("/v1")
+        {
             source.url = root.into()
         }
         Ok(source)
     }
     fn discover(&mut self, title: &str) -> Result<()> {
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(20))
-            .build()?;
-        let req = if self.kind == "anthropic" {
-            client
-                .get(format!("{}/v1/models", self.url))
-                .header("x-api-key", &self.key)
-                .header("anthropic-version", "2023-06-01")
-        } else {
-            client
-                .get(format!("{}/models", self.url))
-                .bearer_auth(&self.key)
-        };
-        let mut bytes = vec![];
-        req.send()?
-            .error_for_status()?
-            .take(8 << 20)
-            .read_to_end(&mut bytes)?;
-        let body: Value = serde_json::from_slice(&bytes)?;
-        let mut models = BTreeMap::new();
-        let mut labels = BTreeMap::new();
-        for entry in body["data"].as_array().context("无法获取模型，请手填 ID")? {
-            if let Some(id) = entry["id"].as_str().filter(|id| !id.is_empty()) {
-                models.insert(id.into(), title.into());
-                if let Some(label) = entry["display_name"].as_str() {
-                    labels.insert(id.into(), label.into());
-                }
-            }
+        if self.kind == "gemini" {
+            return self.discover_gemini(&Self::resource_client(20)?, title);
         }
-        ensure!(!models.is_empty(), "没有可用模型，请手填 ID");
-        self.models = models;
-        self.labels = labels;
-        Ok(())
+        self.discover_api(title)
     }
     pub fn refresh(&mut self) -> Result<String> {
-        ensure!(self.kind == "magpie", "仅 Magpie 支持同步");
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(90))
-            .build()?;
-        let get = |path: &str, tag: &str| -> Result<Option<(Value, String)>> {
-            let mut req = client
-                .get(format!("{}/v1/{path}", self.url))
-                .bearer_auth(&self.key);
-            if !tag.is_empty() {
-                req = req.header(IF_NONE_MATCH, tag)
-            }
-            let response = req.send()?;
-            if response.status() == 304 && !tag.is_empty() {
-                return Ok(None);
-            }
-            ensure!(
-                response.status().is_success(),
-                "{path}：HTTP {}，请检查密钥权限和地址",
-                response.status()
-            );
-            let etag = response
-                .headers()
-                .get(ETAG)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("")
-                .to_string();
-            let mut data = vec![];
-            response.take((48 << 20) + 1).read_to_end(&mut data)?;
-            ensure!(data.len() <= 48 << 20, "响应过大");
-            Ok(Some((serde_json::from_slice(&data)?, etag)))
-        };
-        let (models, _) = get("models", "")?.context("模型列表为空")?;
+        let client = Self::resource_client(90)?;
+        if self.kind != "magpie" {
+            ensure!(self.sync_enabled(), "请先探测并启用资源同步");
+            self.refresh_resources(&client)?;
+            return Ok(self.sync_report());
+        }
+        let (models, _) = self
+            .resource(&client, "models", "")?
+            .context("模型列表为空")?;
         let mut catalog = BTreeMap::new();
         let mut labels = BTreeMap::new();
         for item in models["data"].as_array().context("模型列表格式错误")? {
@@ -343,56 +324,18 @@ impl Source {
                     .to_owned(),
             );
         }
-        let mut servers = BTreeMap::new();
-        if !self.skip_mcp {
-            let (body, _) = get("magpie/mcp", "")?.context("MCP 格式错误")?;
-            ensure!(body.get("servers").is_some(), "缺少 servers");
-            for group in ["servers", "signedIn"] {
-                ensure!(
-                    body[group].is_null() || body[group].is_array(),
-                    "MCP 列表格式错误"
-                );
-                for entry in body[group].as_array().into_iter().flatten() {
-                    let name = entry["name"].as_str().context("缺少 MCP 名称")?;
-                    let path = entry["path"].as_str().context("缺少 MCP 路径")?;
-                    ensure!(
-                        path.starts_with("/mcp/") && !path.contains("..") && !path.contains('\\'),
-                        "MCP 路径无效"
-                    );
-                    servers.insert(name.into(), format!("{}{path}", self.url));
-                }
-            }
-        }
-        if !self.skip_library
-            && let Some((bundle, tag)) = get("magpie/library", &self.tag)?
-        {
-            ensure!(
-                bundle
-                    .get("skills")
-                    .is_some_and(|skills| skills.is_array() || skills.is_null()),
-                "技能列表格式错误"
-            );
-            let mut skills = BTreeMap::new();
-            for entry in bundle["skills"].as_array().into_iter().flatten() {
-                let name = entry["name"].as_str().context("缺少技能名")?;
-                if entry["files"].is_object() {
-                    skills.insert(name.into(), serde_json::from_value(entry["files"].clone())?);
-                }
-            }
-            self.prompts =
-                serde_json::from_value::<Option<_>>(bundle["texts"].clone())?.unwrap_or_default();
-            self.skills = skills;
-            self.tag = tag;
-        }
+        self.refresh_resources(&client)?;
         self.models = catalog;
         self.labels = labels;
-        self.mcp = servers;
-        Ok(format!(
+        Ok(self.sync_report())
+    }
+    fn sync_report(&self) -> String {
+        format!(
             "已同步 {} 个模型、{} 个技能、{} 个 MCP、{} 组提示词",
             self.models.len(),
             self.skills.len(),
             self.mcp.len(),
             self.prompts.len()
-        ))
+        )
     }
 }

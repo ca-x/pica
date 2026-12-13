@@ -26,10 +26,12 @@ impl<const INDEX: usize> Plugin for Provider<INDEX> {
 }
 mod anthropic;
 pub(crate) mod defaults;
+mod gemini;
 mod magpie;
 pub(crate) mod models;
 mod openai;
 pub mod options;
+pub(crate) mod profiles;
 pub(crate) mod toml_models;
 
 pub fn pages() -> Result<Vec<Page>> {
@@ -47,6 +49,7 @@ pub fn pages() -> Result<Vec<Page>> {
         load!(0, magpie::PAGE);
         load!(1, openai::PAGE);
         load!(2, anthropic::PAGE);
+        load!(28, gemini::PAGE);
         macro_rules! vendor {
             ($index:literal,$id:literal,$title:literal,$url:literal,$model:literal) => {
                 load!(

@@ -20,6 +20,35 @@ pub fn merge(
     let reference = format!("pica/{id}");
     let root = doc.as_table_mut();
     match adapter {
+        "penguin" => {
+            let provider = section(section(root, "providers")?, "pica")?;
+            provider["client_type"] = value(if protocol == "chat" {
+                "openai-chat"
+            } else {
+                "openai-responses"
+            });
+            provider["base_url"] = value(base);
+            provider["api_key"] = value(key);
+            let models = root
+                .entry("models")
+                .or_insert(Item::ArrayOfTables(toml_edit::ArrayOfTables::new()))
+                .as_array_of_tables_mut()
+                .context("Penguin models 不是表数组")?;
+            if !models.iter().any(|model| {
+                model.get("provider").and_then(Item::as_str) == Some("pica")
+                    && model.get("model_id").and_then(Item::as_str) == Some(id)
+            }) {
+                let mut model = Table::new();
+                model["provider"] = value("pica");
+                model["model_id"] = value(id);
+                model["display_name"] = value(id);
+                models.push(model);
+            }
+            let mut selected = toml_edit::InlineTable::new();
+            selected.insert("provider", "pica".into());
+            selected.insert("model_id", id.into());
+            root["default_model"] = value(selected);
+        }
         "jcode" => {
             let provider = section(section(root, "providers")?, "pica")?;
             provider["type"] = value("openai-compatible");
@@ -57,7 +86,13 @@ pub fn merge(
         }
         "kimi" => {
             let provider = section(section(root, "providers")?, "pica")?;
-            provider["type"] = value("kimi");
+            provider["type"] = value(match protocol {
+                "openai" => "openai_responses",
+                "anthropic" => "anthropic",
+                "gemini" => "google-genai",
+                "chat" => "openai",
+                _ => "kimi",
+            });
             provider["base_url"] = value(base);
             provider["api_key"] = value(key);
             let model = section(section(root, "models")?, &reference)?;
