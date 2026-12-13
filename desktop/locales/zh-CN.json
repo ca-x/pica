@@ -1,4 +1,11 @@
 {
+  "form.add":"添加模型", "form.added":"已添加 %{model}，请在 %{agent} 中选用。", "form.export":"生成导入文件", "form.exported":"已生成 %{model} 的配置，请在 %{agent} 中导入。",
+  "form.more":"更多 Agent",
+  "form.settings":"模型设置", "form.advanced":"高级配置", "form.current":"当前模型：%{name}", "form.active":"使用中", "form.switch":"切换", "form.switched":"%{agent} 已切换到 %{model}",
+  "form.reasoning":"推理与回答", "form.roles":"模型分配", "form.limits":"上下文与并发", "form.permissions":"权限与工具", "form.names":"模型显示名称", "form.reset":"恢复默认", "form.default":"使用 Agent 默认值", "form.positive":"正整数，留空使用默认值", "form.save":"保存设置", "form.saved":"设置已保存",
+  "choice.on":"开启", "choice.off":"关闭", "choice.none":"无", "choice.minimal":"最低", "choice.low":"低", "choice.medium":"中", "choice.high":"高", "choice.xhigh":"极高", "choice.max":"最高", "choice.default":"默认", "choice.auto":"自动", "choice.read-only":"只读", "choice.workspace-write":"允许写入工作区", "choice.danger-full-access":"完全访问，不限制文件读写", "choice.untrusted":"仅信任安全命令", "choice.on-request":"按需审批", "choice.never":"从不请求审批", "choice.acceptEdits":"自动接受编辑", "choice.plan":"计划模式", "choice.dontAsk":"不询问，拒绝未授权操作", "choice.bypassPermissions":"跳过权限检查",
+  "select.search":"搜索", "select.empty":"没有匹配项", "select.clear":"清除选择",
+  "update.checking":"正在检查更新…", "update.failed":"检查更新失败，请稍后重试。", "update.available":"Pica %{version} 可用", "update.download":"前往下载", "update.install":"下载并重启", "update.skip":"跳过此版本", "update.later":"稍后", "update.progress":"正在下载更新…", "update.error":"更新失败，请稍后重试。", "update.managed":"Pica %{version} 已发布。请等待 AUR 更新后运行 paru -S %{package}。",
   "skills.forget":"从资源库移除", "skills.forgetHint":"Agent 中安装的文件会保留。如需一并移除，请先关闭分配。",
   "skills.mode":"技能安装方式", "skills.copy":"复制", "skills.link":"软链接", "skills.modeHint":"仅影响新安装和更新的技能。链接到同一版本的 Agent 共享文件修改。",
   "skills.find":"查找技能", "skills.input":"关键词、owner/repo 或 GitHub、GitLab 仓库地址", "skills.add":"加入资源库", "skills.refresh":"刷新库中版本", "skills.close":"收起结果", "skills.none":"未找到技能", "skills.local":"本地技能", "skills.select":"选择", "skills.done":"完成", "skills.all":"全部", "skills.targets":"按 Agent", "skills.on":"全部启用", "skills.off":"全部关闭", "skills.remove":"移除分配", "skills.protect":"只移除 Pica 管理的技能，保留本地修改。", "skills.count":"已选 %{count} 个", "skills.sort":"按来源", "skills.agent":"全部 Agent", "skills.target":"选择 Agent", "skills.enable":"启用", "skills.disable":"关闭", "skills.inLibrary":"已入库", "skills.trust":"分配前请核对来源，只安装可信技能。",

@@ -2,8 +2,11 @@ use super::*;
 use pica::{agents, search};
 use std::{collections::BTreeSet, path::PathBuf};
 
+const PINNED: [&str; 4] = ["codex", "claude", "gemini", "opencode"];
+
 #[derive(Clone, PartialEq)]
 pub struct Draft {
+    pub form: bool,
     agent: &'static str,
     path: PathBuf,
     original: Vec<u8>,
@@ -12,7 +15,7 @@ pub struct Draft {
 }
 
 impl Session {
-    fn open(self, load: impl FnOnce() -> Result<Vec<agents::Change>> + Send + 'static) {
+    fn open(self, form: bool, load: impl FnOnce() -> Result<Vec<agents::Change>> + Send + 'static) {
         if self.busy.get_untracked() {
             return;
         }
@@ -23,6 +26,7 @@ impl Session {
                 let mut files = load()?.into_iter();
                 let (path, original, bytes) = files.next().context("没有可编辑的文件")?;
                 Ok(Draft {
+                    form,
                     agent,
                     path,
                     original,
@@ -41,7 +45,7 @@ impl Session {
     }
     pub fn preview(self, name: String, kind: &'static str, id: String) {
         let agent = self.agent.get();
-        self.open(move || {
+        self.open(false, move || {
             let root = home()?;
             Store::load(&root)?
                 .sources
@@ -52,6 +56,11 @@ impl Session {
     }
 }
 pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
+    if file.form
+        && let Ok(agent) = agents::get(file.agent)
+    {
+        return settings_form(session, agent, file);
+    }
     let draft = signal(SharedString::from(file.content.clone()));
     let language = match file.path.extension().and_then(|ext| ext.to_str()) {
         _ if file.path.ends_with(".env") => "text",
@@ -76,17 +85,11 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
                 },
             ))
     }
-    let mut panel = view()
+    let panel = view()
         .flex_1()
         .gap_3()
         .child(text(file.path.display().to_string()).text_sm())
         .child(text(t!("editor.warning")).text_sm());
-    if let Ok(agent) = agents::get(file.agent)
-        && !agent.options().is_empty()
-        && file.path.ends_with(agent.files[agent.option_file()])
-    {
-        panel = panel.child(option_bar(session, agent, draft));
-    }
     let mut editors = view().flex_1().gap_2().child(code(draft, language));
     let mut companions = vec![];
     for (path, _, updated) in &file.companions {
@@ -98,12 +101,6 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
             Some("yml" | "yaml") => "yaml",
             _ => "json",
         };
-        if let Ok(agent) = agents::get(file.agent)
-            && !agent.options().is_empty()
-            && path.ends_with(agent.files[agent.option_file()])
-        {
-            panel = panel.child(option_bar(session, agent, content));
-        }
         editors = editors
             .child(text(path.display().to_string()))
             .child(code(content, syntax));
@@ -133,92 +130,164 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
     }));
     panel.child(editors).child(buttons).into_element()
 }
-fn option_bar(session: Session, agent: agents::Agent, draft: Signal<SharedString>) -> AnyElement {
-    let fields = agent.options();
-    let selected = signal(fields[0].id);
-    let choices = fields
+fn settings_form(session: Session, agent: agents::Agent, file: Rc<Draft>) -> AnyElement {
+    let mut form = view().gap_3();
+    let mut inputs = vec![];
+    let group = |id: &str| match id {
+        "effort" | "verbosity" | "subagent_effort" => 0,
+        "context" | "compact" | "max_threads" => 2,
+        "approval" | "sandbox" | "permission_mode" | "advisor_tool" | "ultracode" => 3,
+        _ if id.ends_with("_name") => 4,
+        _ => 1,
+    };
+    for (index, title) in ["reasoning", "roles", "limits", "permissions", "names"]
         .iter()
-        .map(|field| nsh_longbridge::SelectItem::new(field.id, t!(&format!("option.{}", field.id))))
-        .collect::<Vec<_>>();
-    let select = nsh_longbridge::select()
-        .items(choices)
-        .searchable(true)
-        .accessibility_label(t!("option.field"))
-        .value(move || Some(SharedString::from(selected.get())))
-        .on_change(move |choice: &Option<SharedString>| {
-            if let Some(choice) = choice
-                && let Some(field) = fields.iter().find(|item| item.id == choice.as_str())
-            {
-                selected.set(field.id)
-            }
-        });
-    toolbar()
-        .child(select)
-        .child(dynamic(move || {
-            let field = fields
-                .iter()
-                .find(|item| item.id == selected.get())
-                .unwrap_or(&fields[0]);
-            let input = signal(
-                agent
-                    .option_value(&draft.get_untracked(), field.id)
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default(),
-            );
-            let control = if field.choices.is_empty() {
-                nsh_longbridge::input()
-                    .placeholder(t!("option.value"))
-                    .accessibility_label(t!("option.value"))
-                    .value(move || Some(SharedString::from(input.get())))
-                    .on_change(move |value: &String| input.set(value.clone()))
-                    .into_element()
-            } else {
-                picker(t!("option.value"), input, move || {
-                    field
-                        .choices
-                        .iter()
-                        .map(|value| value.to_string())
-                        .collect()
-                })
-            };
-            let models = agent.role_models(
-                &draft.get_untracked(),
-                field.id,
-                &session.data.get_untracked(),
-            );
-            let control = if models.is_empty() {
-                control
-            } else {
-                let models = signal(models);
-                toolbar()
-                    .child(picker(t!("models.sourceModel"), input, move || {
-                        models.get()
-                    }))
-                    .child(control)
-                    .into_element()
-            };
-            let apply = move |value: &str| match agent.set_option(&draft.get(), field.id, value) {
-                Ok(updated) => {
-                    draft.set(updated.into());
-                    input.set(value.to_owned());
-                    session.status.set(t!("option.changed"))
+        .enumerate()
+    {
+        let mut fields = agent
+            .options()
+            .iter()
+            .filter(|field| group(field.id) == index)
+            .peekable();
+        if fields.peek().is_none() {
+            continue;
+        }
+        form =
+            form.child(text(t!(&format!("form.{title}"))).text_color(|| theme().muted_foreground));
+        for field in fields {
+            let label = t!(&format!("option.{}", field.id));
+            let original = match agent.option_value(&file.content, field.id) {
+                Ok(value) => value.unwrap_or_default(),
+                Err(err) => {
+                    form = form.child(text(format!("{label}: {err}")));
+                    continue;
                 }
-                Err(err) => session.status.set(err.to_string()),
             };
+            let input = signal(original.clone());
+            inputs.push((field.id, original, input));
+            let mut row = toolbar().child(text(label.clone()).w(px(156.)));
+            if !field.choices.is_empty() {
+                row = row.child(
+                    nsh_longbridge::select()
+                        .items(
+                            field
+                                .choices
+                                .iter()
+                                .map(|&value| {
+                                    nsh_longbridge::SelectItem::new(
+                                        value,
+                                        choice_label(field.id, value),
+                                    )
+                                })
+                                .collect::<Vec<_>>(),
+                        )
+                        .placeholder(t!("form.default"))
+                        .accessibility_label(label)
+                        .value(move || {
+                            let value = input.get();
+                            (!value.is_empty()).then(|| SharedString::from(value))
+                        })
+                        .on_change(move |value: &Option<SharedString>| {
+                            input.set(value.as_ref().map(ToString::to_string).unwrap_or_default())
+                        }),
+                );
+            } else {
+                let models =
+                    agent.role_models(&file.content, field.id, &session.data.get_untracked());
+                let mut controls = view().flex_1().min_w(px(168.)).gap_1();
+                if !models.is_empty() {
+                    let models = signal(models);
+                    controls = controls.child(picker(t!("models.sourceModel"), input, move || {
+                        models.get()
+                    }));
+                }
+                row = row.child(
+                    controls.child(
+                        nsh_longbridge::input()
+                            .placeholder(if index == 2 {
+                                t!("form.positive")
+                            } else {
+                                t!("form.default")
+                            })
+                            .accessibility_label(label)
+                            .value(move || Some(SharedString::from(input.get())))
+                            .on_change(move |value: &String| input.set(value.clone())),
+                    ),
+                );
+            }
+            form = form.child(row.child(action(t!("form.reset"), false, move || {
+                input.set(String::new())
+            })));
+        }
+    }
+    view()
+        .flex_1()
+        .gap_3()
+        .child(text(agent.title))
+        .child(scroll().flex_1().child(form))
+        .child(
             toolbar()
-                .child(control)
-                .child(action(t!("option.apply"), false, move || {
-                    let value = input.get();
-                    if value.trim().is_empty() {
-                        session.status.set(t!("option.value"))
-                    } else {
-                        apply(&value)
-                    }
+                .child(action(t!("editor.cancel"), false, move || {
+                    session.draft.set(None)
                 }))
-                .child(action(t!("option.remove"), false, move || apply("")))
-        }))
+                .child(action(t!("form.save"), true, move || {
+                    let mut content = file.content.clone();
+                    let changed = |key| {
+                        inputs.iter().any(|(id, original, input)| {
+                            *id == key && *original != input.get_untracked()
+                        })
+                    };
+                    if changed("context") && changed("compact") {
+                        match agent.set_option(&content, "compact", "") {
+                            Ok(next) => content = next,
+                            Err(err) => {
+                                session.status.set(err.to_string());
+                                return;
+                            }
+                        }
+                    }
+                    for (id, original, input) in &inputs {
+                        let value = input.get_untracked();
+                        if value == *original {
+                            continue;
+                        }
+                        match agent.set_option(&content, id, &value) {
+                            Ok(next) => content = next,
+                            Err(err) => {
+                                session
+                                    .status
+                                    .set(format!("{}: {err}", t!(&format!("option.{id}"))));
+                                return;
+                            }
+                        }
+                    }
+                    if content != file.content
+                        && let Err(err) =
+                            agents::save(&file.path, &file.original, content.as_bytes())
+                    {
+                        session.status.set(err.to_string());
+                        return;
+                    }
+                    session.draft.set(None);
+                    session.status.set(t!("form.saved"));
+                })),
+        )
         .into_element()
+}
+fn choice_label(id: &str, value: &str) -> String {
+    if id == "advisor_wait" && value == "1" {
+        return value.to_owned();
+    }
+    match value {
+        "0" | "off" => t!("choice.off"),
+        "1" | "on" => t!("choice.on"),
+        "low" | "medium" | "high" | "xhigh" | "max" | "none" | "minimal" | "auto" | "default"
+        | "read-only" | "workspace-write" | "danger-full-access" | "untrusted" | "on-request"
+        | "never" | "acceptEdits" | "plan" | "dontAsk" | "bypassPermissions" => {
+            t!(&format!("choice.{value}"))
+        }
+        _ => value.to_owned(),
+    }
 }
 pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
     let Ok(plugins) = agents::all() else {
@@ -237,9 +306,16 @@ pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
     nsh_longbridge::select()
         .items(choices)
         .searchable(true)
-        .placeholder("Agent")
+        .placeholder(if kind == "model" {
+            t!("form.more")
+        } else {
+            "Agent".to_owned()
+        })
         .accessibility_label("Agent")
-        .value(move || Some(SharedString::from(session.agent.get())))
+        .value(move || {
+            let id = session.agent.get();
+            (kind != "model" || !PINNED.contains(&id)).then(|| SharedString::from(id))
+        })
         .on_change(move |value: &Option<SharedString>| {
             if let Some(value) = value
                 && let Ok(plugin) = agents::get(value)
@@ -288,33 +364,72 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
         }
         Rc::new(matches)
     });
+    let current = computed(move || {
+        if !configure {
+            return None;
+        }
+        session.config_revision.get();
+        agents::get(session.agent.get())
+            .ok()?
+            .configured_model(&home().ok()?, &session.data.get())
+    });
+    let advanced = signal(false);
     let options = dynamic(move || {
         let mut files = toolbar();
         if let Ok(agent) = agents::get(session.agent.get()) {
-            for (index, name) in agent.files.iter().enumerate() {
+            let open = move |index, form| {
+                session.open(form, move || {
+                    let path = agent.path(&home()?, index)?;
+                    let bytes = pica::read(&path)?;
+                    Ok(vec![(path, bytes.clone(), bytes)])
+                })
+            };
+            if !agent.options().is_empty() {
+                files = files.child(action(t!("form.settings"), false, move || {
+                    open(agent.option_file(), true)
+                }));
+            }
+            if !agent.files.is_empty() {
+                files = files.child(action(t!("form.advanced"), advanced.get(), move || {
+                    advanced.set(!advanced.get_untracked())
+                }));
+            }
+            for (index, name) in agent.files.iter().enumerate().filter(|_| advanced.get()) {
                 files = files.child(action(t!("editor.open", name = name), false, move || {
-                    session.open(move || {
-                        let path = agent.path(&home()?, index)?;
-                        let bytes = pica::read(&path)?;
-                        Ok(vec![(path, bytes.clone(), bytes)])
-                    })
+                    open(index, false)
                 }))
             }
-            if agent.files.is_empty() {
+            if let Some((source, model)) = current.get() {
+                let name = source.map_or(model.clone(), |source| format!("{source} / {model}"));
+                files = files.child(text(t!("form.current", name = name)).truncate());
+            } else if agent.files.is_empty() {
                 files = files.child(text(t!("models.inApp")))
             } else if matches!(agent.id, "infinitary" | "zoo-code") {
                 files = files.child(text(t!("models.import")))
-            } else if agent.model.is_empty() {
+            } else if agent.model.is_empty() && agent.options().is_empty() {
                 files = files.child(text(t!("models.manual")))
             }
         }
         files
     });
-    let mut controls = toolbar();
+    let mut page = view().flex_1().gap_3();
     if configure {
-        controls = controls.child(choose_agent(session, "model"))
+        page = page
+            .child(dynamic(move || {
+                let mut tabs = toolbar();
+                for id in PINNED {
+                    if let Ok(agent) = agents::get(id) {
+                        tabs =
+                            tabs.child(action(agent.title, session.agent.get() == id, move || {
+                                session.agent.set(id)
+                            }));
+                    }
+                }
+                tabs.child(choose_agent(session, "model"))
+            }))
+            .child(options);
     }
-    let controls = controls
+    let controls = toolbar()
         .child(picker(t!("models.source"), provider, move || {
             session.data.get().sources.keys().cloned().collect()
         }))
@@ -445,10 +560,41 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
                     return line.into_element();
                 }
                 let target = agents::get(session.agent.get()).ok();
-                if target.is_some_and(|agent| agent.accepts(&source.kind)) {
-                    line = line.child(action(t!("models.preview"), false, move || {
-                        session.preview(name.clone(), "model", id.clone())
-                    }))
+                if let Some(agent) = target.filter(|agent| agent.accepts(&source.kind)) {
+                    if current.get().is_some_and(|(source, model)| {
+                        source.as_ref() == Some(&name) && model == id
+                    }) {
+                        line = line.child(text(t!("form.active")).text_color(|| theme().primary));
+                    } else {
+                        let pair = (name.clone(), id.clone());
+                        let (button, result) = match (agent.id, agent.model) {
+                            ("infinitary" | "zoo-code", _) => ("form.export", "form.exported"),
+                            (_, "vscode" | "jetbrains" | "zcode")
+                            | ("workbuddy" | "workbuddy-ai", _) => ("form.add", "form.added"),
+                            _ => ("form.switch", "form.switched"),
+                        };
+                        line = line.child(action(t!(button), true, move || {
+                            let (source, model) = pair.clone();
+                            let message = t!(result, agent = agent.title, model = model.clone());
+                            session.run_then(
+                                move || {
+                                    let root = home()?;
+                                    Store::load(&root)?
+                                        .sources
+                                        .get(&source)
+                                        .context("来源不存在")?
+                                        .apply(&root, agent.id, "model", &model)?;
+                                    Ok(message)
+                                },
+                                move || session.config_revision.update(|revision| *revision += 1),
+                            );
+                        }));
+                    }
+                    if advanced.get() {
+                        line = line.child(action(t!("models.preview"), false, move || {
+                            session.preview(name.clone(), "model", id.clone())
+                        }));
+                    }
                 } else if let Some(agent) = target.filter(|agent| agent.model.is_empty()) {
                     let urls = source
                         .protocols()
@@ -518,19 +664,10 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
     .empty(text(t!("models.empty")))
     .flex_1();
     if session.data.get_untracked().sources.is_empty() {
-        let mut page = view().flex_1().gap_3();
-        if configure {
-            page = page
-                .child(toolbar().child(choose_agent(session, "model")))
-                .child(options);
-        }
         return page.child(add_source(session)).into_element();
     }
-    let mut page = view().flex_1().gap_3().child(controls);
-    if configure {
-        page = page.child(options);
-    }
-    page.child(search_box(t!("models.search"), query))
+    page.child(controls)
+        .child(search_box(t!("models.search"), query))
         .child(
             text(move || {
                 t!(

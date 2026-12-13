@@ -273,7 +273,18 @@ impl Agent {
         ) {
             return Vec::new();
         }
-        let connection = match self.id {
+        self.connected_sources(content, store)
+            .flat_map(|(_, source)| source.models.keys().cloned())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+    fn connected_sources<'store>(
+        self,
+        content: &str,
+        store: &'store crate::Store,
+    ) -> impl Iterator<Item = (&'store String, &'store crate::Source)> {
+        let connection = match self.model {
             "claude" => serde_json::from_str::<Value>(content).ok().and_then(|doc| {
                 let env = &doc["env"];
                 Some((
@@ -296,24 +307,93 @@ impl Agent {
                         .to_owned(),
                 ))
             }),
+            "opencode" => serde_json::from_str::<Value>(content).ok().and_then(|doc| {
+                if !doc["model"].as_str()?.starts_with("pica/") {
+                    return None;
+                }
+                let options = &doc["provider"]["pica"]["options"];
+                Some((
+                    options["baseURL"].as_str()?.to_owned(),
+                    options["apiKey"].as_str()?.to_owned(),
+                ))
+            }),
             _ => None,
         };
-        let Some((url, token)) = connection else {
-            return Vec::new();
-        };
-        store
-            .sources
-            .values()
-            .filter(|source| {
-                source.key == token
-                    && self
-                        .model_endpoint(source)
-                        .is_ok_and(|endpoint| endpoint == url.trim_end_matches('/'))
+        store.sources.iter().filter(move |(_, source)| {
+            connection.as_ref().is_some_and(|(url, token)| {
+                &source.key == token
+                    && self.model_endpoint(source).is_ok_and(|mut endpoint| {
+                        if self.model == "opencode" {
+                            match source.kind.as_str() {
+                                "anthropic" => endpoint.push_str("/v1"),
+                                "gemini" => endpoint.push_str("/v1beta"),
+                                _ => {}
+                            }
+                        }
+                        endpoint == url.trim_end_matches('/')
+                    })
             })
-            .flat_map(|source| source.models.keys().cloned())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect()
+        })
+    }
+    pub fn configured_model(
+        self,
+        root: &std::path::Path,
+        store: &crate::Store,
+    ) -> Option<(Option<String>, String)> {
+        let index = match self.id {
+            "pi" | "mu" | "omo" | "feynman" | "omp" | "copilot" | "codebuddy" | "cline" => 2,
+            "primeagent" | "stepcode" => 1,
+            "gemini" => 0,
+            _ if matches!(self.model, "codex" | "claude" | "opencode") => 0,
+            _ => return None,
+        };
+        let content = std::fs::read_to_string(self.path(root, index).ok()?).ok()?;
+        let model = match self.model {
+            "codex" => content
+                .parse::<DocumentMut>()
+                .ok()?
+                .get("model")?
+                .as_str()?
+                .to_owned(),
+            _ if self.id == "stepcode" => content
+                .parse::<DocumentMut>()
+                .ok()?
+                .get("defaultModel")?
+                .as_str()?
+                .to_owned(),
+            _ => {
+                let doc: Value = if self.id == "omp" {
+                    serde_yaml::from_str(&content).ok()?
+                } else {
+                    serde_json::from_str(&content).ok()?
+                };
+                let value = match self.model {
+                    "claude" => doc["model"]
+                        .as_str()
+                        .or_else(|| doc["env"]["ANTHROPIC_MODEL"].as_str())?,
+                    "gemini" => doc["model"]["name"].as_str()?,
+                    "opencode" | "copilot" => doc["model"].as_str()?,
+                    "omp" => doc["modelRoles"]["default"].as_str()?,
+                    "cline" => doc["providers"]["openai-compatible"]["provider"]["defaultModelId"]
+                        .as_str()?,
+                    _ if self.id == "codebuddy" => {
+                        doc["model"].as_str()?.strip_prefix("custom-local:")?
+                    }
+                    _ => doc["defaultModel"].as_str()?,
+                };
+                if matches!(self.model, "opencode" | "copilot" | "omp") {
+                    value.strip_prefix("pica/").unwrap_or(value).to_owned()
+                } else {
+                    value.to_owned()
+                }
+            }
+        };
+        let mut sources = self.connected_sources(&content, store);
+        let name = sources
+            .next()
+            .map(|(name, _)| name.clone())
+            .filter(|_| sources.next().is_none());
+        Some((name, model))
     }
     fn option(self, id: &str) -> Result<&'static OptionField> {
         self.options()

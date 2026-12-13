@@ -30,6 +30,26 @@ jobs:
       - run: cargo test --locked --manifest-path desktop/Cargo.toml
       - run: cargo build --release --locked
       - run: cargo build --release --locked --manifest-path desktop/Cargo.toml
+      - name: Verify Windows desktop icon resource
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Type -Name Icons -Namespace Pica -MemberDefinition @'
+          [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+          public static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
+          [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+          public static extern IntPtr FindResource(IntPtr module, IntPtr name, IntPtr type);
+          [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+          public static extern bool FreeLibrary(IntPtr module);
+          '@
+          $exe = (Resolve-Path desktop/target/release/nsh-app-pica.exe).Path
+          $module = [Pica.Icons]::LoadLibraryEx($exe, 0, 2)
+          if ($module -eq [IntPtr]::Zero) { throw 'Cannot load Pica executable' }
+          try {
+            if ([Pica.Icons]::FindResource($module, 1, 14) -eq [IntPtr]::Zero) {
+              throw 'NSH requires RT_GROUP_ICON at resource ID 1'
+            }
+          } finally { [Pica.Icons]::FreeLibrary($module) }
       - name: Archive standalone binaries
         shell: bash
         env:

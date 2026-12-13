@@ -52,12 +52,14 @@ struct Session {
     agent_provider: Signal<String>,
     agent_vendor: Signal<String>,
     agent_favorites: Signal<bool>,
+    config_revision: Signal<u64>,
     favorites: Signal<bool>,
     prefs: Signal<pica::Preferences>,
     draft: Signal<Option<Rc<catalog::Draft>>>,
     data: Signal<Rc<Store>>,
     status: Signal<String>,
     busy: Signal<bool>,
+    checking: Signal<bool>,
     section: Signal<&'static str>,
     agent: Signal<&'static str>,
 }
@@ -575,8 +577,7 @@ fn local_skills(session: Session) -> AnyElement {
         .into_element()
 }
 
-fn show() {
-    let main = main_window();
+fn show(main: &WindowRef) {
     main.show();
     main.restore();
     main.focus()
@@ -626,12 +627,14 @@ pub fn App() -> impl IntoElement {
                 agent_provider: signal(String::new()),
                 agent_vendor: signal(String::new()),
                 agent_favorites: signal(false),
+                config_revision: signal(0),
                 favorites: signal(false),
                 prefs: signal(prefs),
                 draft: signal(None),
                 data: signal(Rc::new(Store::default())),
                 status: signal(t!("app.loading")),
                 busy: signal(false),
+                checking: signal(false),
                 section: signal("sources"),
                 agent: signal("codex"),
             };
@@ -640,8 +643,19 @@ pub fn App() -> impl IntoElement {
                 session.update(true)
             }
             let tray_icon = icon.clone();
+            let app_window = current_window();
+            let reopen_window = app_window.clone();
+            on_reopen(move || show(&reopen_window));
+            app_window.on_focus_change(move |focused| {
+                if focused && session.section.get_untracked() == "agents" {
+                    session.config_revision.update(|revision| *revision += 1);
+                }
+            });
             effect(move || {
-                let mut items = vec![MenuItem::new(t!("app.show")).on_select(show)];
+                let menu_window = app_window.clone();
+                let click_window = app_window.clone();
+                let mut items =
+                    vec![MenuItem::new(t!("app.show")).on_select(move || show(&menu_window))];
                 if session
                     .data
                     .get()
@@ -656,7 +670,7 @@ pub fn App() -> impl IntoElement {
                     tray()
                         .icon(tray_icon.clone())
                         .tooltip("Pica")
-                        .on_click(|_| show())
+                        .on_click(move |_| show(&click_window))
                         .menu(items),
                 )
             });
@@ -767,8 +781,12 @@ pub fn App() -> impl IntoElement {
                         .p_6()
                         .gap_4()
                         .child(dynamic(move || {
-                            let title = if session.draft.get().is_some() {
-                                t!("editor.title")
+                            let title = if let Some(file) = session.draft.get() {
+                                t!(if file.form {
+                                    "form.settings"
+                                } else {
+                                    "editor.title"
+                                })
                             } else {
                                 match session.section.get() {
                                     "model" => t!("models.title"),
@@ -905,15 +923,15 @@ fn browse() -> Result<(), String> {
     app.press("展开侧栏")?;
     app.wait_for("匹配 1 / 1400 个模型")?;
     app.press("配置 Agent")?;
-    app.wait_for("预览配置")?;
-    app.press("预览配置")?;
-    app.wait_for("校验并保存")?;
-    app.press("校验并保存")?;
+    app.wait_for("当前模型：before")?;
+    app.press("切换")?;
+    app.wait_for("使用中")?;
     assert!(
         std::fs::read_to_string(&config)
             .unwrap()
             .contains("demo-1399")
     );
+    app.press("高级配置")?;
     app.press("编辑 config.toml")?;
     app.wait_for("预览上次备份")?;
     app.press("预览上次备份")?;
@@ -922,6 +940,37 @@ fn browse() -> Result<(), String> {
         std::fs::read_to_string(&config).unwrap(),
         "model = 'before'\n"
     );
+    app.press("模型设置")?;
+    app.wait_for("推理强度")?;
+    app.type_text("上下文窗口", "12345")?;
+    app.press("取消")?;
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        "model = 'before'\n"
+    );
+    app.press("模型设置")?;
+    app.wait_for("保存设置")?;
+    app.type_text("上下文窗口", "12345")?;
+    app.press("保存设置")?;
+    app.wait_for("设置已保存")?;
+    assert!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .contains("model_context_window = 12345")
+    );
+    app.press("Claude Code")?;
+    app.press("模型设置")?;
+    app.wait_for("Haiku 模型")?;
+    app.wait_for("Sonnet 模型")?;
+    app.wait_for("Opus 模型")?;
+    app.wait_for("Fable 模型")?;
+    app.type_text("Sonnet 模型", "custom-sonnet")?;
+    app.type_text("Opus 模型", "custom-opus")?;
+    app.press("保存设置")?;
+    app.wait_for("模型设置")?;
+    let claude = std::fs::read_to_string(temp.path().join(".claude/settings.json")).unwrap();
+    assert!(claude.contains("custom-sonnet") && claude.contains("custom-opus"));
+    app.press("Codex")?;
     app.press("提供商")?;
     app.press("添加提供商")?;
     app.wait_for("检测同步能力")?;
@@ -946,6 +995,9 @@ fn browse() -> Result<(), String> {
     app.wait_for("Appearance")?;
     app.wait_for("Preferences saved")?;
     app.wait_for("Check for updates")?;
+    app.press("Check for updates")?;
+    app.wait_for("Up to date")?;
+    assert!(app.pending_dialog().is_none());
     app.set_viewport(nsh_core::Size::new(px(760.), px(640.)))?;
     let saved_close = || pica::Preferences::load(temp.path()).unwrap().close_action;
     app.press("Quit")?;
@@ -956,6 +1008,9 @@ fn browse() -> Result<(), String> {
     app.press("System")?;
     app.press("简体中文")?;
     app.wait_for("主题")?;
+    app.press("检查更新")?;
+    app.wait_for("已是最新版本")?;
+    assert!(app.pending_dialog().is_none());
     app.press("提供商")?;
     app.press("添加提供商")?;
     app.wait_for("保存提供商")?;
@@ -993,11 +1048,22 @@ fn browse() -> Result<(), String> {
     app.press("模型")?;
     app.wait_for("模型与提供商")?;
     app.press("Agent 配置")?;
+    app.press("高级配置")?;
     app.wait_for("编辑 config.toml")?;
     app.press("MCP")?;
     app.wait_for("MCP 服务器")?;
     app.press_window_close("main")?;
     app.answer_dialog(nsh_testing::DialogAnswer::Press("最小化到托盘".into()))?;
     assert!(saved_close() == pica::CloseAction::Tray);
+    assert!(!app.window_state("main")?.unwrap().visible);
+    app.reopen()?;
+    let restored = app.window_state("main")?.unwrap();
+    assert!(restored.visible && restored.focused);
+    app.press("设置")?;
+    app.wait_for("主题")?;
+    app.press_window_close("main")?;
+    assert!(!app.window_state("main")?.unwrap().visible);
+    app.reopen()?;
+    assert!(app.window_state("main")?.unwrap().visible);
     Ok(())
 }

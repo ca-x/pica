@@ -22,7 +22,7 @@ pub fn owner(path: &Path) -> Option<String> {
             .all(|ch| ch.is_ascii_alphanumeric() || "-._+".contains(ch)))
     .then_some(name)
 }
-pub fn managed_check(package: &str) -> Result<Option<String>> {
+pub fn newer_version() -> Result<Option<String>> {
     let mut bytes = vec![];
     reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(12))
@@ -32,8 +32,27 @@ pub fn managed_check(package: &str) -> Result<Option<String>> {
         .error_for_status()?
         .take(1 << 20)
         .read_to_end(&mut bytes)?;
-    let manifest: serde_json::Value = serde_json::from_slice(&bytes)?;
+    check_manifest(&bytes)
+}
+
+fn check_manifest(bytes: &[u8]) -> Result<Option<String>> {
+    let manifest: serde_json::Value = serde_json::from_slice(bytes)?;
     ensure!(manifest["id"] == "org.czyt.pica", "更新清单不属于 Pica");
     let version = semver::Version::parse(manifest["version"].as_str().unwrap_or_default())?;
-    Ok((version>semver::Version::parse(env!("CARGO_PKG_VERSION"))?).then(||format!("GitHub 已发布 {version}。请等待 AUR 更新后运行 paru -S {package} 或 yay -S {package}")))
+    Ok((version > semver::Version::parse(env!("CARGO_PKG_VERSION"))?).then(|| version.to_string()))
+}
+
+#[test]
+fn update_manifest_requires_pica_and_a_newer_version() {
+    assert!(check_manifest(br#"{"id":"other","version":"999.0.0"}"#).is_err());
+    assert_eq!(
+        check_manifest(br#"{"id":"org.czyt.pica","version":"0.0.1"}"#).unwrap(),
+        None
+    );
+    assert_eq!(
+        check_manifest(br#"{"id":"org.czyt.pica","version":"999.0.0"}"#)
+            .unwrap()
+            .as_deref(),
+        Some("999.0.0")
+    );
 }

@@ -1,10 +1,14 @@
 [package]
 name = "nsh-app-pica"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 publish = false
 
 [workspace]
+
+[target.'cfg(windows)'.build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+winresource = "0.1"
 
 [dev-dependencies]
 tempfile = "3"

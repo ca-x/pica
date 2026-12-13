@@ -43,7 +43,8 @@ For models only, select **Save provider**. For resources, select **Check sync su
 
 1. In **Models**, search by model name, alias or provider. For a large catalog, pick a source first. Mark frequent choices as favorites.
 2. Select **Configure agent** next to the model and choose your agent. Codex needs a Responses endpoint. To verify that a model can reply, select **Test** and confirm the protocol. This sends one short request and may incur charges.
-3. Select **Preview**, check the model and endpoint, then select **Validate and save**. In VS Code, JetBrains Copilot, WorkBuddy and ZCode, select the new model in the app as well.
+3. Check the agent, source and model. Select **Switch** to back up the existing configuration and write the model. In VS Code, JetBrains Copilot, WorkBuddy and ZCode, select the new model in the app as well.
+4. Open **Model settings** to edit reasoning, model assignments and permissions where supported. Select **Save settings** once. To inspect the files before switching, open **Advanced configuration** and select **Preview** next to the model.
 
 | Choose a model for Codex | Review the configuration with a placeholder key |
 | --- | --- |
@@ -65,7 +66,7 @@ In **Skills**, search skills.sh by keyword or enter `owner/repo` or a public Git
 
 ## Manage settings and sync
 
-* **Edit or restore a file.** In **Agent configuration**, choose an agent and open the file. To undo the last write, select **Preview last backup**, review it and save. Edit YAML manually to preserve comments. Automatic writes for Qwen target version 1.x.
+* **Edit or restore a file.** In **Agent configuration**, choose an agent and open the file under **Advanced configuration**. To undo the last write, select **Preview last backup**, review it and save. Edit YAML manually to preserve comments. Automatic writes for Qwen target version 1.x.
 * **Assign resources.** Choose an agent and a resource in **Skills**, **MCP** or **Prompts**. Pica never uploads local skills or overwrites a skill with the same name. It keeps MCP entries you edited when you remove a server. Prompts append to the agent's global instructions. Only assign resources you trust.
 * **Update skills.** Sync refreshes the library, not installed copies. Select **Update skill** under **Skills** to apply a new version. Pica backs up managed copies in `~/.pica/skill-backups` before an update or removal and protects local edits and unrelated copies. Changes affect all agents sharing that skill directory.
 * **Keep syncing in the background.** Pica syncs enabled providers at startup and every five minutes while running. The first time you close the window, choose whether to quit or minimize to the tray and keep syncing. To change your choice, open **Settings** and look for **When closing the window**.

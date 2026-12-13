@@ -169,6 +169,28 @@ fn role_choices_follow_credentials_and_vscode_keeps_other_models() -> Result<()>
     let doc = String::from_utf8(content)?;
     let mut store = pica::Store::default();
     store.sources.insert("work".into(), source);
+    for name in [
+        "claude", "codex", "opencode", "gemini", "pi", "copilot", "omp",
+    ] {
+        let agent = agents::get(name)?;
+        store.sources["work"].apply(root, name, "model", "second")?;
+        let (provider, model) = agent.configured_model(root, &store).context(name)?;
+        assert_eq!(model, "second", "{name}");
+        if matches!(name, "claude" | "codex" | "opencode") {
+            assert_eq!(provider.as_deref(), Some("work"));
+            let mut changed = pica::Store::default();
+            changed.sources.insert(
+                "work".into(),
+                Source::new(
+                    plugins::pages()?[0],
+                    "https://example.org",
+                    "other".into(),
+                    "",
+                )?,
+            );
+            assert_eq!(agent.configured_model(root, &changed).unwrap().0, None);
+        }
+    }
     let claude = agents::get("claude")?;
     assert_eq!(
         claude.role_models(&doc, "sonnet", &store),
