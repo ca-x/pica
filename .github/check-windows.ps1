@@ -56,17 +56,25 @@ try {
     $app = Start-Process -FilePath $Executable -PassThru
     $main = Wait-WindowState $true
     if ([PicaWindows]::ClassValue($main, -14) -eq [IntPtr]::Zero) { throw 'Missing Pica window class icon' }
+    Write-Host "Pica window $main has an icon"
+    $wmSysCommand = 0x0112
+    $scClose = 0xF060
+    $wmNshTray = 0x8006
+    $traySelect = (1 -shl 16) -bor 0x0400
     foreach ($cycle in 1..2) {
-        if (![PicaWindows]::PostMessageW($main, 0x10, 0, 0)) { throw 'WM_CLOSE failed' }
+        if (![PicaWindows]::PostMessageW($main, $wmSysCommand, $scClose, 0)) { throw 'SC_CLOSE failed' }
         Wait-WindowState $false
+        Write-Host "Pica is hidden after SC_CLOSE ($cycle)"
         Start-Sleep -Milliseconds 500
         if ([PicaWindows]::IsWindowVisible($main)) { throw 'Window reappeared before tray click' }
         foreach ($window in [PicaWindows]::ForProcess($app.Id)) {
-            [void][PicaWindows]::PostMessageW($window, 0x8006, 0, 0x10400)
+            [void][PicaWindows]::PostMessageW($window, $wmNshTray, 0, $traySelect)
         }
         if ((Wait-WindowState $true) -ne $main) { throw 'Restored the wrong window' }
         Write-Host "Pica tray hide and NIN_SELECT restore passed ($cycle)"
     }
+    if (![PicaWindows]::PostMessageW($main, 0x10, 0, 0)) { throw 'WM_CLOSE failed' }
+    if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'System close failed' }
 } finally {
     if ($app -and !$app.HasExited) { $app.Kill(); $app.WaitForExit() }
     Remove-Item $prefs -ErrorAction SilentlyContinue
