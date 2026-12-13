@@ -1,76 +1,81 @@
 # Pica
 
-**English** · [简体中文](README.zh-CN.md) · [Download](https://github.com/ca-x/pica/releases/latest)
+**English** · [简体中文](README.zh-CN.md) · [Download the latest release](https://github.com/ca-x/pica/releases/latest)
 
-Pica is a Rust desktop app and CLI for syncing a remote Magpie catalog and configuring local AI agents. Agents connect directly to your remote endpoint. No local proxy or background service is required, even after you quit Pica.
+Use Pica to choose a model for Codex, Claude Code, Gemini CLI or another agent. Preview the configuration before you save it. Connect to a remote Magpie server or use your own API key.
 
-![Models and providers with source, vendor and keyword filters](docs/screenshots/models.en.png)
+Your agent connects directly to the service you choose. You can quit Pica and keep using the model without a local proxy.
 
-| Select a Claude Code model and preview changes | Add a custom provider in dark mode |
+## Install Pica
+
+### Arch Linux
+
+The desktop app and the CLI are available separately on the AUR. Install either or both. You can substitute `paru` for `yay`.
+
+| Version | Install command |
 | --- | --- |
-| ![Agent configuration](docs/screenshots/agent.en.png) | ![Add provider](docs/screenshots/provider.en.png) |
+| [Desktop app](https://aur.archlinux.org/packages/pica-desktop-bin) | `yay -S pica-desktop-bin` |
+| [CLI](https://aur.archlinux.org/packages/pica-bin) | `yay -S pica-bin` |
 
-Captured on Linux with sample sources. Click a screenshot for the full-size view.
+Open Pica from your application menu or run `pica` in a terminal. Update AUR installations with `yay -Syu` or `paru -Syu`.
 
-## Run from source
+### Windows, macOS and Linux
 
-Use stable Rust. The Linux desktop build needs GTK 4 development headers and pkg-config. The CLI does not require GTK.
+Open the [latest release](https://github.com/ca-x/pica/releases/latest). Under Assets, download the archive for your system.
+
+| System | Desktop app | CLI |
+| --- | --- | --- |
+| Windows x86_64 | `pica-desktop-windows-x86_64.tar.gz` | `pica-windows-x86_64.tar.gz` |
+| macOS on Apple silicon | `pica-desktop-macos-aarch64.tar.gz` | `pica-macos-aarch64.tar.gz` |
+| Linux x86_64 | `pica-desktop-linux-x86_64.tar.gz` | `pica-linux-x86_64.tar.gz` |
+
+Extract the archive and open `pica-desktop`. For the CLI, run `./pica` in the extracted folder. On Windows, run `.\pica.exe` in PowerShell.
+
+## Set up your first model
+
+When you first open the desktop app, choose one of these options in **Saved sources**:
+
+* **Connect Magpie**. Enter your server's HTTPS address and key, then select **Connect and sync**. If you only need models, clear **Sync MCP servers** and **Sync skills and prompts**.
+* **Add provider**. Choose a preset or a custom endpoint. Enter the API address and key. Leave the model ID blank to fetch the model list. If your provider doesn't offer a list, enter the model ID yourself.
+
+![Filter models by source, provider and keyword](docs/screenshots/models.en.png)
+
+1. In **Models**, search by model name, alias or provider. For a large catalog, pick a source first. Mark frequent choices as favorites.
+2. Select **Configure agent** next to the model and choose your agent. Codex needs a Responses endpoint. An endpoint that only supports Chat Completions won't work.
+3. Select **Preview**, check the model and endpoint, then select **Validate and save**. In VS Code, JetBrains Copilot, WorkBuddy and ZCode, select the new model in the app as well.
+
+| Choose a model for Claude Code | Add a custom provider |
+| --- | --- |
+| ![Claude Code configuration](docs/screenshots/agent.en.png) | ![Provider form in dark mode](docs/screenshots/provider.en.png) |
+
+## Manage settings and sync
+
+* **Edit or restore a file.** In **Agent configuration**, choose an agent and open the file. To undo the last write, select **Preview last backup**, review it and save. Edit YAML manually to preserve comments. Automatic writes for Qwen target version 1.x.
+* **Assign resources.** Choose an agent and a resource in **Skills**, **MCP** or **Prompts**. Pica never uploads local skills or overwrites a skill with the same name. It keeps MCP entries you edited when you remove a server. Prompts append to the agent's global instructions. Only assign resources you trust.
+* **Keep syncing in the background.** Pica syncs Magpie at startup and every five minutes while running. The first time you close the window, choose whether to quit or minimize to the tray and keep syncing. To change your choice, open **Settings** and look for **When closing the window**.
+* **Remove a source.** Removing a source in **Saved sources** leaves agent files and credentials intact. To disable a key, revoke it with the service that issued it.
+
+## Use the terminal
+
+Run `pica` to open the interactive menu. To connect to Magpie with commands, replace the example URL with your server address and enter your key at the prompt. `remote` is the name you give this source.
 
 ```sh
-cargo run --locked -- --help
-cargo run --locked --manifest-path desktop/Cargo.toml
-```
-
-## Desktop
-
-Start in **Saved sources** to connect Magpie or add a provider. Use the toggle beside Pica to collapse the sidebar. Hover over an icon for its name. Collapsing the sidebar keeps your current page and filters.
-
-1. **Connect Magpie** with your server URL and key. MCP sync and the skills/prompt library can be disabled independently. Pica syncs at startup and every five minutes while running. The first time you close the window, choose whether to quit or minimize to the tray and keep syncing. Change this in **Settings → When closing the window**.
-2. **Add a provider** using a preset or custom endpoint. Leave the model ID blank to discover available models. Under **Saved sources**, refresh, edit or remove a source. Removal does not revoke credentials or delete agent files.
-3. **Find a model** using keywords, vendor filters or favorites. Select **Configure agent** to carry your selection into the agent page. Chat Completions and Responses are distinct protocols; chat-only providers are not offered for Codex writes.
-4. **Review changes** before saving. Codex and Claude Code options modify the draft first. Pica checks all affected files for external changes before saving, including multi-file configurations for Gemini CLI, Pi and Copilot. The editor can also open the previous backup.
-
-WorkBuddy, JetBrains Copilot, VS Code and ZCode require you to select the newly added model in the target app. Qwen writes target 1.x. Automatic YAML writes reserialize the file; edit manually to retain comments.
-
-The NSH 0.9.0 desktop app supports English and Simplified Chinese, system/light/dark appearance, launch at login and update checks.
-
-## Terminal
-
-```sh
-cargo install --path . --locked
 pica add remote https://magpie.example.org
 pica sync
 pica search 'deepseek flash' --source remote --limit 20
-pica providers
-pica sources
-pica refresh remote
-pica search --favorites
-pica agents
-pica status codex
-pica edit codex 0
-pica set codex effort high
-pica set claude subagent vendor/model
-pica restore codex 0
-pica copy-skill codex claude my-skill
 ```
 
-Run `pica` without arguments for the interactive menu. `pica add NAME URL --kind PLUGIN --replace` replaces an existing source explicitly. A blank key reuses credentials only if the plugin and URL are unchanged. Use `--fetch-icon` to retrieve a custom provider's site icon.
+| Task | Command |
+| --- | --- |
+| List supported providers and agents | `pica providers`, `pica agents` |
+| List saved sources and resources | `pica sources`, `pica list` |
+| Check the current Codex configuration | `pica status codex` |
+| See all commands | `pica --help` |
 
-Use `pica list` to inspect resources. `pica apply SOURCE AGENT KIND ID` writes directly; supported kinds are `model`, `mcp`, `remove-mcp`, `prompt` and `skill`. Prompts append to global instructions. Modified MCP entries are protected from removal. Local skills are never uploaded or overwritten. Only apply resources you trust.
+`pica apply SOURCE AGENT KIND ID` writes directly without the desktop preview. Choose `model`, `skill`, `mcp`, `remove-mcp` or `prompt` for `KIND`.
 
-## Credentials and preferences
+## Protect your keys
 
-Enter the key at the hidden prompt or via `PICA_KEY`. Use HTTPS; URLs without a scheme default to HTTP. **Do not share `~/.pica/state.json`, agent configuration files or `.pica.bak` backups. They may contain plaintext credentials.**
+Include `https://` in the address. Pica defaults to HTTP if you omit the scheme. The CLI hides your key as you type. You can also supply it through `PICA_KEY`.
 
-Preferences live in `~/.pica/preferences.json`, translations in `desktop/locales`. CLI help and menus follow the desktop language unless overridden with `PICA_LANG=en` or `PICA_LANG=zh-CN`. Some backend messages are currently in Chinese.
-
-## Verification
-
-```sh
-cargo test --locked
-cargo test --locked --manifest-path desktop/Cargo.toml
-```
-
-Desktop tests run with NSH Headless in an isolated home. Manually dispatch **Build and release** to check binaries, NSH packages, `latest.json` and checksums for all three platforms without publishing. Only a pushed `vX.Y.Z` tag matching both Cargo package versions and `desktop/nsh.json` creates a GitHub release.
-
-After a stable release, the AUR workflow verifies the Linux archives before publishing `pica-bin` and `pica-desktop-bin`. Use your package manager to update AUR installations.
+**Keep `~/.pica/state.json`, agent configuration files, `.pica.bak` backups and screenshots of configuration previews private.** They can contain plaintext keys.

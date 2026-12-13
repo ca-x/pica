@@ -1,65 +1,81 @@
 # Pica
 
-[English](README.md) · **简体中文** · [下载](https://github.com/ca-x/pica/releases/latest)
+[English](README.md) · **简体中文** · [下载最新版](https://github.com/ca-x/pica/releases/latest)
 
-Rust 编写的远程 Magpie 客户端和 Agent 配置工具。写入目标 Agent 的是远程地址和凭据，不需要本地代理。退出 Pica 后已写入的配置仍然可用。
+用 Pica 为 Codex、Claude Code、Gemini CLI 等 Agent 选择模型，预览并保存配置。你可以连接远程 Magpie，也可以直接使用自己的 API 密钥。
 
-![模型与提供商：按来源、厂商和关键词筛选模型](docs/screenshots/models.zh-CN.png)
+Agent 直接连接你选择的服务。退出 Pica 后，已配置的模型仍然可用，不需要本地代理。
 
-| 为 Claude Code 选择模型，预览配置 | 深色模式下添加自定义提供商 |
+## 安装
+
+### Arch Linux
+
+AUR 提供两个独立的包，按需安装。以下命令使用 `yay`，也可以换成 `paru`。
+
+| 版本 | 安装命令 |
 | --- | --- |
-| ![Agent 配置](docs/screenshots/agent.zh-CN.png) | ![添加提供商](docs/screenshots/provider.zh-CN.png) |
+| [桌面版](https://aur.archlinux.org/packages/pica-desktop-bin) | `yay -S pica-desktop-bin` |
+| [终端版](https://aur.archlinux.org/packages/pica-bin) | `yay -S pica-bin` |
 
-以上为 Linux 桌面版实拍，使用示例来源。点击截图可查看大图。
+安装后，在应用菜单中打开 Pica，或在终端运行 `pica`。通过 AUR 安装的版本随 `yay -Syu` 或 `paru -Syu` 更新。
 
-首次使用时，在**已保存来源**里连接 Magpie 或添加提供商。点击 Pica 旁的按钮可收起侧栏，悬停在图标上查看名称。收起和展开都保留当前页面和筛选条件。
+### Windows、macOS 和 Linux
 
-## 运行
+打开[下载页](https://github.com/ca-x/pica/releases/latest)，在 Assets 中选择对应的压缩包。
 
-使用稳定版 Rust。Linux 桌面构建需要 GTK 4 开发包和 pkg-config。纯终端使用不需要 GTK。
+| 系统 | 桌面版 | 终端版 |
+| --- | --- | --- |
+| Windows x86_64 | `pica-desktop-windows-x86_64.tar.gz` | `pica-windows-x86_64.tar.gz` |
+| macOS Apple 芯片 | `pica-desktop-macos-aarch64.tar.gz` | `pica-macos-aarch64.tar.gz` |
+| Linux x86_64 | `pica-desktop-linux-x86_64.tar.gz` | `pica-linux-x86_64.tar.gz` |
+
+解压后打开 `pica-desktop`。如果下载的是终端版，在解压目录运行 `./pica`。Windows 用户在 PowerShell 中运行 `.\pica.exe`。
+
+## 配置第一个模型
+
+首次打开桌面版，在「已保存来源」中选择一种方式：
+
+* **连接 Magpie**：填写服务器的 HTTPS 地址和密钥，点击「连接并同步」。如果只需要模型，可以关闭 MCP、技能和提示词同步。
+* **添加提供商**：选择厂商模板或自定义接口，填写 API 地址和密钥。模型 ID 留空时，Pica 会尝试获取模型列表。如果提供商不支持查询，请手动填写模型 ID。
+
+![在模型页按来源、提供商和关键词筛选模型](docs/screenshots/models.zh-CN.png)
+
+1. 在「模型」中搜索模型名、别名或提供商。模型较多时，先限定来源，再输入关键词。常用模型可以收藏。
+2. 点击模型旁的「配置 Agent」，选择目标 Agent。使用 Codex 时，请选择支持 Responses 的接口，仅支持 Chat Completions 的接口不适用。
+3. 点击「预览配置」，核对模型和地址，再点「校验并保存」。使用 VS Code、JetBrains Copilot、WorkBuddy 或 ZCode 时，还需要在对应应用中选中新增的模型。
+
+| 为 Claude Code 选择模型 | 添加自定义提供商 |
+| --- | --- |
+| ![Claude Code 的配置页](docs/screenshots/agent.zh-CN.png) | ![深色模式下的提供商表单](docs/screenshots/provider.zh-CN.png) |
+
+## 管理配置和同步
+
+* **修改或恢复配置**：在「Agent 配置」中选择 Agent，打开要编辑的文件。要撤销上次写入，点击「预览上次备份」，确认后保存。自动写入 YAML 可能丢失注释，需要保留注释时请手动编辑。Qwen 自动写入适用于 1.x。
+* **分配资源**：在「技能」「MCP」或「提示词」中选择目标 Agent 和资源。Pica 不会上传本地技能，也不会覆盖同名技能。移除 MCP 时会保留手动修改过的条目。提示词会追加到全局指令文件。只分配你信任的资源。
+* **后台同步**：桌面版启动时同步 Magpie，之后每五分钟同步一次。首次关闭窗口时，可以选择退出或最小化到托盘继续同步。要更改选择，打开「设置」中的「关闭窗口时」。
+* **移除来源**：在「已保存来源」中移除来源不会删除 Agent 配置，也不会使密钥失效。要停用密钥，请到签发密钥的服务中撤销。
+
+## 在终端中使用
+
+直接运行 `pica` 打开交互菜单。也可以用命令连接 Magpie。把示例地址换成你的服务器地址，按提示输入密钥。`remote` 是你给这个来源起的名字。
 
 ```sh
-cargo run --locked -- --help
-cargo run --locked --manifest-path desktop/Cargo.toml
-```
-
-桌面端使用 NSH 0.9.0。连接 Magpie 时可单独关闭 MCP 或技能与提示词同步。程序启动时和运行期间每五分钟同步一次。首次关闭窗口时，选择退出或最小化到托盘继续同步。可在**设置 → 关闭窗口时**更改选择。设置页还可切换语言、主题、登录启动和检查更新。
-
-在「添加提供商」选择模板或自定义接口。模型 ID 留空会尝试拉取模型列表。「已保存来源」可以单独刷新和移除来源；移除不会吊销密钥，也不会删除 Agent 文件。在「模型」中收藏常用模型，点「配置 Agent」带入来源和型号。Chat Completions 与 Responses 是不同接口，不会把仅支持 Chat 的模板交给 Codex。
-
-在「Agent 配置」选择目标、来源和模型，预览写入内容后保存。Codex 和 Claude Code 的选项先应用到草稿。Gemini CLI、Pi、Copilot 等涉及多个配置文件，保存前检查全部草稿和外部改动。手动编辑器也可打开上一次备份。WorkBuddy、JetBrains Copilot、VS Code、ZCode 等写入可选模型，仍需在目标应用中选择。Qwen 自动写入面向 1.x。YAML 自动写入会重新序列化，若需保留注释请使用手动编辑。
-
-## 终端
-
-```sh
-cargo install --path . --locked
 pica add remote https://magpie.example.org
 pica sync
 pica search 'deepseek flash' --source remote --limit 20
-pica providers
-pica sources
-pica refresh remote
-pica search --favorites
-pica agents
-pica status codex
-pica edit codex 0
-pica set codex effort high
-pica set claude subagent vendor/model
-pica restore codex 0
-pica copy-skill codex claude my-skill
 ```
 
-新增来源不会覆盖同名记录。桌面端在「已保存来源 → 编辑来源」修改配置；终端使用 `pica add 名称 地址 --kind 插件 --replace` 重新提交完整配置。只有插件和地址与已保存记录相同时，密钥才可留空沿用。自定义 API 可加 `--fetch-icon` 获取站点图标。
+| 想做什么 | 命令 |
+| --- | --- |
+| 查看支持的提供商和 Agent | `pica providers`、`pica agents` |
+| 查看已保存来源和资源 | `pica sources`、`pica list` |
+| 查看 Codex 当前配置 | `pica status codex` |
+| 查看全部命令 | `pica --help` |
 
-`pica` 无参数打开交互菜单。`pica apply 来源 Agent 类型 资源ID` 直接写入，类型为 `model`、`mcp`、`remove-mcp`、`prompt` 或 `skill`。`pica list` 查看资源。提示词追加到目标的全局指令文件。移除 MCP 时核对配置，手改过的条目保留。分配技能时同名本地目录不会被替换，本地技能也不会上传。仅分配你信任的资源。
+`pica apply 来源 Agent 类型 资源ID` 会直接写入配置，不显示桌面版的预览。类型可以是 `model`、`skill`、`mcp`、`remove-mcp` 或 `prompt`。
 
-密钥通过隐藏输入或 `PICA_KEY` 提供。请使用 HTTPS；未写协议时使用 HTTP。`~/.pica/state.json`、Agent 配置和 `.pica.bak` 备份可能含明文密钥，请勿分享。偏好保存在 `~/.pica/preferences.json`。NSH 原生翻译文件位于 `desktop/locales`。终端帮助和菜单默认跟随桌面语言，使用 `PICA_LANG=en` 或 `PICA_LANG=zh-CN` 覆盖。部分后端提示目前为中文。
+## 保护密钥
 
-## 验证
+请写完整的 `https://` 地址，省略协议时 Pica 默认使用 HTTP。终端输入密钥时不会回显，也可以通过 `PICA_KEY` 提供密钥。
 
-```sh
-cargo test --locked
-cargo test --locked --manifest-path desktop/Cargo.toml
-```
-
-桌面测试使用 NSH Headless，不写入真实用户配置。手动运行 GitHub Actions 的 `Build and release` 可预检三个平台的二进制、NSH 安装包、`latest.json` 与校验和，只上传构建产物，不发布。推送与两个 Cargo 包和 `desktop/nsh.json` 版本一致的 `vX.Y.Z` 标签才会创建 GitHub Release。稳定版发布后，AUR 工作流会校验 Linux 安装包，再发布 `pica-bin` 和 `pica-desktop-bin`。通过 AUR 安装的版本请使用包管理器升级。
+**不要分享 `~/.pica/state.json`、Agent 配置文件、`.pica.bak` 备份或含密钥的预览截图。** 这些内容可能包含明文密钥。
