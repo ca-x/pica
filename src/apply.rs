@@ -366,11 +366,6 @@ impl Source {
                     "gemini" => "@ai-sdk/google",
                     _ => "@ai-sdk/openai",
                 };
-                let endpoint = match self.kind.as_str() {
-                    "anthropic" => format!("{endpoint}/v1"),
-                    "gemini" => format!("{endpoint}/v1beta"),
-                    _ => endpoint,
-                };
                 let provider = object(object(&mut doc, "provider")?, "pica")?;
                 if provider["options"]["baseURL"] != endpoint {
                     provider["models"] = json!({})

@@ -1,4 +1,13 @@
 {
+  "profile.group":"Group by source", "profile.addSource":"Add source", "profile.count":"%{count} models", "profile.empty":"No compatible models match. Clear the filters or add a source supported by this agent.",
+  "profile.url":"API URL", "profile.id":"Model ID", "profile.registryError":"Cannot load agents", "profile.noSource":"Source unavailable",
+  "profile.current":"Edit current configuration",
+  "profile.changed":"Configuration changed externally. Return to the model list and reopen the form.",
+  "option.session_turns":"Turn limit (-1: unlimited)", "option.checkpoints":"Session checkpoints", "option.memory_usage":"Show memory usage",
+  "option.context_tokens":"Context tokens", "option.concurrency":"Max concurrent runs", "option.timeout_seconds":"Timeout (seconds)", "option.output_tokens":"Max output tokens", "option.tool_iterations":"Tool iteration limit",
+  "form.session":"Session and display", "form.turns":"Positive integer or -1, blank for default",
+  "profile.noCurrent":"Current model not detected. Choose a model below.",
+  "profile.switch":"Pica backs up existing settings before saving. Restart active sessions if necessary.", "profile.add":"Select the new model in the client after adding it.", "profile.manual":"Copy the model ID and the endpoint for the client’s protocol. Enter the provider API key in the client.", "profile.model":"Main model", "profile.back":"Back to models", "profile.choose":"Choose a model from this source", "profile.saveSwitch":"Save and switch", "profile.edit":"Configure",
   "form.add":"Add model", "form.added":"Added %{model}. Select it in %{agent}.", "form.export":"Create import file", "form.exported":"Import the configuration for %{model} in %{agent}.",
   "form.more":"More agents",
   "form.settings":"Model settings", "form.advanced":"Advanced configuration", "form.current":"Current model: %{name}", "form.active":"In use", "form.switch":"Switch", "form.switched":"%{agent} switched to %{model}",

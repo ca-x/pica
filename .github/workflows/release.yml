@@ -50,6 +50,10 @@ jobs:
               throw 'NSH requires RT_GROUP_ICON at resource ID 1'
             }
           } finally { [Pica.Icons]::FreeLibrary($module) }
+      - name: Exercise native Windows tray and window icon
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/check-windows.ps1 -Executable (Resolve-Path desktop/target/release/nsh-app-pica.exe).Path
       - name: Archive standalone binaries
         shell: bash
         env:

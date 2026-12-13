@@ -1,4 +1,13 @@
 {
+  "profile.group":"按来源分组", "profile.addSource":"添加来源", "profile.count":"%{count} 个模型", "profile.empty":"没有匹配的兼容模型。请清空筛选或添加支持此 Agent 的来源。",
+  "profile.url":"接口地址", "profile.id":"模型 ID", "profile.registryError":"无法加载 Agent 列表", "profile.noSource":"来源不可用",
+  "profile.current":"编辑当前配置",
+  "profile.changed":"配置已被其他程序修改。请返回模型列表，重新打开配置。",
+  "option.session_turns":"会话轮数上限（-1 不限）", "option.checkpoints":"启用会话恢复点", "option.memory_usage":"显示内存占用",
+  "option.context_tokens":"上下文 Token 数", "option.concurrency":"最大并发数", "option.timeout_seconds":"超时时间（秒）", "option.output_tokens":"最大输出 Token 数", "option.tool_iterations":"工具调用轮数上限",
+  "form.session":"会话与显示", "form.turns":"正整数或 -1，留空使用默认值",
+  "profile.noCurrent":"未识别到当前模型，请在列表中选择。",
+  "profile.switch":"保存前会备份已有配置。已有会话可能需要重启才能使用新模型。", "profile.add":"添加后，请在客户端内选择该模型。", "profile.manual":"此客户端需手动接入。复制模型 ID 和对应协议的地址，在客户端中填写来源的 API 密钥。", "profile.model":"主模型", "profile.back":"返回模型列表", "profile.choose":"请从所选来源中选择模型", "profile.saveSwitch":"保存并切换", "profile.edit":"配置",
   "form.add":"添加模型", "form.added":"已添加 %{model}，请在 %{agent} 中选用。", "form.export":"生成导入文件", "form.exported":"已生成 %{model} 的配置，请在 %{agent} 中导入。",
   "form.more":"更多 Agent",
   "form.settings":"模型设置", "form.advanced":"高级配置", "form.current":"当前模型：%{name}", "form.active":"使用中", "form.switch":"切换", "form.switched":"%{agent} 已切换到 %{model}",

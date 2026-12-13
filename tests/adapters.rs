@@ -205,6 +205,126 @@ fn role_choices_follow_credentials_and_vscode_keeps_other_models() -> Result<()>
 }
 
 #[test]
+fn every_form_field_can_be_saved_and_reset() -> Result<()> {
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "demo-key".into(),
+        "",
+    )?;
+    source.models.insert("test-model".into(), "vendor".into());
+    for agent in agents::all()?
+        .iter()
+        .filter(|agent| !agent.options().is_empty())
+    {
+        let temp = tempfile::tempdir()?;
+        let path = agent.path(temp.path(), agent.option_file())?;
+        let mut initial = if !agent.model.is_empty() {
+            source.apply(temp.path(), agent.id, "model", "test-model")?;
+            fs::read_to_string(&path)?
+        } else if agent.id == "commandcode" {
+            r#"{"model":"test-model"}"#.to_owned()
+        } else {
+            String::new()
+        };
+        if agent.id == "kimi" {
+            initial = agent.set_option(&initial, "subagent", "pica/test-model")?;
+        }
+        for field in agent.options() {
+            let label = format!("{} / {}", agent.id, field.id);
+            let value = match field.id {
+                "context" | "compact" => "10000",
+                _ if field.numeric() => "4",
+                "subagent" if agent.id == "kimi" => "pica/test-model",
+                _ => field.choices.first().copied().unwrap_or("test-model"),
+            };
+            let changed = agent
+                .set_option(&initial, field.id, value)
+                .context(label.clone())?;
+            assert_eq!(
+                agent.option_value(&changed, field.id)?.as_deref(),
+                Some(value),
+                "{label}"
+            );
+            let reset = agent
+                .set_option(&changed, field.id, "")
+                .context(label.clone())?;
+            assert_eq!(agent.option_value(&reset, field.id)?, None, "{label}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_model_action_matches_the_written_configuration() -> Result<()> {
+    use agents::ModelAction;
+    let mut store = pica::Store::default();
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "first-key".into(),
+        "",
+    )?;
+    let models = ["auto/first.1", "auto/second.2"];
+    for id in models {
+        source.models.insert(id.into(), "vendor".into());
+    }
+    store.sources.insert("work".into(), source);
+    let mut alternate = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "different-key".into(),
+        "",
+    )?;
+    alternate.models.clone_from(&store.sources["work"].models);
+    store.sources.insert("alternate".into(), alternate);
+    for agent in agents::all()? {
+        let temp = tempfile::tempdir()?;
+        assert_eq!(agent.configured_model(temp.path(), &store), None);
+        let action = agent.model_action();
+        if !agent.options().is_empty() {
+            agent
+                .path(temp.path(), agent.option_file())
+                .context(agent.id)?;
+        }
+        assert_eq!(action == ModelAction::Manual, agent.model.is_empty());
+        if action == ModelAction::Manual {
+            continue;
+        }
+        for model in models {
+            if !agent.options().is_empty() {
+                let options = agent.path(temp.path(), agent.option_file())?;
+                assert!(
+                    store.sources["work"]
+                        .changes(temp.path(), agent.id, "model", model)?
+                        .iter()
+                        .any(|file| file.0 == options),
+                    "{}",
+                    agent.id
+                );
+            }
+            store.sources["work"]
+                .apply(temp.path(), agent.id, "model", model)
+                .context(agent.id)?;
+            if agent.id == "claude" {
+                let path = agent.path(temp.path(), 0)?;
+                let settings: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+                fs::write(path, serde_json::to_vec(&settings)?)?;
+            }
+            let expected = (action == ModelAction::Switch)
+                .then(|| (Some("work".to_owned()), model.to_owned()));
+            assert_eq!(
+                agent.configured_model(temp.path(), &store),
+                expected,
+                "{}",
+                agent.id
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn every_registered_capability_can_write_in_isolation() -> Result<()> {
     let mut source = Source::new(
         plugins::pages()?[0],
@@ -370,6 +490,26 @@ fn local_copy_never_replaces_existing_skills() -> Result<()> {
         "one"
     );
     assert!(!root.join(".pica/state.json").exists());
+    Ok(())
+}
+
+#[test]
+fn json_form_preserves_native_types_and_sibling_settings() -> Result<()> {
+    let gemini = agents::get("gemini")?;
+    let existing = r#"{"model":{"name":"keep"},"general":{"checkpointing":{"enabled":true}}}"#;
+    let changed = gemini.set_option(existing, "checkpoints", "off")?;
+    let changed = gemini.set_option(&changed, "session_turns", "-1")?;
+    let doc: serde_json::Value = serde_json::from_str(&changed)?;
+    assert_eq!(doc["general"]["checkpointing"]["enabled"], false);
+    assert_eq!(doc["model"]["name"], "keep");
+    assert_eq!(doc["model"]["maxSessionTurns"], -1);
+    let claw = agents::get("openclaw")?;
+    for invalid in ["0", "-1", "2.5", "many"] {
+        assert!(claw.set_option("", "concurrency", invalid).is_err());
+    }
+    let changed = claw.set_option("", "concurrency", "3")?;
+    let doc: serde_json::Value = serde_json::from_str(&changed)?;
+    assert_eq!(doc["agents"]["defaults"]["maxConcurrent"], 3);
     Ok(())
 }
 

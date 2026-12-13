@@ -12,7 +12,24 @@ pub struct Agent {
     pub mcp: &'static str,
     pub skills: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelAction {
+    Switch,
+    Add,
+    Export,
+    Manual,
+}
+
 impl Agent {
+    pub fn model_action(self) -> ModelAction {
+        match (self.id, self.model) {
+            (_, "") => ModelAction::Manual,
+            ("infinitary" | "zoo-code", _) => ModelAction::Export,
+            (_, "vscode" | "jetbrains" | "zcode" | "tuanjie" | "raycast" | "liveagent")
+            | ("workbuddy" | "workbuddy-ai" | "pencil" | "openpencil", _) => ModelAction::Add,
+            _ => ModelAction::Switch,
+        }
+    }
     pub fn skill_dir(self) -> Result<&'static str> {
         crate::apply::folder(self.id)
     }
@@ -24,6 +41,18 @@ impl Agent {
 
     pub fn model_endpoint(self, source: &Source) -> Result<String> {
         ensure!(self.accepts(&source.kind), "模型协议不匹配");
+        match (self.model, source.kind.as_str()) {
+            ("opencode", "anthropic") => return Ok(format!("{}/v1", source.url)),
+            ("opencode", "gemini") => return Ok(format!("{}/v1beta", source.url)),
+            ("agy", _) => {
+                return Ok(source
+                    .url
+                    .strip_suffix("/v1")
+                    .unwrap_or(&source.url)
+                    .to_owned());
+            }
+            _ => {}
+        }
         if source.kind == "magpie"
             && !matches!(
                 self.model,

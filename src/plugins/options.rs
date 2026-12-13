@@ -18,6 +18,22 @@ const fn field(
     OptionField { id, key, choices }
 }
 const LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+impl OptionField {
+    pub fn numeric(self) -> bool {
+        matches!(
+            self.id,
+            "context"
+                | "compact"
+                | "max_threads"
+                | "context_tokens"
+                | "concurrency"
+                | "timeout_seconds"
+                | "session_turns"
+                | "output_tokens"
+                | "tool_iterations"
+        )
+    }
+}
 const REASONING: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const THINKING: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const CODEX: &[OptionField] = &[
@@ -218,7 +234,29 @@ impl Agent {
         const QODER: &[OptionField] = &[field("effort", "model.reasoningEffort", LEVELS)];
         const ATOM: &[OptionField] = &[field("effort", "reasoning_effort", LEVELS)];
         const REASONIX: &[OptionField] = &[field("planner", "agent.planner_model", &[])];
+        const GEMINI: &[OptionField] = &[
+            field("session_turns", "model.maxSessionTurns", &[]),
+            field(
+                "checkpoints",
+                "general.checkpointing.enabled",
+                &["on", "off"],
+            ),
+            field("memory_usage", "ui.showMemoryUsage", &["on", "off"]),
+        ];
+        const OPENCLAW: &[OptionField] = &[
+            field("context_tokens", "agents.defaults.contextTokens", &[]),
+            field("concurrency", "agents.defaults.maxConcurrent", &[]),
+            field("timeout_seconds", "agents.defaults.timeoutSeconds", &[]),
+        ];
+        const NANOBOT: &[OptionField] = &[
+            field("output_tokens", "agents.defaults.maxTokens", &[]),
+            field("tool_iterations", "agents.defaults.maxToolIterations", &[]),
+        ];
         match self.id {
+            "gemini" => GEMINI,
+            "qwen" => &GEMINI[..1],
+            "openclaw" => OPENCLAW,
+            "nanobot" => NANOBOT,
             "codex" => CODEX,
             "claude" => CLAUDE,
             "pi" => PI,
@@ -257,6 +295,14 @@ impl Agent {
                     )
                 })
                 .unwrap_or_default();
+        }
+        if self.model == "opencode" && id == "small" {
+            return self
+                .connected_sources(content, store)
+                .flat_map(|(_, source)| source.models.keys().map(|model| format!("pica/{model}")))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
         }
         if !matches!(
             id,
@@ -322,16 +368,9 @@ impl Agent {
         store.sources.iter().filter(move |(_, source)| {
             connection.as_ref().is_some_and(|(url, token)| {
                 &source.key == token
-                    && self.model_endpoint(source).is_ok_and(|mut endpoint| {
-                        if self.model == "opencode" {
-                            match source.kind.as_str() {
-                                "anthropic" => endpoint.push_str("/v1"),
-                                "gemini" => endpoint.push_str("/v1beta"),
-                                _ => {}
-                            }
-                        }
-                        endpoint == url.trim_end_matches('/')
-                    })
+                    && self
+                        .model_endpoint(source)
+                        .is_ok_and(|endpoint| endpoint == url.trim_end_matches('/'))
             })
         })
     }
@@ -340,55 +379,114 @@ impl Agent {
         root: &std::path::Path,
         store: &crate::Store,
     ) -> Option<(Option<String>, String)> {
+        if self.model_action() != crate::agents::ModelAction::Switch {
+            return None;
+        }
         let index = match self.id {
             "pi" | "mu" | "omo" | "feynman" | "omp" | "copilot" | "codebuddy" | "cline" => 2,
             "primeagent" | "stepcode" => 1,
-            "gemini" => 0,
-            _ if matches!(self.model, "codex" | "claude" | "opencode") => 0,
-            _ => return None,
+            _ => 0,
         };
         let content = std::fs::read_to_string(self.path(root, index).ok()?).ok()?;
-        let model = match self.model {
-            "codex" => content
-                .parse::<DocumentMut>()
-                .ok()?
-                .get("model")?
-                .as_str()?
-                .to_owned(),
-            _ if self.id == "stepcode" => content
-                .parse::<DocumentMut>()
-                .ok()?
-                .get("defaultModel")?
-                .as_str()?
-                .to_owned(),
-            _ => {
-                let doc: Value = if self.id == "omp" {
+        let model = if self.files[index].ends_with(".toml") {
+            let doc = content.parse::<DocumentMut>().ok()?;
+            match self.model {
+                "codex" => doc.get("model")?.as_str()?,
+                "grok" => doc
+                    .get("model")?
+                    .get(doc.get("models")?.get("default")?.as_str()?)?
+                    .get("model")?
+                    .as_str()?,
+                "atomcode" | "kimi" => doc
+                    .get("models")?
+                    .get(doc.get("default_model")?.as_str()?)?
+                    .get("model")?
+                    .as_str()?,
+                "jcode" => doc.get("provider")?.get("default_model")?.as_str()?,
+                "penguin" => doc.get("default_model")?.get("model_id")?.as_str()?,
+                _ if self.id == "stepcode" => doc.get("defaultModel")?.as_str()?,
+                _ => return None,
+            }
+            .to_owned()
+        } else {
+            let doc: Value =
+                if self.files[index].ends_with(".yaml") || self.files[index].ends_with(".yml") {
                     serde_yaml::from_str(&content).ok()?
                 } else {
                     serde_json::from_str(&content).ok()?
                 };
-                let value = match self.model {
-                    "claude" => doc["model"]
-                        .as_str()
-                        .or_else(|| doc["env"]["ANTHROPIC_MODEL"].as_str())?,
-                    "gemini" => doc["model"]["name"].as_str()?,
-                    "opencode" | "copilot" => doc["model"].as_str()?,
-                    "omp" => doc["modelRoles"]["default"].as_str()?,
-                    "cline" => doc["providers"]["openai-compatible"]["provider"]["defaultModelId"]
-                        .as_str()?,
-                    _ if self.id == "codebuddy" => {
-                        doc["model"].as_str()?.strip_prefix("custom-local:")?
-                    }
-                    _ => doc["defaultModel"].as_str()?,
-                };
-                if matches!(self.model, "opencode" | "copilot" | "omp") {
-                    value.strip_prefix("pica/").unwrap_or(value).to_owned()
-                } else {
-                    value.to_owned()
+            let value = match self.model {
+                "claude" => doc["model"]
+                    .as_str()
+                    .or_else(|| doc["env"]["ANTHROPIC_MODEL"].as_str())?,
+                "gemini" => doc["model"]["name"].as_str()?,
+                "claude-desktop" => doc["inferenceModels"][0].as_str()?,
+                "cc-haha" => doc["providers"]
+                    .as_array()?
+                    .iter()
+                    .find(|entry| entry["id"] == doc["activeId"])?["models"]["main"]
+                    .as_str()?,
+                "agy" => doc["models"]["defaultModelId"].as_str()?,
+                "snow" => doc["snowcfg"]["advancedModel"].as_str()?,
+                "miniq" => doc["provider"]["model"].as_str()?,
+                "ocr" => doc["model"].as_str()?,
+                "nextai" => doc["apiModel"].as_str()?,
+                "paimon" | "bub" => doc["model"].as_str()?.split_once(':')?.1,
+                "morph" => doc["llm"]["model"].as_str()?,
+                "mcode" => {
+                    let key = doc["defaultModel"]
+                        .as_str()?
+                        .strip_prefix("custom_provider:pica/")?;
+                    doc["custom_provider"]["pica"]["models"][key]["name"].as_str()?
                 }
+                "qoder" | "qwen" => doc["model"]["name"].as_str()?,
+                "nanobot" => doc["agents"]["defaults"]["model"].as_str()?,
+                "hermes" => doc["model"]["default"].as_str()?,
+                "crush" => doc["models"]["large"]["model"].as_str()?,
+                "droid" => doc["sessionDefaultSettings"]["model"]
+                    .as_str()?
+                    .strip_prefix("custom:pica/")?,
+                "openclaw" => doc["agents"]["defaults"]["model"]["primary"].as_str()?,
+                "dsh" => doc
+                    .as_array()?
+                    .iter()
+                    .find(|row| row["id"] == "agent-default-model")?["config"]["model"]
+                    .as_str()?,
+                "opencode" | "copilot" => doc["model"].as_str()?,
+                "omp" => doc["modelRoles"]["default"].as_str()?,
+                "cline" => {
+                    doc["providers"]["openai-compatible"]["provider"]["defaultModelId"].as_str()?
+                }
+                _ if self.id == "codebuddy" => {
+                    doc["model"].as_str()?.strip_prefix("custom-local:")?
+                }
+                _ => doc["defaultModel"].as_str()?,
+            };
+            if matches!(
+                self.model,
+                "opencode" | "copilot" | "omp" | "qoder" | "qwen" | "nanobot" | "openclaw"
+            ) {
+                value.strip_prefix("pica/").unwrap_or(value).to_owned()
+            } else {
+                value.to_owned()
             }
         };
-        let mut sources = self.connected_sources(&content, store);
+        let mut sources = store.sources.iter().filter(|(_, source)| {
+            source.models.contains_key(&model)
+                && self.accepts(&source.kind)
+                && source
+                    .changes(root, self.id, "model", &model)
+                    .is_ok_and(|changes| changes.iter().all(|(path, before, after)| {
+                        if before == after { return true; }
+                        if path.extension().is_some_and(|extension| extension == "json") {
+                            return matches!(
+                                (serde_json::from_slice::<Value>(before), serde_json::from_slice::<Value>(after)),
+                                (Ok(previous), Ok(next)) if previous == next
+                            );
+                        }
+                        false
+                    }))
+        });
         let name = sources
             .next()
             .map(|(name, _)| name.clone())
@@ -467,6 +565,7 @@ impl Agent {
         Ok(current
             .as_str()
             .map(str::to_owned)
+            .or_else(|| current.as_i64().map(|number| number.to_string()))
             .or_else(|| current.as_bool().map(toggle)))
     }
     pub fn set_option(self, content: &str, id: &str, input: &str) -> Result<String> {
@@ -478,9 +577,12 @@ impl Agent {
             "不支持的选项值，应为 {:?}",
             field.choices
         );
-        let number = if !input.is_empty() && matches!(id, "context" | "compact" | "max_threads") {
+        let number = if !input.is_empty() && field.numeric() {
             let tokens = input.parse::<i64>().context("请填写正整数")?;
-            ensure!(tokens > 0, "请填写正整数");
+            ensure!(
+                tokens > 0 || (id == "session_turns" && tokens == -1),
+                "请填写正整数"
+            );
             Some(tokens)
         } else {
             None
@@ -607,6 +709,10 @@ impl Agent {
                 parent[key] = json!({"enabled":true,"reasoning_effort":input});
             } else if id == "ultracode" {
                 parent[key] = json!(true);
+            } else if matches!(id, "checkpoints" | "memory_usage") {
+                parent[key] = json!(input == "on");
+            } else if let Some(number) = number {
+                parent[key] = json!(number);
             } else {
                 parent[key] = json!(input);
             }

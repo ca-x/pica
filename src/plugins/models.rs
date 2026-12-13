@@ -79,7 +79,7 @@ pub fn merge(
             models["main"] = json!(id);
         }
         "agy" => {
-            let url = base.strip_suffix("/v1").unwrap_or(base);
+            let url = base;
             let google =
                 reqwest::Url::parse(url)?.host_str() == Some("generativelanguage.googleapis.com");
             let genai = protocol != "chat";

@@ -1,12 +1,171 @@
 use super::*;
-use pica::{agents, search};
+use pica::{
+    agents::{self, Agent, ModelAction},
+    search,
+};
 use std::{collections::BTreeSet, path::PathBuf};
 
 const PINNED: [&str; 4] = ["codex", "claude", "gemini", "opencode"];
 
+fn operation(agent: Agent) -> (&'static str, &'static str) {
+    match agent.model_action() {
+        ModelAction::Export => ("form.export", "form.exported"),
+        ModelAction::Add => ("form.add", "form.added"),
+        ModelAction::Switch => ("form.switch", "form.switched"),
+        ModelAction::Manual => ("models.connect", "models.inApp"),
+    }
+}
+
+fn copy_row(label: String, value: String, button: String) -> AnyElement {
+    toolbar()
+        .child(text(label).w(px(128.)))
+        .child(text(value.clone()).flex_1().min_w(px(150.)))
+        .child(action(button, false, move || {
+            let value = value.clone();
+            spawn(async move {
+                let _ = nsh_core::element::set_clipboard_text(value).await;
+            });
+        }))
+        .into_element()
+}
+
+fn profile_fields(
+    session: Session,
+    agent: Agent,
+    provider: Signal<String>,
+    model: Signal<String>,
+) -> AnyElement {
+    effect(move || {
+        let data = session.data.get();
+        let selected = model.get();
+        if !selected.is_empty()
+            && !data
+                .sources
+                .get(&provider.get())
+                .is_some_and(|source| source.models.contains_key(&selected))
+        {
+            model.set(String::new());
+        }
+    });
+    let manual = agent.model_action() == ModelAction::Manual;
+    let sources = move || {
+        session
+            .data
+            .get()
+            .sources
+            .iter()
+            .filter(|(_, source)| manual || agent.accepts(&source.kind))
+            .map(|(name, _)| name.clone())
+            .collect()
+    };
+    view()
+        .gap_4()
+        .child(text(t!(match agent.model_action() {
+            ModelAction::Switch => "profile.switch",
+            ModelAction::Add => "profile.add",
+            ModelAction::Export => "models.import",
+            ModelAction::Manual => "profile.manual",
+        })))
+        .child(
+            toolbar()
+                .child(text(t!("source.name")).w(px(128.)))
+                .child(picker(t!("models.source"), provider, sources)),
+        )
+        .child(dynamic(move || {
+            let data = session.data.get();
+            let Some(source) = data.sources.get(&provider.get()) else {
+                return view().into_element();
+            };
+            let mut details = view().gap_3().child(
+                toolbar()
+                    .child(text(t!("profile.model")).w(px(128.)))
+                    .child(picker(t!("models.sourceModel"), model, move || {
+                        session
+                            .data
+                            .get()
+                            .sources
+                            .get(&provider.get())
+                            .map(|source| source.models.keys().cloned().collect())
+                            .unwrap_or_default()
+                    })),
+            );
+            if manual {
+                if source.models.contains_key(&model.get()) {
+                    details =
+                        details.child(copy_row(t!("profile.id"), model.get(), t!("models.copyId")));
+                }
+                for protocol in source.protocols() {
+                    if let Ok(url) = source.connection_url(protocol) {
+                        let label = match protocol {
+                            "openai" => "Responses",
+                            "chat" => "Chat Completions",
+                            "anthropic" => "Messages",
+                            _ => "Gemini",
+                        };
+                        details = details.child(copy_row(label.into(), url, t!("models.copyUrl")));
+                    }
+                }
+            } else if let Ok(url) = agent.model_endpoint(source) {
+                details = details.child(copy_row(t!("profile.url"), url, t!("models.copyUrl")));
+            }
+            details.into_element()
+        }))
+        .into_element()
+}
+
+fn profile(
+    session: Session,
+    agent: Agent,
+    provider: String,
+    model: String,
+    close: Signal<Option<(String, String)>>,
+) -> AnyElement {
+    let provider = signal(provider);
+    let model = signal(model);
+    let mut form = view()
+        .gap_4()
+        .child(heading(agent.title))
+        .child(profile_fields(session, agent, provider, model));
+    if agent.model_action() == ModelAction::Export
+        && let Ok(path) = home().and_then(|root| agent.path(&root, 0))
+    {
+        form = form.child(text(path.display().to_string()));
+    }
+    let mut buttons = toolbar().child(action(t!("profile.back"), false, move || close.set(None)));
+    if agent.model_action() != ModelAction::Manual {
+        buttons = buttons.child(dynamic(move || {
+            let name = provider.get();
+            let id = model.get();
+            if !session
+                .data
+                .get()
+                .sources
+                .get(&name)
+                .is_some_and(|source| source.models.contains_key(&id))
+            {
+                return text(t!("profile.choose")).into_element();
+            }
+            let target = (name.clone(), id.clone());
+            toolbar()
+                .child(action(t!(operation(agent).0), true, move || {
+                    session.apply_model(agent, target.0.clone(), target.1.clone());
+                    close.set(None);
+                }))
+                .into_element()
+        }));
+    }
+    view()
+        .flex_1()
+        .gap_3()
+        .child(scroll().flex_1().child(form))
+        .child(buttons)
+        .into_element()
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Draft {
     pub form: bool,
+    target: Option<(String, String)>,
     agent: &'static str,
     path: PathBuf,
     original: Vec<u8>,
@@ -14,12 +173,89 @@ pub struct Draft {
     companions: Vec<agents::Change>,
 }
 
+impl Draft {
+    fn selected_files(
+        &self,
+        agent: Agent,
+        selection: Option<(Signal<String>, Signal<String>)>,
+    ) -> Result<(String, Vec<agents::Change>)> {
+        let Some((provider, model)) = selection else {
+            return Ok((self.content.clone(), self.companions.clone()));
+        };
+        let mut updated =
+            Session::model_files(agent, &provider.get_untracked(), &model.get_untracked())?
+                .into_iter();
+        let (path, original, bytes) = updated.next().context("缺少选项文件")?;
+        let companions: Vec<_> = updated.collect();
+        anyhow::ensure!(
+            path == self.path
+                && original == self.original
+                && companions.len() == self.companions.len()
+                && companions
+                    .iter()
+                    .zip(&self.companions)
+                    .all(|(next, old)| next.0 == old.0 && next.1 == old.1),
+            "{}",
+            t!("profile.changed")
+        );
+        Ok((String::from_utf8(bytes)?, companions))
+    }
+}
+
 impl Session {
-    fn open(self, form: bool, load: impl FnOnce() -> Result<Vec<agents::Change>> + Send + 'static) {
+    fn apply_model(self, agent: Agent, name: String, model: String) {
+        let message = t!(
+            operation(agent).1,
+            agent = agent.title,
+            model = model.clone()
+        );
+        self.run_then(
+            move || {
+                let root = home()?;
+                Store::load(&root)?
+                    .sources
+                    .get(&name)
+                    .context("来源不存在")?
+                    .apply(&root, agent.id, "model", &model)?;
+                Ok(message)
+            },
+            move || self.config_revision.update(|revision| *revision += 1),
+        );
+    }
+    fn model_files(agent: Agent, name: &str, model: &str) -> Result<Vec<agents::Change>> {
+        let root = home()?;
+        let store = Store::load(&root)?;
+        let source = store.sources.get(name).context("来源不存在")?;
+        anyhow::ensure!(
+            source.models.contains_key(model),
+            "{}",
+            t!("profile.choose")
+        );
+        let mut files = source.changes(&root, agent.id, "model", model)?;
+        let path = agent.path(&root, agent.option_file())?;
+        let index = files
+            .iter()
+            .position(|change| change.0 == path)
+            .context("缺少选项文件")?;
+        files.swap(0, index);
+        Ok(files)
+    }
+    fn prepare_model(self, agent: Agent, name: String, model: String) {
+        self.open(true, Some((name.clone(), model.clone())), move || {
+            Self::model_files(agent, &name, &model)
+        });
+    }
+    fn open(
+        self,
+        form: bool,
+        target: Option<(String, String)>,
+        load: impl FnOnce() -> Result<Vec<agents::Change>> + Send + 'static,
+    ) {
         if self.busy.get_untracked() {
             return;
         }
         self.busy.set(true);
+        self.status.set(String::new());
         let agent = self.agent.get_untracked();
         self.task(async move {
             let result = blocking(move || -> Result<_> {
@@ -27,6 +263,7 @@ impl Session {
                 let (path, original, bytes) = files.next().context("没有可编辑的文件")?;
                 Ok(Draft {
                     form,
+                    target,
                     agent,
                     path,
                     original,
@@ -45,7 +282,7 @@ impl Session {
     }
     pub fn preview(self, name: String, kind: &'static str, id: String) {
         let agent = self.agent.get();
-        self.open(false, move || {
+        self.open(false, None, move || {
             let root = home()?;
             Store::load(&root)?
                 .sources
@@ -132,22 +369,36 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
 }
 fn settings_form(session: Session, agent: agents::Agent, file: Rc<Draft>) -> AnyElement {
     let mut form = view().gap_3();
+    let selection = file
+        .target
+        .clone()
+        .map(|(name, model)| (signal(name), signal(model)));
+    if let Some((provider, model)) = selection {
+        form = form.child(profile_fields(session, agent, provider, model));
+    }
     let mut inputs = vec![];
     let group = |id: &str| match id {
         "effort" | "verbosity" | "subagent_effort" => 0,
-        "context" | "compact" | "max_threads" => 2,
+        "checkpoints" | "memory_usage" => 5,
         "approval" | "sandbox" | "permission_mode" | "advisor_tool" | "ultracode" => 3,
         _ if id.ends_with("_name") => 4,
         _ => 1,
     };
-    for (index, title) in ["reasoning", "roles", "limits", "permissions", "names"]
-        .iter()
-        .enumerate()
+    for (index, title) in [
+        "reasoning",
+        "roles",
+        "limits",
+        "permissions",
+        "names",
+        "session",
+    ]
+    .iter()
+    .enumerate()
     {
         let mut fields = agent
             .options()
             .iter()
-            .filter(|field| group(field.id) == index)
+            .filter(|field| (if field.numeric() { 2 } else { group(field.id) }) == index)
             .peekable();
         if fields.peek().is_none() {
             continue;
@@ -195,7 +446,26 @@ fn settings_form(session: Session, agent: agents::Agent, file: Rc<Draft>) -> Any
                 let models =
                     agent.role_models(&file.content, field.id, &session.data.get_untracked());
                 let mut controls = view().flex_1().min_w(px(168.)).gap_1();
-                if !models.is_empty() {
+                if !models.is_empty()
+                    && let Some((provider, _)) = selection
+                    && matches!(agent.model, "codex" | "claude" | "opencode")
+                {
+                    controls = controls.child(picker(t!("models.sourceModel"), input, move || {
+                        let data = session.data.get();
+                        data.sources
+                            .get(&provider.get())
+                            .into_iter()
+                            .flat_map(|source| source.models.keys())
+                            .map(|id| {
+                                if agent.model == "opencode" {
+                                    format!("pica/{id}")
+                                } else {
+                                    id.clone()
+                                }
+                            })
+                            .collect()
+                    }));
+                } else if !models.is_empty() {
                     let models = signal(models);
                     controls = controls.child(picker(t!("models.sourceModel"), input, move || {
                         models.get()
@@ -204,7 +474,9 @@ fn settings_form(session: Session, agent: agents::Agent, file: Rc<Draft>) -> Any
                 row = row.child(
                     controls.child(
                         nsh_longbridge::input()
-                            .placeholder(if index == 2 {
+                            .placeholder(if field.id == "session_turns" {
+                                t!("form.turns")
+                            } else if field.numeric() {
                                 t!("form.positive")
                             } else {
                                 t!("form.default")
@@ -227,50 +499,77 @@ fn settings_form(session: Session, agent: agents::Agent, file: Rc<Draft>) -> Any
         .child(scroll().flex_1().child(form))
         .child(
             toolbar()
-                .child(action(t!("editor.cancel"), false, move || {
-                    session.draft.set(None)
-                }))
-                .child(action(t!("form.save"), true, move || {
-                    let mut content = file.content.clone();
-                    let changed = |key| {
-                        inputs.iter().any(|(id, original, input)| {
-                            *id == key && *original != input.get_untracked()
-                        })
-                    };
-                    if changed("context") && changed("compact") {
-                        match agent.set_option(&content, "compact", "") {
-                            Ok(next) => content = next,
+                .child(action(
+                    t!(if selection.is_some() {
+                        "profile.back"
+                    } else {
+                        "editor.cancel"
+                    }),
+                    false,
+                    move || {
+                        session.status.set(String::new());
+                        session.draft.set(None)
+                    },
+                ))
+                .child(action(
+                    t!(if file.target.is_some() {
+                        "profile.saveSwitch"
+                    } else {
+                        "form.save"
+                    }),
+                    true,
+                    move || {
+                        let (mut content, mut files) = match file.selected_files(agent, selection) {
+                            Ok(next) => next,
                             Err(err) => {
                                 session.status.set(err.to_string());
                                 return;
                             }
+                        };
+                        let changed = |key| {
+                            inputs.iter().any(|(id, original, input)| {
+                                *id == key && *original != input.get_untracked()
+                            })
+                        };
+                        if changed("context") && changed("compact") {
+                            match agent.set_option(&content, "compact", "") {
+                                Ok(next) => content = next,
+                                Err(err) => {
+                                    session.status.set(err.to_string());
+                                    return;
+                                }
+                            }
                         }
-                    }
-                    for (id, original, input) in &inputs {
-                        let value = input.get_untracked();
-                        if value == *original {
-                            continue;
+                        for (id, original, input) in &inputs {
+                            let value = input.get_untracked();
+                            if value == *original {
+                                continue;
+                            }
+                            match agent.set_option(&content, id, &value) {
+                                Ok(next) => content = next,
+                                Err(err) => {
+                                    session
+                                        .status
+                                        .set(format!("{}: {err}", t!(&format!("option.{id}"))));
+                                    return;
+                                }
+                            }
                         }
-                        match agent.set_option(&content, id, &value) {
-                            Ok(next) => content = next,
-                            Err(err) => {
-                                session
-                                    .status
-                                    .set(format!("{}: {err}", t!(&format!("option.{id}"))));
+                        if file.target.is_some() || content != file.content {
+                            files.push((
+                                file.path.clone(),
+                                file.original.clone(),
+                                content.into_bytes(),
+                            ));
+                            if let Err(err) = agents::save_all(&files) {
+                                session.status.set(err.to_string());
                                 return;
                             }
                         }
-                    }
-                    if content != file.content
-                        && let Err(err) =
-                            agents::save(&file.path, &file.original, content.as_bytes())
-                    {
-                        session.status.set(err.to_string());
-                        return;
-                    }
-                    session.draft.set(None);
-                    session.status.set(t!("form.saved"));
-                })),
+                        session.draft.set(None);
+                        session.status.set(t!("form.saved"));
+                    },
+                )),
         )
         .into_element()
 }
@@ -291,7 +590,7 @@ fn choice_label(id: &str, value: &str) -> String {
 }
 pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
     let Ok(plugins) = agents::all() else {
-        return text("Agent registry unavailable").into_element();
+        return text(t!("profile.registryError")).into_element();
     };
     let choices = plugins
         .iter()
@@ -312,10 +611,7 @@ pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
             "Agent".to_owned()
         })
         .accessibility_label("Agent")
-        .value(move || {
-            let id = session.agent.get();
-            (kind != "model" || !PINNED.contains(&id)).then(|| SharedString::from(id))
-        })
+        .value(move || (kind != "model").then(|| SharedString::from(session.agent.get())))
         .on_change(move |value: &Option<SharedString>| {
             if let Some(value) = value
                 && let Ok(plugin) = agents::get(value)
@@ -326,6 +622,23 @@ pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
         .into_element()
 }
 pub fn models(session: Session, configure: bool) -> AnyElement {
+    let editing = signal(None::<(String, String)>);
+    dynamic(move || {
+        if let Some((name, model)) = editing.get()
+            && let Ok(agent) = agents::get(session.agent.get())
+        {
+            profile(session, agent, name, model, editing)
+        } else {
+            model_list(session, configure, editing)
+        }
+    })
+    .into_element()
+}
+fn model_list(
+    session: Session,
+    configure: bool,
+    editing: Signal<Option<(String, String)>>,
+) -> AnyElement {
     let (query, vendor, provider, favorites) = if configure {
         (
             session.agent_query,
@@ -341,11 +654,43 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
             session.favorites,
         )
     };
-    let rows = computed(move || Rc::new(search::index(&session.data.get())));
+    let compatible = computed(move || {
+        let agent = configure
+            .then(|| agents::get(session.agent.get()).ok())
+            .flatten();
+        Rc::new(
+            session
+                .data
+                .get()
+                .sources
+                .iter()
+                .filter(|(_, source)| {
+                    agent.is_none_or(|agent| {
+                        agent.model_action() == ModelAction::Manual || agent.accepts(&source.kind)
+                    })
+                })
+                .map(|(name, _)| name.clone())
+                .collect::<BTreeSet<_>>(),
+        )
+    });
+    let index = computed(move || Rc::new(search::index(&session.data.get())));
+    let rows = computed(move || {
+        let rows = index.get();
+        let names = compatible.get();
+        if names.len() == session.data.get().sources.len() {
+            return rows;
+        }
+        Rc::new(
+            rows.iter()
+                .filter(|row| names.contains(&row.source))
+                .cloned()
+                .collect::<Vec<_>>(),
+        )
+    });
     effect(move || {
         let source = provider.get();
         let manufacturer = vendor.get();
-        if !source.is_empty() && !session.data.get().sources.contains_key(&source) {
+        if !source.is_empty() && !compatible.get().contains(&source) {
             provider.set(String::new())
         }
         if !manufacturer.is_empty()
@@ -356,7 +701,7 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
             vendor.set(String::new())
         }
     });
-    let hits = computed(move || {
+    let matches = computed(move || {
         let rows = rows.get();
         let mut matches = search::find(&rows, &query.get(), &vendor.get(), &provider.get());
         if favorites.get() {
@@ -374,11 +719,42 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
             .configured_model(&home().ok()?, &session.data.get())
     });
     let advanced = signal(false);
+    let grouped = signal(configure);
+    let by_source = computed(move || grouped.get() && query.get().trim().is_empty());
+    let hits = computed(move || {
+        let hits = matches.get();
+        if !by_source.get() {
+            return hits;
+        }
+        let rows = rows.get();
+        let mut seen = BTreeSet::new();
+        let mut sources: Vec<_> = hits
+            .iter()
+            .copied()
+            .filter(|index| seen.insert(&rows[*index].source))
+            .collect();
+        if let Some((Some(name), _)) = current.get() {
+            sources.sort_by_key(|index| rows[*index].source != name);
+        }
+        Rc::new(sources)
+    });
+    let edit_model = move |agent: Agent, name: String, model: String| {
+        if agent.options().is_empty() {
+            editing.set(Some((name, model)))
+        } else {
+            session.prepare_model(agent, name, model);
+        }
+    };
     let options = dynamic(move || {
         let mut files = toolbar();
         if let Ok(agent) = agents::get(session.agent.get()) {
+            if let Some((Some(source), model)) = current.get() {
+                files = files.child(action(t!("profile.current"), false, move || {
+                    edit_model(agent, source.clone(), model.clone());
+                }));
+            }
             let open = move |index, form| {
-                session.open(form, move || {
+                session.open(form, None, move || {
                     let path = agent.path(&home()?, index)?;
                     let bytes = pica::read(&path)?;
                     Ok(vec![(path, bytes.clone(), bytes)])
@@ -402,12 +778,17 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
             if let Some((source, model)) = current.get() {
                 let name = source.map_or(model.clone(), |source| format!("{source} / {model}"));
                 files = files.child(text(t!("form.current", name = name)).truncate());
-            } else if agent.files.is_empty() {
-                files = files.child(text(t!("models.inApp")))
-            } else if matches!(agent.id, "infinitary" | "zoo-code") {
-                files = files.child(text(t!("models.import")))
-            } else if agent.model.is_empty() && agent.options().is_empty() {
-                files = files.child(text(t!("models.manual")))
+            } else {
+                files = files.child(
+                    text(t!(match agent.model_action() {
+                        ModelAction::Manual => "models.inApp",
+                        ModelAction::Export => "models.import",
+                        ModelAction::Add => "profile.add",
+                        ModelAction::Switch => "profile.noCurrent",
+                    }))
+                    .text_sm()
+                    .text_color(|| theme().muted_foreground),
+                );
             }
         }
         files
@@ -417,7 +798,11 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
         page = page
             .child(dynamic(move || {
                 let mut tabs = toolbar();
-                for id in PINNED {
+                let selected = session.agent.get();
+                for id in PINNED
+                    .into_iter()
+                    .chain((!PINNED.contains(&selected)).then_some(selected))
+                {
                     if let Ok(agent) = agents::get(id) {
                         tabs =
                             tabs.child(action(agent.title, session.agent.get() == id, move || {
@@ -427,11 +812,18 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
                 }
                 tabs.child(choose_agent(session, "model"))
             }))
-            .child(options);
+            .child(options)
+            .child(
+                toolbar()
+                    .child(toggle(t!("profile.group"), grouped))
+                    .child(action(t!("profile.addSource"), false, move || {
+                        session.navigate("providers")
+                    })),
+            );
     }
     let controls = toolbar()
         .child(picker(t!("models.source"), provider, move || {
-            session.data.get().sources.keys().cloned().collect()
+            compatible.get().iter().cloned().collect()
         }))
         .child(picker(t!("models.vendor"), vendor, move || {
             rows.get()
@@ -520,7 +912,7 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
                                         Store::load(&home()?)?
                                             .sources
                                             .get(&name)
-                                            .context("Provider unavailable")?
+                                            .context(t!("profile.noSource"))?
                                             .test_model(&id, &protocol)
                                     })
                                 }
@@ -559,96 +951,77 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
                         }));
                     return line.into_element();
                 }
-                let target = agents::get(session.agent.get()).ok();
-                if let Some(agent) = target.filter(|agent| agent.accepts(&source.kind)) {
-                    if current.get().is_some_and(|(source, model)| {
-                        source.as_ref() == Some(&name) && model == id
-                    }) {
-                        line = line.child(text(t!("form.active")).text_color(|| theme().primary));
+                let Ok(agent) = agents::get(session.agent.get()) else {
+                    return text(t!("profile.registryError")).into_element();
+                };
+                let active = current
+                    .get()
+                    .and_then(|(source, model)| (source.as_ref() == Some(&name)).then_some(model));
+                let selected = signal(id);
+                if by_source.get() {
+                    let choices: Vec<_> = matches
+                        .get()
+                        .iter()
+                        .map(|index| &rows[*index])
+                        .filter(|entry| entry.source == name)
+                        .map(|entry| entry.id.clone())
+                        .collect();
+                    if let Some(model) = active.as_ref().filter(|model| choices.contains(model)) {
+                        selected.set(model.clone());
+                    }
+                    let count = choices.len();
+                    let choices = signal(choices);
+                    line = toolbar()
+                        .py_2()
+                        .child(mark(&source.icon, &source.favicon))
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_w(px(110.))
+                                .child(text(name.clone()).truncate())
+                                .child(
+                                    text(t!("profile.count", count = count))
+                                        .text_sm()
+                                        .text_color(|| theme().muted_foreground),
+                                ),
+                        )
+                        .child(picker(t!("models.sourceModel"), selected, move || {
+                            choices.get()
+                        }));
+                }
+                line.child(dynamic(move || {
+                    let id = selected.get();
+                    if id.is_empty() {
+                        return text(t!("profile.choose")).into_element();
+                    }
+                    let name = name.clone();
+                    if agent.model_action() == ModelAction::Manual {
+                        return action(t!("models.connect"), false, move || {
+                            editing.set(Some((name.clone(), id.clone())))
+                        });
+                    }
+                    let mut buttons = toolbar();
+                    if active.as_ref() == Some(&id) {
+                        buttons =
+                            buttons.child(text(t!("form.active")).text_color(|| theme().primary));
                     } else {
                         let pair = (name.clone(), id.clone());
-                        let (button, result) = match (agent.id, agent.model) {
-                            ("infinitary" | "zoo-code", _) => ("form.export", "form.exported"),
-                            (_, "vscode" | "jetbrains" | "zcode")
-                            | ("workbuddy" | "workbuddy-ai", _) => ("form.add", "form.added"),
-                            _ => ("form.switch", "form.switched"),
-                        };
-                        line = line.child(action(t!(button), true, move || {
-                            let (source, model) = pair.clone();
-                            let message = t!(result, agent = agent.title, model = model.clone());
-                            session.run_then(
-                                move || {
-                                    let root = home()?;
-                                    Store::load(&root)?
-                                        .sources
-                                        .get(&source)
-                                        .context("来源不存在")?
-                                        .apply(&root, agent.id, "model", &model)?;
-                                    Ok(message)
-                                },
-                                move || session.config_revision.update(|revision| *revision += 1),
-                            );
+                        buttons = buttons.child(action(t!(operation(agent).0), true, move || {
+                            session.apply_model(agent, pair.0.clone(), pair.1.clone());
                         }));
                     }
+                    let pair = (name.clone(), id.clone());
+                    buttons = buttons.child(action(t!("profile.edit"), false, move || {
+                        edit_model(agent, pair.0.clone(), pair.1.clone());
+                    }));
                     if advanced.get() {
-                        line = line.child(action(t!("models.preview"), false, move || {
+                        buttons = buttons.child(action(t!("models.preview"), false, move || {
                             session.preview(name.clone(), "model", id.clone())
                         }));
                     }
-                } else if let Some(agent) = target.filter(|agent| agent.model.is_empty()) {
-                    let urls = source
-                        .protocols()
-                        .into_iter()
-                        .filter_map(|protocol| {
-                            let url = source.connection_url(protocol).ok()?;
-                            Some((protocol.to_owned(), url))
-                        })
-                        .collect::<Vec<_>>();
-                    line = line.child(action(t!("models.connect"), false, move || {
-                        let mut dialog = nsh_base::alert_dialog()
-                            .title(format!("{} · {name}", agent.title))
-                            .description(format!(
-                                "{}\n{}",
-                                id,
-                                urls.iter()
-                                    .map(|(protocol, url)| format!("{protocol}: {url}"))
-                                    .collect::<Vec<_>>()
-                                    .join("\n")
-                            ));
-                        let mut values = vec![id.clone()];
-                        dialog = dialog.action("0", t!("models.copyId"));
-                        for (_, url) in &urls {
-                            if !values.contains(url) {
-                                let suffix = if urls.len() > 1 && url.ends_with("/v1") {
-                                    " /v1"
-                                } else {
-                                    ""
-                                };
-                                dialog = dialog.action(
-                                    values.len().to_string(),
-                                    format!("{}{suffix}", t!("models.copyUrl")),
-                                );
-                                values.push(url.clone());
-                            }
-                        }
-                        let answer = dialog
-                            .cancel("cancel", t!("editor.cancel"))
-                            .close_on_escape(true)
-                            .show();
-                        session.task(async move {
-                            if let Ok(reply) = answer.await
-                                && let Some(index) =
-                                    reply.action.and_then(|value| value.parse::<usize>().ok())
-                                && let Some(value) = values.get(index)
-                            {
-                                let _ = nsh_core::element::set_clipboard_text(value.clone()).await;
-                            }
-                        });
-                    }))
-                } else {
-                    line = line.child(text(t!("models.mismatch")).text_sm())
-                }
-                line.into_element()
+                    buttons.into_element()
+                }))
+                .into_element()
             })
         },
     )
@@ -661,7 +1034,11 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
             .collect::<Vec<_>>()
     })
     .estimated_item_size(px(62.))
-    .empty(text(t!("models.empty")))
+    .empty(text(t!(if configure {
+        "profile.empty"
+    } else {
+        "models.empty"
+    })))
     .flex_1();
     if session.data.get_untracked().sources.is_empty() {
         return page.child(add_source(session)).into_element();
@@ -672,7 +1049,7 @@ pub fn models(session: Session, configure: bool) -> AnyElement {
             text(move || {
                 t!(
                     "models.count",
-                    hits = hits.get().len(),
+                    hits = matches.get().len(),
                     total = rows.get().len()
                 )
             })

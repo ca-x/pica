@@ -924,6 +924,13 @@ fn browse() -> Result<(), String> {
     app.wait_for("匹配 1 / 1400 个模型")?;
     app.press("配置 Agent")?;
     app.wait_for("当前模型：before")?;
+    app.press("配置")?;
+    app.wait_for("主模型")?;
+    app.wait_for("推理强度")?;
+    app.wait_for("复制地址")?;
+    assert!(!app.shows("mock"));
+    app.press("返回模型列表")?;
+    app.wait_for("当前模型：before")?;
     app.press("切换")?;
     app.wait_for("使用中")?;
     assert!(
@@ -970,6 +977,59 @@ fn browse() -> Result<(), String> {
     app.wait_for("模型设置")?;
     let claude = std::fs::read_to_string(temp.path().join(".claude/settings.json")).unwrap();
     assert!(claude.contains("custom-sonnet") && claude.contains("custom-opus"));
+    app.press("Codex")?;
+    app.press("配置")?;
+    app.wait_for("保存并切换")?;
+    app.type_text("自动压缩阈值", "10000")?;
+    app.press("保存并切换")?;
+    app.wait_for("使用中")?;
+    let saved = std::fs::read_to_string(&config).unwrap();
+    assert!(
+        saved.contains("demo-1399") && saved.contains("model_auto_compact_token_limit = 10000")
+    );
+    app.press("编辑当前配置")?;
+    app.wait_for("保存并切换")?;
+    let external = format!("{saved}\n# external\n");
+    std::fs::write(&config, &external).unwrap();
+    app.press("保存并切换")?;
+    app.wait_for("配置已被其他程序修改。请返回模型列表，重新打开配置。")?;
+    app.wait_for("推理强度")?;
+    app.press("返回模型列表")?;
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), external);
+    app.press("Gemini CLI")?;
+    app.press("模型设置")?;
+    app.wait_for("启用会话恢复点")?;
+    app.wait_for("显示内存占用")?;
+    app.type_text("会话轮数上限（-1 不限）", "8")?;
+    app.press("保存设置")?;
+    app.wait_for("设置已保存")?;
+    let settings = std::fs::read_to_string(temp.path().join(".gemini/settings.json")).unwrap();
+    assert!(settings.contains("\"maxSessionTurns\": 8"));
+    app.press("更多 Agent")?;
+    app.type_text("搜索", "OpenClaw")?;
+    app.press("OpenClaw")?;
+    app.press("配置")?;
+    app.wait_for("最大并发数")?;
+    app.type_text("最大并发数", "3")?;
+    app.type_text("超时时间（秒）", "0")?;
+    app.press("保存并切换")?;
+    app.wait_for("超时时间（秒）: 请填写正整数")?;
+    let claw = temp.path().join(".openclaw/openclaw.json");
+    assert!(!claw.exists());
+    app.type_text("超时时间（秒）", "60")?;
+    app.press("保存并切换")?;
+    app.wait_for("使用中")?;
+    let settings = std::fs::read_to_string(claw).unwrap();
+    assert!(
+        settings.contains("\"maxConcurrent\": 3") && settings.contains("\"timeoutSeconds\": 60")
+    );
+    app.press("更多 Agent")?;
+    app.type_text("搜索", "Cherry Studio")?;
+    app.press("Cherry Studio")?;
+    app.press("连接信息")?;
+    app.wait_for("复制模型 ID")?;
+    app.wait_for("复制地址")?;
+    app.press("返回模型列表")?;
     app.press("Codex")?;
     app.press("提供商")?;
     app.press("添加提供商")?;
@@ -1065,5 +1125,63 @@ fn browse() -> Result<(), String> {
     assert!(!app.window_state("main")?.unwrap().visible);
     app.reopen()?;
     assert!(app.window_state("main")?.unwrap().visible);
+    drop(app);
+    Store::change(temp.path(), |store| {
+        let mut source = Source::new(
+            plugins::pages()?[0],
+            "https://example.org",
+            "private-test-key".into(),
+            "",
+        )?;
+        source.skip_mcp = true;
+        source.skip_library = true;
+        for model in ["first", "second"] {
+            source.models.insert(model.into(), "test".into());
+        }
+        store.sources.insert("work".into(), source);
+        Ok(String::new())
+    })
+    .map_err(|err| err.to_string())?;
+    let mut config_ui = EngineConfig::new(root());
+    config_ui.viewport = nsh_core::Size::new(px(960.), px(720.));
+    let mut app = nsh_testing::Headless::start(config_ui).map_err(|err| err.to_string())?;
+    app.wait_for("模型与提供商")?;
+    app.press("Agent 配置")?;
+    app.wait_for("2 个模型")?;
+    app.press("按来源分组")?;
+    app.wait_for("second")?;
+    app.press("按来源分组")?;
+    for agent in pica::agents::all().map_err(|err| err.to_string())? {
+        use pica::agents::ModelAction;
+        if !app.shows(agent.title) {
+            app.press("更多 Agent")?;
+            app.type_text("搜索", agent.title)?;
+        }
+        app.press(agent.title)
+            .map_err(|err| format!("{}: {err}", agent.id))?;
+        let action = match agent.model_action() {
+            ModelAction::Switch => "切换",
+            ModelAction::Add => "添加模型",
+            ModelAction::Export => "生成导入文件",
+            ModelAction::Manual => "连接信息",
+        };
+        app.wait_for(action)
+            .map_err(|err| format!("{}: {err}", agent.id))?;
+        app.press(if agent.model_action() == ModelAction::Manual {
+            action
+        } else {
+            "配置"
+        })?;
+        app.wait_for("主模型")
+            .map_err(|err| format!("{}: {err}", agent.id))?;
+        app.wait_for("复制地址")?;
+        assert!(!app.shows("private-test-key"), "{}", agent.id);
+        if agent.model_action() == ModelAction::Manual {
+            app.wait_for("复制模型 ID")?;
+        } else if !agent.options().is_empty() {
+            app.wait_for("保存并切换")?;
+        }
+        app.press("返回模型列表")?;
+    }
     Ok(())
 }

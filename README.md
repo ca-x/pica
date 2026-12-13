@@ -44,7 +44,8 @@ For models only, select **Save provider**. For resources, select **Check sync su
 1. In **Models**, search by model name, alias or provider. For a large catalog, pick a source first. Mark frequent choices as favorites.
 2. Select **Configure agent** next to the model and choose your agent. Codex needs a Responses endpoint. To verify that a model can reply, select **Test** and confirm the protocol. This sends one short request and may incur charges.
 3. Check the agent, source and model. Select **Switch** to back up the existing configuration and write the model. In VS Code, JetBrains Copilot, WorkBuddy and ZCode, select the new model in the app as well.
-4. Open **Model settings** to edit reasoning, model assignments and permissions where supported. Select **Save settings** once. To inspect the files before switching, open **Advanced configuration** and select **Preview** next to the model.
+4. Agents group models by source by default. Pick a model and select **Configure** to edit the model and supported reasoning, role or permission settings together. Select **Edit current configuration** for the detected source, or **Model settings** to change settings alone. Search or turn off **Group by source** for individual results.
+5. For manual clients, open **Connection details** and enter the model ID, matching endpoint and key in the client. For export-only clients, import the generated file. To inspect files before switching, open **Advanced configuration** and select **Preview** next to the model.
 
 | Choose a model for Codex | Review the configuration with a placeholder key |
 | --- | --- |
