@@ -179,9 +179,36 @@ pub fn action(label: impl Into<String>, primary: bool, run: impl Fn() + 'static)
         } else {
             lb::ButtonVariant::Outline
         })
+        .accessibility_label(label.clone())
         .on_press(move |_: &_| run())
         .child(label)
         .into_element()
+}
+
+pub fn icon_action(
+    glyph: Icon,
+    label: impl Into<String>,
+    variant: lb::ButtonVariant,
+    run: impl Fn() + 'static,
+) -> AnyElement {
+    let label = label.into();
+    lb::button()
+        .variant(variant)
+        .icon_only(true)
+        .accessibility_label(label.clone())
+        .tooltip(lb::tooltip().child(text(label)))
+        .on_press(move |_: &_| run())
+        .child(nsh_icon::icon(glyph).size(px(16.)))
+        .into_element()
+}
+
+pub fn icon_trigger(glyph: Icon, label: String) -> impl IntoElement {
+    lb::button()
+        .variant(lb::ButtonVariant::Ghost)
+        .icon_only(true)
+        .accessibility_label(label.clone())
+        .tooltip(lb::tooltip().child(text(label)))
+        .child(nsh_icon::icon(glyph).size(px(16.)))
 }
 pub fn field(label: String, draft: Signal<String>, masked: bool) -> AnyElement {
     view()

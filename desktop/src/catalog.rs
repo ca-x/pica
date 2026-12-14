@@ -1,4 +1,5 @@
 use super::*;
+use nsh_longbridge as lb;
 use pica::{
     agents::{self, Agent, ModelAction},
     search,
@@ -92,12 +93,17 @@ fn copy_row(label: String, value: String, button: String) -> AnyElement {
     toolbar()
         .child(text(label).w(px(128.)))
         .child(text(value.clone()).flex_1().min_w(px(150.)))
-        .child(action(button, false, move || {
-            let value = value.clone();
-            spawn(async move {
-                let _ = nsh_core::element::set_clipboard_text(value).await;
-            });
-        }))
+        .child(icon_action(
+            Lucide::Copy,
+            button,
+            lb::ButtonVariant::Outline,
+            move || {
+                let value = value.clone();
+                spawn(async move {
+                    let _ = nsh_core::element::set_clipboard_text(value).await;
+                });
+            },
+        ))
         .into_element()
 }
 
@@ -203,7 +209,12 @@ fn profile(
     {
         form = form.child(text(path.display().to_string()));
     }
-    let mut buttons = toolbar().child(action(t!("profile.back"), false, move || close.set(None)));
+    let mut buttons = toolbar().child(icon_action(
+        Lucide::ArrowLeft,
+        t!("profile.back"),
+        lb::ButtonVariant::Outline,
+        move || close.set(None),
+    ));
     if agent.model_action() != ModelAction::Manual {
         buttons = buttons.child(dynamic(move || {
             let name = provider.get();
@@ -565,9 +576,12 @@ fn settings_form(session: Session, agent: agents::Agent, file: Rc<Draft>) -> Any
                     ),
                 );
             }
-            form = form.child(row.child(action(t!("form.reset"), false, move || {
-                input.set(String::new())
-            })));
+            form = form.child(row.child(icon_action(
+                Lucide::RotateCcw,
+                t!("form.reset"),
+                lb::ButtonVariant::Outline,
+                move || input.set(String::new()),
+            )));
         }
     }
     view()
@@ -839,9 +853,14 @@ fn model_list(
         let mut files = toolbar();
         if let Ok(agent) = agents::get(session.agent.get()) {
             if let Some((Some(source), model)) = current.get() {
-                files = files.child(action(t!("profile.current"), false, move || {
-                    edit_model(agent, source.clone(), model.clone());
-                }));
+                files = files.child(icon_action(
+                    Lucide::SquarePen,
+                    t!("profile.current"),
+                    lb::ButtonVariant::Outline,
+                    move || {
+                        edit_model(agent, source.clone(), model.clone());
+                    },
+                ));
             }
             let open = move |index, form| {
                 session.open(form, None, move || {
@@ -851,14 +870,24 @@ fn model_list(
                 })
             };
             if !agent.options().is_empty() {
-                files = files.child(action(t!("form.settings"), false, move || {
-                    open(agent.option_file(), true)
-                }));
+                files = files.child(icon_action(
+                    Lucide::Settings,
+                    t!("form.settings"),
+                    lb::ButtonVariant::Outline,
+                    move || open(agent.option_file(), true),
+                ));
             }
             if !agent.files.is_empty() {
-                files = files.child(action(t!("form.advanced"), advanced.get(), move || {
-                    advanced.set(!advanced.get_untracked())
-                }));
+                files = files.child(icon_action(
+                    Lucide::SlidersHorizontal,
+                    t!("form.advanced"),
+                    if advanced.get() {
+                        lb::ButtonVariant::Secondary
+                    } else {
+                        lb::ButtonVariant::Outline
+                    },
+                    move || advanced.set(!advanced.get_untracked()),
+                ));
             }
             if agent.skills {
                 session.config_revision.get();
@@ -933,9 +962,12 @@ fn model_list(
             .child(
                 toolbar()
                     .child(toggle(t!("profile.group"), grouped))
-                    .child(action(t!("profile.addSource"), false, move || {
-                        session.navigate("providers")
-                    })),
+                    .child(icon_action(
+                        Lucide::Plus,
+                        t!("profile.addSource"),
+                        lb::ButtonVariant::Outline,
+                        move || session.navigate("providers"),
+                    )),
             );
     }
     let controls = toolbar()
@@ -952,12 +984,17 @@ fn model_list(
                 .collect()
         }))
         .child(toggle(t!("models.onlyStars"), favorites))
-        .child(action(t!("models.clear"), false, move || {
-            favorites.set(false);
-            query.set(String::new());
-            vendor.set(String::new());
-            provider.set(String::new())
-        }));
+        .child(icon_action(
+            Lucide::Eraser,
+            t!("models.clear"),
+            lb::ButtonVariant::Outline,
+            move || {
+                favorites.set(false);
+                query.set(String::new());
+                vendor.set(String::new());
+                provider.set(String::new())
+            },
+        ));
     let controls = if configure {
         controls
     } else {
@@ -974,13 +1011,18 @@ fn model_list(
                 return view().into_element();
             }
             let expand = paths.is_subset(&folded.get());
-            action(
+            icon_action(
+                if expand {
+                    Lucide::ChevronsUpDown
+                } else {
+                    Lucide::ChevronsDownUp
+                },
                 t!(if expand {
                     "models.expandPaths"
                 } else {
                     "models.foldPaths"
                 }),
-                false,
+                lb::ButtonVariant::Outline,
                 move || {
                     folded.update(|closed| {
                         if expand {
@@ -1058,52 +1100,66 @@ fn model_list(
                     let pair = (name.clone(), id.clone());
                     let target = pair.clone();
                     line = line
-                        .child(action(t!("models.test"), false, move || {
-                            let (name, id) = target.clone();
-                            let data = session.data.get_untracked();
-                            let Some(source) = data.sources.get(&name) else {
-                                return;
-                            };
-                            let mut dialog = nsh_base::alert_dialog()
-                                .title(format!("{name} · {id}"))
-                                .description(t!("models.testCost"));
-                            for protocol in source.protocols() {
-                                let label = match protocol {
-                                    "openai" => "Responses",
-                                    "chat" => "Chat Completions",
-                                    "anthropic" => "Messages",
-                                    _ => "Gemini",
+                        .child(icon_action(
+                            Lucide::FlaskConical,
+                            t!("models.test"),
+                            lb::ButtonVariant::Outline,
+                            move || {
+                                let (name, id) = target.clone();
+                                let data = session.data.get_untracked();
+                                let Some(source) = data.sources.get(&name) else {
+                                    return;
                                 };
-                                dialog = dialog.action(protocol.to_owned(), label);
-                            }
-                            let answer = dialog
-                                .cancel("cancel", t!("editor.cancel"))
-                                .close_on_escape(true)
-                                .show();
-                            session.task(async move {
-                                if let Ok(reply) = answer.await
-                                    && let Some(protocol) = reply.action
-                                    && protocol.as_str() != "cancel"
-                                {
-                                    let protocol = protocol.to_string();
-                                    let missing_source = t!("profile.noSource");
-                                    session.run(move || {
-                                        Store::load(&home()?)?
-                                            .sources
-                                            .get(&name)
-                                            .context(missing_source)?
-                                            .test_model(&id, &protocol)
-                                    })
+                                let mut dialog = nsh_base::alert_dialog()
+                                    .title(format!("{name} · {id}"))
+                                    .description(t!("models.testCost"));
+                                for protocol in source.protocols() {
+                                    let label = match protocol {
+                                        "openai" => "Responses",
+                                        "chat" => "Chat Completions",
+                                        "anthropic" => "Messages",
+                                        _ => "Gemini",
+                                    };
+                                    dialog = dialog.action(protocol.to_owned(), label);
                                 }
-                            });
-                        }))
-                        .child(action(
+                                let answer = dialog
+                                    .cancel("cancel", t!("editor.cancel"))
+                                    .close_on_escape(true)
+                                    .show();
+                                session.task(async move {
+                                    if let Ok(reply) = answer.await
+                                        && let Some(protocol) = reply.action
+                                        && protocol.as_str() != "cancel"
+                                    {
+                                        let protocol = protocol.to_string();
+                                        let missing_source = t!("profile.noSource");
+                                        session.run(move || {
+                                            Store::load(&home()?)?
+                                                .sources
+                                                .get(&name)
+                                                .context(missing_source)?
+                                                .test_model(&id, &protocol)
+                                        })
+                                    }
+                                });
+                            },
+                        ))
+                        .child(icon_action(
+                            if starred {
+                                Lucide::StarOff
+                            } else {
+                                Lucide::Star
+                            },
                             t!(if starred {
                                 "models.unstar"
                             } else {
                                 "models.star"
                             }),
-                            starred,
+                            if starred {
+                                lb::ButtonVariant::Secondary
+                            } else {
+                                lb::ButtonVariant::Outline
+                            },
                             move || {
                                 let (source, model) = pair.clone();
                                 session.run(move || {
@@ -1113,21 +1169,26 @@ fn model_list(
                                 })
                             },
                         ))
-                        .child(action(t!("models.configure"), false, move || {
-                            let current = agents::get(session.agent.get_untracked());
-                            if !current.is_ok_and(|agent| agent.accepts(&protocol))
-                                && let Ok(plugins) = agents::all()
-                                && let Some(agent) =
-                                    plugins.iter().find(|agent| agent.accepts(&protocol))
-                            {
-                                session.agent.set(agent.id);
-                            }
-                            session.agent_provider.set(name.clone());
-                            session.agent_query.set(id.clone());
-                            session.agent_vendor.set(String::new());
-                            session.agent_favorites.set(false);
-                            session.navigate("agents")
-                        }));
+                        .child(icon_action(
+                            Lucide::Settings,
+                            t!("models.configure"),
+                            lb::ButtonVariant::Outline,
+                            move || {
+                                let current = agents::get(session.agent.get_untracked());
+                                if !current.is_ok_and(|agent| agent.accepts(&protocol))
+                                    && let Ok(plugins) = agents::all()
+                                    && let Some(agent) =
+                                        plugins.iter().find(|agent| agent.accepts(&protocol))
+                                {
+                                    session.agent.set(agent.id);
+                                }
+                                session.agent_provider.set(name.clone());
+                                session.agent_query.set(id.clone());
+                                session.agent_vendor.set(String::new());
+                                session.agent_favorites.set(false);
+                                session.navigate("agents")
+                            },
+                        ));
                     return line.into_element();
                 }
                 let Ok(agent) = agents::get(session.agent.get()) else {
@@ -1190,13 +1251,21 @@ fn model_list(
                         }));
                     }
                     let pair = (name.clone(), id.clone());
-                    buttons = buttons.child(action(t!("profile.edit"), false, move || {
-                        edit_model(agent, pair.0.clone(), pair.1.clone());
-                    }));
+                    buttons = buttons.child(icon_action(
+                        Lucide::SquarePen,
+                        t!("profile.edit"),
+                        lb::ButtonVariant::Outline,
+                        move || {
+                            edit_model(agent, pair.0.clone(), pair.1.clone());
+                        },
+                    ));
                     if advanced.get() {
-                        buttons = buttons.child(action(t!("models.preview"), false, move || {
-                            session.preview(name.clone(), "model", id.clone())
-                        }));
+                        buttons = buttons.child(icon_action(
+                            Lucide::Eye,
+                            t!("models.preview"),
+                            lb::ButtonVariant::Outline,
+                            move || session.preview(name.clone(), "model", id.clone()),
+                        ));
                     }
                     buttons.into_element()
                 }))

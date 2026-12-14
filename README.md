@@ -75,7 +75,7 @@ In **Skills**, search skills.sh by keyword or enter `owner/repo` or a public Git
 
 1. Click **Select**. Mark individual skills, a source or all matching results. Choose **By agent** in the bottom bar, check the targets, click **Enable** and confirm.
 2. Click an agent icon to enable or disable a single skill. **All** targets agents with detected configuration directories. Pica writes to shared directories once. Disabling only removes unmodified copies managed by Pica.
-3. In **Settings**, choose **Copy** (default) or **Symbolic link**. Links to the same version share edits. The setting applies to new installs and updates. Windows may require Developer Mode for links.
+3. In **Settings**, turn on **Symbolic link** to link new installs and updates; copying is the default. Links to the same version share edits. Windows may require Developer Mode for links.
 
 | Choose skills and agents | Check assignments and update skills |
 | --- | --- |
@@ -85,9 +85,9 @@ In **Skills**, search skills.sh by keyword or enter `owner/repo` or a public Git
 
 * **Edit or restore a file.** In **Agent configuration**, choose an agent and open the file under **Advanced configuration**. To undo the last write, select **Preview last backup**, review it and save. Edit YAML manually to preserve comments. Automatic writes for Qwen target version 1.x.
 * **Assign resources.** Choose an agent and a resource in **Skills**, **MCP** or **Prompts**. Pica keeps local skills on your machine and preserves matching names by default. It keeps MCP entries you edited when you remove a server. Prompts append to the agent's global instructions. Only assign resources you trust.
-* **Manage skills for one agent.** Select an agent in **Agent configuration** and click **Installed skills** to see its skill directory and installed copies. Search by name or source, or open **Available** to install a skill for this agent.
+* **Manage skills for one agent.** Select an agent in **Agent configuration** and click **Installed skills** to see its skill directory and installed copies. Search by name or source, or open **Available** to install a skill for this agent. Click **Select** to check several skills and remove assignments or delete local copies together.
 * **Update skills.** Sync refreshes the library, not installed copies. Select **Update skill** under **Skills** to apply a new version. Pica backs up managed copies in `~/.pica/skill-backups` before an update or removal and protects local edits and unrelated copies. Select a locked agent icon to manage the existing files in place, replace them with the source version, or move the local skill to the backup directory. Changes affect all agents sharing that skill directory.
-* **Automatic sync.** By default, the desktop app refreshes discovered models and enabled resources for Magpie and custom providers at startup and every five minutes. Manually entered models stay unchanged. In **Settings → Automatic sync**, choose 1, 5, 15, 30 or 60 minutes, or turn it off and use **Sync now**. **Startup and window** shows login status and lets you minimize to the tray to keep syncing.
+* **Automatic sync.** By default, the desktop app refreshes discovered models and enabled resources for Magpie and custom providers at startup and every five minutes. Manually entered models stay unchanged. In **Settings → Automatic sync**, turn on automatic sync and choose 1, 5, 15, 30 or 60 minutes, or leave it off and use **Sync now**. **Startup and window** shows login status and lets you minimize to the tray to keep syncing.
 * **Remove a provider.** Removing a provider leaves agent files and credentials intact. To disable a key, revoke it with the service that issued it.
 
 * **About Pica.** Open **About** in the sidebar to see the installed version, check for updates, read release notes or report an issue.

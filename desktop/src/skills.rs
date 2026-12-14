@@ -81,6 +81,52 @@ fn confirm(session: Session, batch: SkillBatch, remove: bool) {
     });
 }
 
+fn confirm_local_delete(session: Session, agent: &'static str, skills: BTreeSet<String>) {
+    if skills.is_empty() {
+        session.status.set(t!("resource.none"));
+        return;
+    }
+    let title = t!("resource.deleteLocal");
+    let answer = nsh_base::alert_dialog()
+        .title(title.clone())
+        .description(t!("skills.localDeleteHint", agent = agent))
+        .action("delete", title)
+        .cancel("cancel", t!("editor.cancel"))
+        .close_on_escape(true)
+        .show();
+    let english = session.prefs.get_untracked().english;
+    let ids = skills.into_iter().collect::<Vec<_>>();
+    session.task(async move {
+        if answer
+            .await
+            .is_ok_and(|reply| reply.action.as_deref() == Some("delete"))
+        {
+            session.run(move || {
+                let root = home()?;
+                let store = Store::load(&root)?;
+                let mut deleted = 0usize;
+                let mut failures = vec![];
+                for id in &ids {
+                    match store.archive_local_skill(&root, agent, id) {
+                        Ok(_) => deleted += 1,
+                        Err(error) => failures.push(format!("{id}: {error}")),
+                    }
+                }
+                let report = if english {
+                    format!("Deleted {deleted} local skills")
+                } else {
+                    format!("已删除 {deleted} 个本地技能")
+                };
+                if failures.is_empty() {
+                    Ok(report)
+                } else {
+                    Err(anyhow::anyhow!("{report} · {}", failures.join("; ")))
+                }
+            });
+        }
+    });
+}
+
 fn trigger(label: String) -> impl IntoElement {
     lb::button()
         .variant(lb::ButtonVariant::Outline)
@@ -187,25 +233,30 @@ fn discover(session: Session) -> AnyElement {
         .child(
             toolbar()
                 .child(view().flex_1().child(search_box(t!("skills.input"), query)))
-                .child(action(t!("skills.find"), true, move || {
-                    if pending.get_untracked() {
-                        return;
-                    }
-                    let input = query.get();
-                    pending.set(true);
-                    results.set(None);
-                    local.set(false);
-                    session.status.set(String::new());
-                    spawn(async move {
-                        let response = blocking(move || online::find(&input)).await;
-                        pending.set(false);
-                        match response {
-                            Ok(Ok(hits)) => results.set(Some(hits)),
-                            Ok(Err(err)) => session.status.set(format!("{err:#}")),
-                            Err(err) => session.status.set(err.to_string()),
+                .child(icon_action(
+                    Lucide::Search,
+                    t!("skills.find"),
+                    lb::ButtonVariant::Default,
+                    move || {
+                        if pending.get_untracked() {
+                            return;
                         }
-                    });
-                }))
+                        let input = query.get();
+                        pending.set(true);
+                        results.set(None);
+                        local.set(false);
+                        session.status.set(String::new());
+                        spawn(async move {
+                            let response = blocking(move || online::find(&input)).await;
+                            pending.set(false);
+                            match response {
+                                Ok(Ok(hits)) => results.set(Some(hits)),
+                                Ok(Err(err)) => session.status.set(format!("{err:#}")),
+                                Err(err) => session.status.set(err.to_string()),
+                            }
+                        });
+                    },
+                ))
                 .child(action(t!("skills.local"), false, move || {
                     local.set(!local.get());
                     results.set(None);
@@ -231,10 +282,10 @@ fn discover(session: Session) -> AnyElement {
                     .library
                     .get(&hit.source)
                     .is_some_and(|source| source.skills.contains_key(&hit.id));
-                let label = if installed {
-                    t!("skills.refresh")
+                let (glyph, label) = if installed {
+                    (Lucide::RefreshCw, t!("skills.refresh"))
                 } else {
-                    t!("skills.add")
+                    (Lucide::Download, t!("skills.add"))
                 };
                 list = list.child(
                     toolbar()
@@ -243,18 +294,26 @@ fn discover(session: Session) -> AnyElement {
                                 .flex_1()
                                 .truncate(),
                         )
-                        .child(action(label, false, move || {
-                            let hit = hit.clone();
-                            session.run(move || online::install(&home()?, &hit));
-                        })),
+                        .child(icon_action(
+                            glyph,
+                            label,
+                            lb::ButtonVariant::Outline,
+                            move || {
+                                let hit = hit.clone();
+                                session.run(move || online::install(&home()?, &hit));
+                            },
+                        )),
                 );
             }
             view()
                 .gap_2()
                 .child(scroll().h(px(160.)).child(list))
-                .child(
-                    toolbar().child(action(t!("skills.close"), false, move || results.set(None))),
-                )
+                .child(toolbar().child(icon_action(
+                    Lucide::X,
+                    t!("skills.close"),
+                    lb::ButtonVariant::Outline,
+                    move || results.set(None),
+                )))
                 .into_element()
         }))
         .into_element()
@@ -381,18 +440,23 @@ pub fn page(session: Session) -> AnyElement {
             {
                 bar = bar.child(action(label, sort.get() == value, move || sort.set(value)));
             }
-            bar.child(action(
+            bar.child(icon_action(
+                if selecting.get() {
+                    Lucide::Check
+                } else {
+                    Lucide::ListChecks
+                },
                 if selecting.get() {
                     t!("skills.done")
                 } else {
                     t!("skills.select")
                 },
-                false,
+                lb::ButtonVariant::Outline,
                 toggle,
             ))
             .child(
                 lb::popover()
-                    .trigger(trigger("•••".into()))
+                    .trigger(icon_trigger(Lucide::Ellipsis, t!("skills.more")))
                     .child(controls(session, matches.get())),
             )
         }));
@@ -483,7 +547,7 @@ pub fn page(session: Session) -> AnyElement {
                     .child(view().flex_1())
                     .child(
                         lb::popover()
-                            .trigger(trigger("•••".into()))
+                            .trigger(icon_trigger(Lucide::Ellipsis, t!("skills.more")))
                             .child(controls(session, subset)),
                     );
                 list = list.child(bar);
@@ -658,7 +722,13 @@ pub fn page(session: Session) -> AnyElement {
                         });
                     }));
             }
-            list = list.child(row.child(lb::popover().trigger(trigger("•••".into())).child(menu)));
+            list = list.child(
+                row.child(
+                    lb::popover()
+                        .trigger(icon_trigger(Lucide::Ellipsis, t!("skills.more")))
+                        .child(menu),
+                ),
+            );
         }
         let mut pane = view().flex_1().gap_2().child(scroll().flex_1().child(list));
         if total > 20 {
@@ -669,14 +739,20 @@ pub fn page(session: Session) -> AnyElement {
                 total = total
             )));
             if start > 0 {
-                nav = nav.child(action(t!("resource.previous"), false, move || {
-                    offset.set(start - 20)
-                }));
+                nav = nav.child(icon_action(
+                    Lucide::ChevronLeft,
+                    t!("resource.previous"),
+                    lb::ButtonVariant::Outline,
+                    move || offset.set(start - 20),
+                ));
             }
             if start + 20 < total {
-                nav = nav.child(action(t!("resource.next"), false, move || {
-                    offset.set(start + 20)
-                }));
+                nav = nav.child(icon_action(
+                    Lucide::ChevronRight,
+                    t!("resource.next"),
+                    lb::ButtonVariant::Outline,
+                    move || offset.set(start + 20),
+                ));
             }
             pane = pane.child(nav);
         }
@@ -692,13 +768,19 @@ pub fn page(session: Session) -> AnyElement {
                     .child(text(t!("skills.count", count = picked.len())))
                     .child(view().flex_1());
                 if !picked.is_empty() {
-                    bar = bar.child(controls(session, picked)).child(action(
+                    bar = bar.child(controls(session, picked)).child(icon_action(
+                        Lucide::X,
                         t!("batch.clear"),
-                        false,
+                        lb::ButtonVariant::Outline,
                         move || marked.set(Default::default()),
                     ));
                 }
-                bar.child(action(t!("skills.done"), false, toggle))
+                bar.child(icon_action(
+                    Lucide::Check,
+                    t!("skills.done"),
+                    lb::ButtonVariant::Outline,
+                    toggle,
+                ))
             }));
         }
         pane.into_element()
@@ -716,7 +798,14 @@ pub fn agent_page(session: Session) -> AnyElement {
     let id = session.agent.get_untracked();
     let query = signal(String::new());
     let available = signal(false);
-    let back = action(t!("skills.back"), false, move || session.navigate("agents"));
+    let selecting = signal(false);
+    let marked = signal(BTreeSet::<Key>::new());
+    let back = icon_action(
+        Lucide::ArrowLeft,
+        t!("skills.back"),
+        lb::ButtonVariant::Outline,
+        move || session.navigate("agents"),
+    );
     view()
         .flex_1()
         .gap_3()
@@ -801,13 +890,42 @@ pub fn agent_page(session: Session) -> AnyElement {
                 .child(action(
                     t!("skills.installed", count = installed.len()),
                     !available.get(),
-                    move || available.set(false),
+                    move || {
+                        available.set(false);
+                        marked.set(Default::default());
+                    },
                 ))
                 .child(action(
                     t!("skills.available", count = count),
                     available.get(),
-                    move || available.set(true),
-                ));
+                    move || {
+                        available.set(true);
+                        marked.set(Default::default());
+                    },
+                ))
+                .child(view().flex_1())
+                .child(dynamic(move || {
+                    icon_action(
+                        if selecting.get() {
+                            Lucide::Check
+                        } else {
+                            Lucide::ListChecks
+                        },
+                        if selecting.get() {
+                            t!("skills.done")
+                        } else {
+                            t!("skills.select")
+                        },
+                        lb::ButtonVariant::Outline,
+                        move || {
+                            let next = !selecting.get_untracked();
+                            selecting.set(next);
+                            if !next {
+                                marked.set(Default::default());
+                            }
+                        },
+                    )
+                }));
             let rows: Vec<_> = rows
                 .into_iter()
                 .map(|(skill, name, status)| {
@@ -838,7 +956,27 @@ pub fn agent_page(session: Session) -> AnyElement {
                         }
                         Assignment::Available => String::new(),
                     };
-                    let mut row = toolbar().child(
+                    let key = (origin.to_owned(), skill.to_owned());
+                    let mut row = toolbar();
+                    if selecting.get() {
+                        let check = key.clone();
+                        let change = key.clone();
+                        row = row.child(
+                            lb::checkbox()
+                                .accessibility_label(skill.to_owned())
+                                .checked(move || marked.get().contains(&check))
+                                .on_change(move |enabled: &bool| {
+                                    marked.update(|set| {
+                                        if *enabled {
+                                            set.insert(change.clone());
+                                        } else {
+                                            set.remove(&change);
+                                        }
+                                    })
+                                }),
+                        );
+                    }
+                    row = row.child(
                         view()
                             .flex_1()
                             .child(text(skill.to_owned()).truncate())
@@ -848,36 +986,43 @@ pub fn agent_page(session: Session) -> AnyElement {
                                     .text_color(|| theme().muted_foreground),
                             ),
                     );
-                    let key = (origin.to_owned(), skill.to_owned());
-                    let button =
-                        |kind| skill_action(session, key.0.clone(), id, key.1.clone(), kind);
-                    match status {
-                        Assignment::Available => {
-                            row = row.child(action(t!("skills.enable"), false, move || {
-                                confirm(
-                                    session,
-                                    SkillBatch {
-                                        targets: [id.to_owned()].into(),
-                                        skills: [key.clone()].into(),
+                    if !selecting.get() {
+                        let button = |kind| {
+                            skill_action_icon(session, key.0.clone(), id, key.1.clone(), kind)
+                        };
+                        match status {
+                            Assignment::Available => {
+                                row = row.child(icon_action(
+                                    Lucide::Check,
+                                    t!("skills.enable"),
+                                    lb::ButtonVariant::Outline,
+                                    move || {
+                                        confirm(
+                                            session,
+                                            SkillBatch {
+                                                targets: [id.to_owned()].into(),
+                                                skills: [key.clone()].into(),
+                                            },
+                                            false,
+                                        )
                                     },
-                                    false,
-                                )
-                            }));
-                        }
-                        Assignment::Local if name.is_none() => {
-                            row = row.child(button("archive-local"))
-                        }
-                        Assignment::Local => {
-                            row = row
-                                .child(button("adopt-skill"))
-                                .child(button("replace-skill"))
-                                .child(button("delete-local-skill"))
-                        }
-                        Assignment::Assigned | Assignment::UpdateAvailable => {
-                            if status == Assignment::UpdateAvailable {
-                                row = row.child(button("update-skill"));
+                                ));
                             }
-                            row = row.child(button("remove-skill"));
+                            Assignment::Local if name.is_none() => {
+                                row = row.child(button("archive-local"))
+                            }
+                            Assignment::Local => {
+                                row = row
+                                    .child(button("adopt-skill"))
+                                    .child(button("replace-skill"))
+                                    .child(button("delete-local-skill"))
+                            }
+                            Assignment::Assigned | Assignment::UpdateAvailable => {
+                                if status == Assignment::UpdateAvailable {
+                                    row = row.child(button("update-skill"));
+                                }
+                                row = row.child(button("remove-skill"));
+                            }
                         }
                     }
                     list = list.child(row);
@@ -887,19 +1032,129 @@ pub fn agent_page(session: Session) -> AnyElement {
                 }
                 let mut pages = toolbar();
                 if start > 0 {
-                    pages = pages.child(action(t!("resource.previous"), false, move || {
-                        offset.set(start.saturating_sub(30))
-                    }));
+                    pages = pages.child(icon_action(
+                        Lucide::ChevronLeft,
+                        t!("resource.previous"),
+                        lb::ButtonVariant::Outline,
+                        move || offset.set(start.saturating_sub(30)),
+                    ));
                 }
                 if start + 30 < matches.len() {
-                    pages = pages.child(action(t!("resource.next"), false, move || {
-                        offset.set(start + 30)
-                    }));
+                    pages = pages.child(icon_action(
+                        Lucide::ChevronRight,
+                        t!("resource.next"),
+                        lb::ButtonVariant::Outline,
+                        move || offset.set(start + 30),
+                    ));
                 }
-                view()
-                    .flex_1()
-                    .child(scroll().flex_1().child(list))
-                    .child(pages)
+                let mut pane = view().flex_1().child(scroll().flex_1().child(list));
+                if selecting.get() {
+                    let picked = marked.get();
+                    let selectable: BTreeSet<Key> = matches
+                        .iter()
+                        .copied()
+                        .map(|(_, skill, name, _)| {
+                            (name.clone().unwrap_or_default(), skill.clone())
+                        })
+                        .collect();
+                    let mut bar = toolbar()
+                        .child(selection(selectable.clone(), marked, t!("skills.all")))
+                        .child(text(t!("skills.count", count = picked.len())))
+                        .child(view().flex_1());
+                    if !picked.is_empty() {
+                        if available.get() {
+                            let skills = picked.clone();
+                            bar = bar.child(icon_action(
+                                Lucide::Check,
+                                t!("skills.enable"),
+                                lb::ButtonVariant::Outline,
+                                move || {
+                                    confirm(
+                                        session,
+                                        SkillBatch {
+                                            targets: [id.to_owned()].into(),
+                                            skills: skills.clone(),
+                                        },
+                                        false,
+                                    )
+                                },
+                            ));
+                        } else {
+                            let assigned: BTreeSet<Key> = matches
+                                .iter()
+                                .copied()
+                                .filter(|(_, skill, name, status)| {
+                                    matches!(
+                                        status,
+                                        Assignment::Assigned | Assignment::UpdateAvailable
+                                    ) && picked.contains(&(
+                                        name.clone().unwrap_or_default(),
+                                        skill.clone(),
+                                    ))
+                                })
+                                .map(|(_, skill, name, _)| {
+                                    (name.clone().unwrap_or_default(), skill.clone())
+                                })
+                                .collect();
+                            let local: BTreeSet<String> = matches
+                                .iter()
+                                .copied()
+                                .filter(|(_, skill, name, status)| {
+                                    *status == Assignment::Local
+                                        && picked.contains(&(
+                                            name.clone().unwrap_or_default(),
+                                            skill.clone(),
+                                        ))
+                                })
+                                .map(|(_, skill, _, _)| skill.clone())
+                                .collect();
+                            if !assigned.is_empty() {
+                                let skills = assigned.clone();
+                                bar = bar.child(icon_action(
+                                    Lucide::Unlink,
+                                    t!("resource.removeSkill"),
+                                    lb::ButtonVariant::Destructive,
+                                    move || {
+                                        confirm(
+                                            session,
+                                            SkillBatch {
+                                                targets: [id.to_owned()].into(),
+                                                skills: skills.clone(),
+                                            },
+                                            true,
+                                        )
+                                    },
+                                ));
+                            }
+                            if !local.is_empty() {
+                                let skills = local.clone();
+                                bar = bar.child(icon_action(
+                                    Lucide::Trash,
+                                    t!("resource.deleteLocal"),
+                                    lb::ButtonVariant::Destructive,
+                                    move || confirm_local_delete(session, id, skills.clone()),
+                                ));
+                            }
+                        }
+                        bar = bar.child(icon_action(
+                            Lucide::X,
+                            t!("batch.clear"),
+                            lb::ButtonVariant::Outline,
+                            move || marked.set(Default::default()),
+                        ));
+                    }
+                    bar = bar.child(icon_action(
+                        Lucide::Check,
+                        t!("skills.done"),
+                        lb::ButtonVariant::Outline,
+                        move || {
+                            selecting.set(false);
+                            marked.set(Default::default());
+                        },
+                    ));
+                    pane = pane.child(bar);
+                }
+                pane.child(pages)
             });
             view()
                 .flex_1()

@@ -2614,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-pica"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -3407,7 +3407,7 @@ dependencies = [
 
 [[package]]
 name = "pica"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "aimux-provider",
  "aimux-provider-utils",

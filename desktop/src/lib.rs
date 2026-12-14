@@ -9,7 +9,8 @@ use nsh_core::{
     element::{ImageSrc, desktop::*},
     prelude::*,
 };
-use nsh_icon_lucide::Lucide;
+use nsh_icon_lucide::{Icon, Lucide};
+use nsh_longbridge as lb;
 #[cfg(not(test))]
 use pica::home;
 use pica::{
@@ -295,9 +296,12 @@ fn sources(session: Session, pages: Signal<Vec<Page>>) -> AnyElement {
                     && let Some(page) = pages.get().into_iter().find(|page| page.id == source.icon)
                 {
                     return list
-                        .child(toolbar().child(action(t!("source.back"), false, move || {
-                            editing.set(String::new())
-                        })))
+                        .child(toolbar().child(icon_action(
+                            Lucide::ArrowLeft,
+                            t!("source.back"),
+                            lb::ButtonVariant::Outline,
+                            move || editing.set(String::new()),
+                        )))
                         .child(connection(session, page, Some((&selected, source))));
                 }
             }
@@ -341,26 +345,121 @@ fn sources(session: Session, pages: Signal<Vec<Page>>) -> AnyElement {
                     let refresh = name.clone();
                     let edit = name.clone();
                     if pages.get().iter().any(|page| page.id == source.icon) {
-                        row = row.child(action(t!("source.edit"), false, move || {
-                            editing.set(edit.clone())
-                        }));
+                        row = row.child(icon_action(
+                            Lucide::Pencil,
+                            t!("source.edit"),
+                            lb::ButtonVariant::Outline,
+                            move || editing.set(edit.clone()),
+                        ));
                     }
                     row = row
-                        .child(action(t!("source.refresh"), false, move || {
-                            let name = refresh.clone();
-                            session.run(move || {
-                                Store::change(&home()?, |store| store.refresh_source(&name))
-                            })
-                        }))
-                        .child(action(t!("source.remove"), false, move || {
-                            pending.set(selected.clone())
-                        }));
+                        .child(icon_action(
+                            Lucide::RefreshCw,
+                            t!("source.refresh"),
+                            lb::ButtonVariant::Outline,
+                            move || {
+                                let name = refresh.clone();
+                                session.run(move || {
+                                    Store::change(&home()?, |store| store.refresh_source(&name))
+                                })
+                            },
+                        ))
+                        .child(icon_action(
+                            Lucide::Trash,
+                            t!("source.remove"),
+                            lb::ButtonVariant::Outline,
+                            move || pending.set(selected.clone()),
+                        ));
                 }
                 list = list.child(row);
             }
             list
         }))
         .into_element()
+}
+
+fn skill_action_spec(kind: &'static str) -> (String, &'static str, Icon, lb::ButtonVariant) {
+    match kind {
+        "adopt-skill" => (
+            t!("resource.adopt"),
+            "resource.adoptHint",
+            Lucide::Link2,
+            lb::ButtonVariant::Outline,
+        ),
+        "replace-skill" => (
+            t!("resource.replace"),
+            "resource.replaceHint",
+            Lucide::RefreshCw,
+            lb::ButtonVariant::Outline,
+        ),
+        "archive-local" => (
+            t!("resource.deleteLocal"),
+            "skills.localDeleteHint",
+            Lucide::Trash,
+            lb::ButtonVariant::Destructive,
+        ),
+        "delete-local-skill" => (
+            t!("resource.deleteLocal"),
+            "resource.deleteHint",
+            Lucide::Trash,
+            lb::ButtonVariant::Destructive,
+        ),
+        "update-skill" => (
+            t!("resource.update"),
+            "resource.backup",
+            Lucide::RefreshCw,
+            lb::ButtonVariant::Outline,
+        ),
+        _ => (
+            t!("resource.removeSkill"),
+            "resource.backup",
+            Lucide::Unlink,
+            lb::ButtonVariant::Destructive,
+        ),
+    }
+}
+
+fn run_skill_action(
+    session: Session,
+    name: String,
+    agent: &'static str,
+    id: String,
+    kind: &'static str,
+    label: String,
+    hint: &'static str,
+) {
+    let folder = pica::agents::get(agent)
+        .and_then(|a| a.skill_dir())
+        .unwrap_or(agent);
+    let answer = nsh_base::alert_dialog()
+        .title(format!("{label} · {id}"))
+        .description(t!(
+            hint,
+            agent = format!("{agent} (~/{folder}/skills/{id})"),
+            source = name.clone()
+        ))
+        .action("confirm", label.clone())
+        .cancel("cancel", t!("editor.cancel"))
+        .close_on_escape(true)
+        .show();
+    session.task(async move {
+        if answer
+            .await
+            .is_ok_and(|reply| reply.action.as_deref() == Some("confirm"))
+        {
+            session.run(move || {
+                let root = home()?;
+                let store = Store::load(&root)?;
+                if kind == "archive-local" {
+                    return store.archive_local_skill(&root, agent, &id);
+                }
+                store
+                    .source(&name)
+                    .context("来源已移除")?
+                    .apply(&root, agent, kind, &id)
+            });
+        }
+    });
 }
 
 fn skill_action(
@@ -370,48 +469,40 @@ fn skill_action(
     id: String,
     kind: &'static str,
 ) -> AnyElement {
-    let (label, hint) = match kind {
-        "adopt-skill" => (t!("resource.adopt"), "resource.adoptHint"),
-        "replace-skill" => (t!("resource.replace"), "resource.replaceHint"),
-        "archive-local" => (t!("resource.deleteLocal"), "skills.localDeleteHint"),
-        "delete-local-skill" => (t!("resource.deleteLocal"), "resource.deleteHint"),
-        "update-skill" => (t!("resource.update"), "resource.backup"),
-        _ => (t!("resource.removeSkill"), "resource.backup"),
-    };
-    let folder = pica::agents::get(agent)
-        .and_then(|a| a.skill_dir())
-        .unwrap_or(agent);
-    action(label.clone(), false, move || {
-        let answer = nsh_base::alert_dialog()
-            .title(format!("{label} · {id}"))
-            .description(t!(
-                hint,
-                agent = format!("{agent} (~/{folder}/skills/{id})"),
-                source = name.clone()
-            ))
-            .action("confirm", label.clone())
-            .cancel("cancel", t!("editor.cancel"))
-            .close_on_escape(true)
-            .show();
-        let (name, id) = (name.clone(), id.clone());
-        session.task(async move {
-            if answer
-                .await
-                .is_ok_and(|reply| reply.action.as_deref() == Some("confirm"))
-            {
-                session.run(move || {
-                    let root = home()?;
-                    let store = Store::load(&root)?;
-                    if kind == "archive-local" {
-                        return store.archive_local_skill(&root, agent, &id);
-                    }
-                    store
-                        .source(&name)
-                        .context("来源已移除")?
-                        .apply(&root, agent, kind, &id)
-                });
-            }
-        });
+    let (label, hint, _, _) = skill_action_spec(kind);
+    let shown = label.clone();
+    action(label, false, move || {
+        run_skill_action(
+            session,
+            name.clone(),
+            agent,
+            id.clone(),
+            kind,
+            shown.clone(),
+            hint,
+        )
+    })
+}
+
+fn skill_action_icon(
+    session: Session,
+    name: String,
+    agent: &'static str,
+    id: String,
+    kind: &'static str,
+) -> AnyElement {
+    let (label, hint, glyph, variant) = skill_action_spec(kind);
+    let shown = label.clone();
+    icon_action(glyph, label, variant, move || {
+        run_skill_action(
+            session,
+            name.clone(),
+            agent,
+            id.clone(),
+            kind,
+            shown.clone(),
+            hint,
+        )
     })
 }
 
@@ -505,14 +596,20 @@ fn library(session: Session, kind: &'static str) -> AnyElement {
             })));
         }
         if start > 0 {
-            list = list.child(action(t!("resource.previous"), false, move || {
-                offset.set(start.saturating_sub(20))
-            }))
+            list = list.child(icon_action(
+                Lucide::ChevronLeft,
+                t!("resource.previous"),
+                lb::ButtonVariant::Outline,
+                move || offset.set(start.saturating_sub(20)),
+            ))
         }
         if start + 20 < total {
-            list = list.child(action(t!("resource.next"), false, move || {
-                offset.set(start + 20)
-            }))
+            list = list.child(icon_action(
+                Lucide::ChevronRight,
+                t!("resource.next"),
+                lb::ButtonVariant::Outline,
+                move || offset.set(start + 20),
+            ))
         }
         list
     });
@@ -567,14 +664,19 @@ fn local_skills(session: Session) -> AnyElement {
                         .and_then(|root| pica::local(&root, &from))
                         .unwrap_or_default()
                 }))
-                .child(action(t!("resource.copy"), false, move || {
-                    let (from, to, id) = (origin.get(), session.agent.get(), selected.get());
-                    if from.is_empty() || id.is_empty() || to == from {
-                        session.status.set(t!("resource.localHint"));
-                        return;
-                    }
-                    session.run(move || pica::copy_skill(&home()?, &from, to, &id));
-                })),
+                .child(icon_action(
+                    Lucide::Copy,
+                    t!("resource.copy"),
+                    lb::ButtonVariant::Outline,
+                    move || {
+                        let (from, to, id) = (origin.get(), session.agent.get(), selected.get());
+                        if from.is_empty() || id.is_empty() || to == from {
+                            session.status.set(t!("resource.localHint"));
+                            return;
+                        }
+                        session.run(move || pica::copy_skill(&home()?, &from, to, &id));
+                    },
+                )),
         )
         .into_element()
 }
@@ -825,7 +927,12 @@ pub fn App() -> impl IntoElement {
                                 && session.section.get() != "about"
                                 && session.data.get().sources.values().any(Source::can_sync)
                             {
-                                header.child(action(t!("app.sync"), false, move || session.sync()))
+                                header.child(icon_action(
+                                    Lucide::RefreshCw,
+                                    t!("app.sync"),
+                                    lb::ButtonVariant::Outline,
+                                    move || session.sync(),
+                                ))
                             } else {
                                 header
                             }
@@ -1156,8 +1263,28 @@ fn browse() -> Result<(), String> {
     app.press_key("Escape")?;
     std::fs::remove_file(local.join("SKILL.md")).unwrap();
     std::fs::remove_dir(local).unwrap();
+    let batch = ["local-a", "local-b"].map(|id| temp.path().join(".claude/skills").join(id));
+    for dir in &batch {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), "local").unwrap();
+    }
+    app.press("Agent 配置")?;
+    app.press("Claude Code")?;
+    app.wait_for("已安装技能 · 2")?;
+    app.press("已安装技能 · 2")?;
+    app.wait_for("local-a")?;
+    app.press("选择")?;
+    app.wait_for("已选 0 个")?;
+    app.press("全部")?;
+    app.wait_for("已选 2 个")?;
+    app.press("删除本地技能")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("删除本地技能".into()))?;
+    app.wait_for("已删除 2 个本地技能")?;
+    assert!(batch.iter().all(|dir| !dir.exists()));
+    app.press("返回 Agent 配置")?;
+    app.press("Codex")?;
     app.press("设置")?;
-    app.wait_for("开机启动：已关闭")?;
+    app.wait_for("label:开机启动开关")?;
     for section in ["界面与语言", "启动与窗口", "自动同步", "技能管理"] {
         app.wait_for(section)?;
     }
@@ -1166,19 +1293,25 @@ fn browse() -> Result<(), String> {
         pica::Preferences::load(temp.path()).unwrap().sync_minutes,
         15
     );
-    app.press("关闭自动同步")?;
+    app.press("启用自动同步")?;
     assert_eq!(
         pica::Preferences::load(temp.path()).unwrap().sync_minutes,
         0
     );
-    app.press("开启开机启动")?;
-    app.wait_for("开机启动：已开启")?;
+    app.press("label:开机启动开关")?;
+    app.wait_until("launch at login enabled", Duration::from_secs(5), |_| {
+        temp.path().join("mock-startup").exists()
+    })?;
     std::fs::remove_file(temp.path().join("mock-startup")).unwrap();
     app.press("技能")?;
     app.press("设置")?;
-    app.wait_for("开机启动：已关闭")?;
-    app.press("开启开机启动")?;
-    app.wait_for("开机启动：已开启")?;
+    app.wait_for("label:开机启动开关")?;
+    app.press("label:开机启动开关")?;
+    app.wait_until(
+        "launch at login enabled again",
+        Duration::from_secs(5),
+        |_| temp.path().join("mock-startup").exists(),
+    )?;
     #[cfg(unix)]
     {
         app.press("软链接")?;
@@ -1196,7 +1329,8 @@ fn browse() -> Result<(), String> {
         app.wait_for("已移除 1 · 已保留 0 · 失败 0")?;
         assert!(!target.is_symlink());
         app.press("设置")?;
-        app.wait_for("开机启动：已开启")?;
+        app.wait_for("label:开机启动开关")?;
+        assert!(temp.path().join("mock-startup").exists());
     }
     app.set_viewport(nsh_core::Size::new(px(390.), px(844.)))?;
     app.wait_for("展开侧栏")?;
@@ -1204,9 +1338,11 @@ fn browse() -> Result<(), String> {
     app.wait_for("Automatic sync")?;
     app.wait_for("Appearance")?;
     app.wait_for("Preferences saved")?;
-    app.wait_for("Launch at login: On")?;
-    app.press("Disable launch at login")?;
-    app.wait_for("Launch at login: Off")?;
+    app.wait_for("label:Launch at login toggle")?;
+    app.press("label:Launch at login toggle")?;
+    app.wait_until("launch at login disabled", Duration::from_secs(5), |_| {
+        !temp.path().join("mock-startup").exists()
+    })?;
     assert!(!app.shows("Check for updates"));
     app.press("About")?;
     app.wait_for("About Pica")?;
@@ -1343,7 +1479,7 @@ fn browse() -> Result<(), String> {
     app.press("1 分钟")?;
     app.fast_forward(Duration::from_secs(61))?;
     app.wait_for("work：已同步 1 个模型、0 个技能、0 个 MCP、0 组提示词")?;
-    app.press("关闭自动同步")?;
+    app.press("启用自动同步")?;
     app.fast_forward(Duration::from_secs(121))?;
     app.wait_for("偏好已保存")?;
     app.press("立即同步")?;

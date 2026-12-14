@@ -6,6 +6,7 @@ use nsh_core::{
         set_updater_transport,
     },
 };
+use nsh_longbridge as lb;
 use pica::{CloseAction, Preferences, Theme, updates};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -47,18 +48,35 @@ fn startup_state(desired: Option<bool>) -> Result<bool> {
 
 fn startup_row(session: Session) -> AnyElement {
     dynamic(move || {
-        let (label, button, desired) = match session.startup.get() {
-            Startup::Loading => return text(t!("prefs.launchLoading")).into_element(),
-            Startup::Unknown => ("prefs.launchUnknown", "prefs.launchRetry", None),
-            Startup::Ready(true) => ("prefs.launchOn", "prefs.launchDisable", Some(false)),
-            Startup::Ready(false) => ("prefs.launchOff", "prefs.launchEnable", Some(true)),
-        };
-        toolbar()
-            .child(text(t!(label)))
-            .child(action(t!(button), false, move || {
-                session.refresh_startup(desired)
-            }))
-            .into_element()
+        let mut row = preference(t!("prefs.launch"));
+        match session.startup.get() {
+            Startup::Loading => {
+                row = row.child(text(t!("prefs.launchChecking")).text_sm());
+            }
+            Startup::Unknown => {
+                row = row
+                    .child(
+                        text(t!("prefs.launchUnknownState"))
+                            .text_sm()
+                            .text_color(|| theme().muted_foreground),
+                    )
+                    .child(icon_action(
+                        Lucide::RefreshCw,
+                        t!("prefs.launchRetry"),
+                        lb::ButtonVariant::Outline,
+                        move || session.refresh_startup(None),
+                    ));
+            }
+            Startup::Ready(enabled) => {
+                row = row.child(
+                    lb::checkbox()
+                        .checked(move || enabled)
+                        .accessibility_label(t!("prefs.launchToggle"))
+                        .on_change(move |checked: &bool| session.refresh_startup(Some(*checked))),
+                );
+            }
+        }
+        row.into_element()
     })
     .into_element()
 }
@@ -403,15 +421,28 @@ pub fn page(session: Session) -> AnyElement {
             session.change(Preferences { theme, ..prefs })
         }))
     }
+    let mut syncs = section(t!("prefs.sync")).child(checkbox(
+        t!("prefs.syncEnable"),
+        move || prefs.sync_minutes != 0,
+        move |enabled| {
+            session.change(Preferences {
+                sync_minutes: if enabled {
+                    if prefs.sync_minutes == 0 {
+                        5
+                    } else {
+                        prefs.sync_minutes
+                    }
+                } else {
+                    0
+                },
+                ..prefs
+            })
+        },
+    ));
     let mut intervals = toolbar();
-    for sync_minutes in [0, 1, 5, 15, 30, 60] {
-        let label = if sync_minutes == 0 {
-            t!("prefs.off")
-        } else {
-            t!("prefs.minutes", count = sync_minutes)
-        };
+    for sync_minutes in [1, 5, 15, 30, 60] {
         intervals = intervals.child(action(
-            label,
+            t!("prefs.minutes", count = sync_minutes),
             prefs.sync_minutes == sync_minutes,
             move || {
                 session.change(Preferences {
@@ -421,6 +452,11 @@ pub fn page(session: Session) -> AnyElement {
             },
         ));
     }
+    syncs = syncs.child(intervals).child(
+        text(t!("prefs.syncHint"))
+            .text_sm()
+            .text_color(|| theme().muted_foreground),
+    );
     scroll()
         .flex_1()
         .child(
@@ -450,30 +486,19 @@ pub fn page(session: Session) -> AnyElement {
                         .child(startup_row(session))
                         .child(closing),
                 )
-                .child(
-                    section(t!("prefs.sync")).child(intervals).child(
-                        text(t!("prefs.syncHint"))
-                            .text_sm()
-                            .text_color(|| theme().muted_foreground),
-                    ),
-                )
+                .child(syncs)
                 .child(
                     section(t!("prefs.skills"))
-                        .child(
-                            preference(t!("skills.mode"))
-                                .child(action(t!("skills.copy"), !prefs.link_skills, move || {
-                                    session.change(Preferences {
-                                        link_skills: false,
-                                        ..prefs
-                                    })
-                                }))
-                                .child(action(t!("skills.link"), prefs.link_skills, move || {
-                                    session.change(Preferences {
-                                        link_skills: true,
-                                        ..prefs
-                                    })
-                                })),
-                        )
+                        .child(preference(t!("skills.mode")).child(checkbox(
+                            t!("skills.link"),
+                            move || prefs.link_skills,
+                            move |enabled| {
+                                session.change(Preferences {
+                                    link_skills: enabled,
+                                    ..prefs
+                                })
+                            },
+                        )))
                         .child(dynamic(move || {
                             if prefs.link_skills {
                                 text(t!("skills.modeHint"))
@@ -533,7 +558,12 @@ pub fn about(session: Session, logo: ImageSrc) -> AnyElement {
                             if session.checking.get() {
                                 text(t!("update.checking")).into_element()
                             } else {
-                                action(t!("prefs.update"), true, move || session.update(false))
+                                icon_action(
+                                    Lucide::RefreshCw,
+                                    t!("prefs.update"),
+                                    lb::ButtonVariant::Default,
+                                    move || session.update(false),
+                                )
                             }
                         }))),
                 )
