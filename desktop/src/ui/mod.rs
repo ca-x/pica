@@ -335,7 +335,7 @@ pub fn field(label: String, draft: Signal<String>, masked: bool) -> AnyElement {
 }
 pub fn search_box(label: String, draft: Signal<String>) -> AnyElement {
     view()
-        .flex_1()
+        .w_full()
         .flex_row()
         .items_center()
         .gap_2()
