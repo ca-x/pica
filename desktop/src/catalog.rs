@@ -527,17 +527,20 @@ pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
         })
         .map(|plugin| nsh_longbridge::SelectItem::new(plugin.id, plugin.title))
         .collect::<Vec<_>>();
-    nsh_longbridge::select()
+    let select = nsh_longbridge::select()
         .items(choices)
         .render_item(|entry: &nsh_longbridge::SelectEntry| {
             view()
+                .flex_1()
                 .flex_row()
                 .items_center()
                 .gap_2()
+                .min_w(px(0.))
                 .child(agent_icon(&entry.value))
-                .child(text(entry.title.clone()))
+                .child(text(entry.title.clone()).flex_1().truncate())
         })
         .searchable(true)
+        .content_style(|style| style.w(px(280.)))
         .placeholder(if kind == "model" {
             t!("form.more")
         } else {
@@ -551,8 +554,12 @@ pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
             {
                 session.agent.set(plugin.id)
             }
-        })
-        .into_element()
+        });
+    if kind == "model" {
+        select.align(Align::End).into_element()
+    } else {
+        select.into_element()
+    }
 }
 pub fn models(session: Session, configure: bool) -> AnyElement {
     let editing = signal(None::<(String, String)>);
