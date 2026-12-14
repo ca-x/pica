@@ -314,6 +314,16 @@ pub fn icon_action(
     variant: lb::ButtonVariant,
     run: impl Fn() + 'static,
 ) -> AnyElement {
+    icon_element_action(nsh_icon::icon(glyph).size(px(14.)), label, variant, run)
+}
+
+/// An icon-only action button whose glyph is a caller-provided element.
+pub fn icon_element_action(
+    glyph: impl IntoElement,
+    label: impl Into<String>,
+    variant: lb::ButtonVariant,
+    run: impl Fn() + 'static,
+) -> AnyElement {
     let label = label.into();
     lb::button()
         .variant(variant)
@@ -321,7 +331,7 @@ pub fn icon_action(
         .accessibility_label(label.clone())
         .tooltip(lb::tooltip().child(text(label)))
         .on_press(move |_: &_| run())
-        .child(nsh_icon::icon(glyph).size(px(14.)))
+        .child(glyph)
         .into_element()
 }
 

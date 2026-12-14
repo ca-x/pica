@@ -532,23 +532,37 @@ pub fn about(session: Session, logo: ImageSrc) -> AnyElement {
     let automatic = signal(settings.automatic);
     let install = signal(settings.install);
     let proxy = signal(settings.proxy);
-    let mut links = toolbar();
-    for (label, url) in [
-        ("GitHub".into(), "https://github.com/ca-x/pica"),
-        (
-            t!("about.releases"),
-            "https://github.com/ca-x/pica/releases",
-        ),
-        (t!("about.issues"), "https://github.com/ca-x/pica/issues"),
-    ] {
-        links = links.child(action(label, false, move || {
+    let open_link = |url: &'static str| {
+        move || {
             session.task(async move {
                 if !open_url(url).await && session.section.get_untracked() == "about" {
                     session.fail(t!("about.failed"));
                 }
             });
-        }));
-    }
+        }
+    };
+    let github = image(ImageSrc::svg_markup(include_str!("../icons/github.svg")))
+        .w(px(14.))
+        .h(px(14.));
+    let links = toolbar()
+        .child(icon_element_action(
+            github,
+            "GitHub",
+            lb::ButtonVariant::Outline,
+            open_link("https://github.com/ca-x/pica"),
+        ))
+        .child(icon_action(
+            Lucide::ScrollText,
+            t!("about.releases"),
+            lb::ButtonVariant::Outline,
+            open_link("https://github.com/ca-x/pica/releases"),
+        ))
+        .child(icon_action(
+            Lucide::Bug,
+            t!("about.issues"),
+            lb::ButtonVariant::Outline,
+            open_link("https://github.com/ca-x/pica/issues"),
+        ));
     scroll()
         .flex_1()
         .child(
