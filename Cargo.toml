@@ -1,6 +1,6 @@
 [package]
 name = "pica"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2024"
 
 [features]
@@ -24,7 +24,7 @@ flate2 = "1"
 tar = "0.4"
 crossterm = { version = "0.28", optional = true }
 ratatui = { version = "0.29", optional = true, default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "socks", "system-proxy"] }
 rpassword = "7"
 rutis = "0.25.2"
 serde = { version = "1", features = ["derive"] }
@@ -36,3 +36,4 @@ json5 = "1"
 serde_yaml = "0.9"
 sha2 = "0.10"
 semver = "1"
+self-replace = "1.5"

@@ -38,16 +38,13 @@ impl Form {
             .collect()
     }
 
-    fn page(&self) -> Result<Page> {
-        self.choices()
-            .get(self.cursor)
-            .map(|entry| entry.1)
-            .context("No matching provider")
+    fn page(&self) -> Option<Page> {
+        self.choices().get(self.cursor).map(|entry| entry.1)
     }
 
     pub(super) fn draw(&self, app: &App, frame: &mut Frame) {
         let area = frame.area();
-        let last = self.page().is_ok_and(|page| {
+        let last = self.page().is_some_and(|page| {
             self.step
                 == if page.form.fields.contains(&Field::Model) {
                     4
@@ -105,7 +102,7 @@ impl Form {
                     line
                 });
             }
-        } else if let Ok(page) = self.page() {
+        } else if let Some(page) = self.page() {
             lines.push(
                 Line::from(format!(" {} · {}", page.title, page.protocol))
                     .cyan()
@@ -113,8 +110,8 @@ impl Form {
             );
             for (i, label) in [
                 app.tr("名称", "Name"),
-                "URL",
-                "API Key",
+                app.tr("地址", "URL"),
+                app.tr("密钥", "API Key"),
                 app.tr("模型", "Model"),
             ]
             .iter()
@@ -165,6 +162,7 @@ impl App<'_> {
             self.form = None;
             return Ok(());
         }
+        let missing = self.tr("没有匹配的提供商", "No matching provider");
         let form = self.form.as_mut().unwrap();
         if form.step == 0 {
             match key {
@@ -179,7 +177,7 @@ impl App<'_> {
                     form.cursor = 0;
                 }
                 Enter | Tab => {
-                    let page = form.page()?;
+                    let page = form.page().context(missing)?;
                     form.values = [
                         String::new(),
                         page.url.into(),
@@ -192,7 +190,7 @@ impl App<'_> {
             }
             return Ok(());
         }
-        let page = form.page()?;
+        let page = form.page().context(missing)?;
         let last = if page.form.fields.contains(&Field::Model) {
             4
         } else {
@@ -210,12 +208,13 @@ impl App<'_> {
             Enter => {
                 let [name, address, key, model] = form.values.clone();
                 let name = name.trim().to_owned();
-                pica::valid(&name)?;
+                pica::valid(&name).context(self.tr("名称无效", "Invalid name"))?;
                 ensure!(
                     !self.store.sources.contains_key(&name),
                     self.tr("名称已存在", "Name already exists")
                 );
                 let root = self.root.to_owned();
+                let added = self.tr("已添加提供商", "Provider added");
                 self.worker = Some(std::thread::spawn(move || {
                     let capabilities = if page.id == "magpie" {
                         Some(page.probe(&Store::default(), "", &address, key.clone())?)
@@ -223,14 +222,15 @@ impl App<'_> {
                         None
                     };
                     let input = plugins::Connection {
-                        name,
+                        name: name.clone(),
                         address,
                         key,
                         model,
                         capabilities,
                         ..Default::default()
                     };
-                    Store::change(&root, |store| page.save(store, input, false))
+                    Store::change(&root, |store| page.save(store, input, false))?;
+                    Ok(format!("{added} · {name}"))
                 }));
             }
             _ => (),

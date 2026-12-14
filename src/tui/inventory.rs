@@ -106,6 +106,10 @@ impl App<'_> {
                 if !assigned.is_empty() {
                     detail.push_str(&format!(" · {}", assigned.join(", ")));
                 }
+                let description = pica::online::description(source, id);
+                if !description.is_empty() {
+                    detail.push_str(&format!(" · {description}"));
+                }
                 rows.push((name.clone(), id.clone(), detail));
             }
         }

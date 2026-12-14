@@ -1880,9 +1880,11 @@ dependencies = [
  "pin-project-lite",
  "socket2",
  "sync_wrapper",
+ "system-configuration",
  "tokio",
  "tower-service",
  "tracing",
+ "windows-registry",
 ]
 
 [[package]]
@@ -2612,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-pica"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -3405,7 +3407,7 @@ dependencies = [
 
 [[package]]
 name = "pica"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "aimux-provider",
  "aimux-provider-utils",
@@ -3420,6 +3422,7 @@ dependencies = [
  "reqwest",
  "rpassword",
  "rutis",
+ "self-replace",
  "semver",
  "serde",
  "serde_json",
@@ -4232,6 +4235,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "self-replace"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "609c5606d9d357b26e4ee1a7a01beac396628d0fa01ebbade2a09cefb88e65af"
+dependencies = [
+ "fastrand",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4738,6 +4752,27 @@ dependencies = [
  "serde_derive",
  "thiserror",
  "walkdir",
+]
+
+[[package]]
+name = "system-configuration"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "501336eb7ba9e417300a6a0fa985721065467aa83a6dcf0422a8e43e4c0328fa"
+dependencies = [
+ "bitflags 2.13.2",
+ "core-foundation",
+ "system-configuration-sys",
+]
+
+[[package]]
+name = "system-configuration-sys"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e1d1b10ced5ca923a1fcb8d03e96b8d3268065d724548c0211415ff6ac6bac4"
+dependencies = [
+ "core-foundation-sys",
+ "libc",
 ]
 
 [[package]]

@@ -1,7 +1,10 @@
 use super::*;
 use nsh_core::{
     platform::Appearance,
-    runtime::{UpdatePrompt, UpdatePromptOptions, prompt_for_update, set_update_presenter},
+    runtime::{
+        UpdatePrompt, UpdatePromptOptions, prompt_for_update, set_update_presenter,
+        set_updater_transport,
+    },
 };
 use pica::{CloseAction, Preferences, Theme, updates};
 
@@ -176,8 +179,14 @@ impl Session {
             &[],
         ));
     }
-    async fn offer_update(self, version: String, prompt: Option<UpdatePrompt>) {
-        let install = prompt.as_ref().is_some_and(|update| update.can_install);
+    async fn offer_update(
+        self,
+        release: updates::Release,
+        prompt: Option<UpdatePrompt>,
+        standalone: bool,
+    ) {
+        let version = release.version().to_owned();
+        let install = standalone || prompt.as_ref().is_some_and(|update| update.can_install);
         let mut dialog = nsh_base::alert_dialog()
             .title(t!("update.available", version = version))
             .action(
@@ -210,6 +219,21 @@ impl Session {
                     self.status.set(t!("update.error"));
                 }
             }
+            (Some("get"), None) if standalone => {
+                self.status.set(t!("update.progress"));
+                let result = blocking(move || -> Result<()> {
+                    let exe = std::env::current_exe()?;
+                    release.install(&updates::Settings::load(&home()?)?)?;
+                    std::process::Command::new(exe).spawn()?;
+                    Ok(())
+                })
+                .await;
+                if matches!(result, Ok(Ok(()))) {
+                    quit();
+                } else {
+                    self.status.set(t!("update.error"));
+                }
+            }
             (Some("get"), update) => {
                 let opened = match update {
                     Some(update) => update.open_url().await,
@@ -231,28 +255,71 @@ impl Session {
         let Ok(path) = std::env::current_exe() else {
             return;
         };
+        let Ok(settings) = home().and_then(|root| updates::Settings::load(&root)) else {
+            self.status.set(t!("update.failed"));
+            return;
+        };
+        if quiet && !settings.automatic {
+            return;
+        }
+        let auto_install = quiet && settings.install;
+        set_updater_transport(|url, from, sink| {
+            home()
+                .and_then(|root| updates::Settings::load(&root))
+                .and_then(|settings| updates::download(&settings, url, from, sink))
+                .map_err(|_| "Update download failed".to_string())
+        });
         self.checking.set(true);
         if !quiet {
             self.status.set(t!("update.checking"));
         }
         self.task(async move {
             let result = blocking(move || -> Result<_> {
+                if cfg!(test) {
+                    return Ok(None);
+                }
                 let package = updates::owner(&path);
-                let version = if cfg!(test) || quiet && package.is_none() {
-                    None
-                } else {
-                    updates::newer_version()?
-                };
-                Ok((package, version))
+                let bundled = path.parent().is_some_and(|dir| {
+                    dir.join("nsh/assets/nsh-updater.json").is_file()
+                        || dir
+                            .join("../Resources/nsh/assets/nsh-updater.json")
+                            .is_file()
+                });
+                Ok(updates::check(&settings, updates::Edition::Desktop)?
+                    .map(|release| (package, bundled, release)))
             })
             .await;
             match result {
-                Ok(Ok((Some(package), Some(version)))) => {
-                    self.status
-                        .set(t!("update.managed", version = version, package = package))
+                Ok(Ok(Some((Some(package), _, release)))) => {
+                    let key = if package.ends_with("-bin") {
+                        "update.managed"
+                    } else {
+                        "update.manager"
+                    };
+                    self.status.set(t!(
+                        key,
+                        version = release.version().to_owned(),
+                        package = package
+                    ))
                 }
-                Ok(Ok((_, None))) if !quiet => self.status.set(t!("prefs.latest")),
-                Ok(Ok((None, version))) => {
+                Ok(Ok(None)) if !quiet => self.status.set(t!("prefs.latest")),
+                Ok(Ok(Some((None, false, release)))) if auto_install => {
+                    let result =
+                        blocking(move || release.install(&updates::Settings::load(&home()?)?))
+                            .await;
+                    self.status.set(if matches!(result, Ok(Ok(()))) {
+                        t!("update.staged")
+                    } else {
+                        t!("update.error")
+                    });
+                }
+                Ok(Ok(Some((None, false, release)))) => {
+                    if !quiet {
+                        self.status.set(String::new());
+                    }
+                    self.offer_update(release, None, true).await;
+                }
+                Ok(Ok(Some((None, true, release)))) => {
                     let pending = Rc::new(std::cell::RefCell::new(None));
                     let captured = pending.clone();
                     set_update_presenter(move |prompt| {
@@ -270,12 +337,19 @@ impl Session {
                         self.status.set(String::new());
                     }
                     let prompt = pending.take();
-                    if let Some(version) = prompt
-                        .as_ref()
-                        .map(|update| update.version.clone())
-                        .or(version)
+                    if auto_install && let Some(update) = prompt.as_ref().filter(|p| p.can_install)
                     {
-                        self.offer_update(version, prompt).await;
+                        self.status.set(
+                            if update.download(|_, _| {}).await.is_ok()
+                                && update.install_on_quit().await.is_ok()
+                            {
+                                t!("update.staged")
+                            } else {
+                                t!("update.error")
+                            },
+                        );
+                    } else if prompt.is_some() || !quiet {
+                        self.offer_update(release, prompt, false).await;
                     }
                 }
                 Err(_) | Ok(Err(_)) if !quiet => self.status.set(t!("update.failed")),
@@ -416,6 +490,12 @@ pub fn page(session: Session) -> AnyElement {
 }
 
 pub fn about(session: Session, logo: ImageSrc) -> AnyElement {
+    let settings = home()
+        .and_then(|root| updates::Settings::load(&root))
+        .unwrap_or_default();
+    let automatic = signal(settings.automatic);
+    let install = signal(settings.install);
+    let proxy = signal(settings.proxy);
     let mut links = toolbar();
     for (label, url) in [
         ("GitHub".into(), "https://github.com/ca-x/pica"),
@@ -455,6 +535,37 @@ pub fn about(session: Session, logo: ImageSrc) -> AnyElement {
                             } else {
                                 action(t!("prefs.update"), true, move || session.update(false))
                             }
+                        }))),
+                )
+                .child(
+                    section(t!("update.settings"))
+                        .child(toggle(t!("update.auto"), automatic))
+                        .child(dynamic(move || {
+                            if automatic.get() {
+                                toggle(t!("update.silent"), install)
+                            } else {
+                                view().into_element()
+                            }
+                        }))
+                        .child(field(t!("update.proxy"), proxy, false))
+                        .child(
+                            text(t!("update.hint"))
+                                .text_sm()
+                                .text_color(|| theme().muted_foreground),
+                        )
+                        .child(toolbar().child(action(t!("update.save"), false, move || {
+                            let settings = updates::Settings {
+                                automatic: automatic.get(),
+                                install: automatic.get() && install.get(),
+                                proxy: proxy.get().trim().to_owned(),
+                            };
+                            session.status.set(
+                                if home().and_then(|root| settings.save(&root)).is_ok() {
+                                    t!("prefs.saved")
+                                } else {
+                                    t!("update.invalid")
+                                },
+                            );
                         }))),
                 )
                 .child(section(t!("about.links")).child(links)),

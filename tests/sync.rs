@@ -296,3 +296,133 @@ fn rejects_unsafe_paths_and_invalid_config() -> anyhow::Result<()> {
     assert_eq!(fs::read_to_string(path)?, "invalid");
     Ok(())
 }
+
+#[test]
+fn desktop_save_is_local_and_optional_endpoints_are_independent() -> anyhow::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let address = format!("http://{}", listener.local_addr()?);
+    let page = plugins::pages()?[0];
+    let mut store = Store::default();
+    let input = || plugins::Connection {
+        address: address.clone(),
+        name: "test".into(),
+        key: "secret".into(),
+        ..Default::default()
+    };
+    page.save_local(&mut store, input(), false, true)?;
+    listener.set_nonblocking(true)?;
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    listener.set_nonblocking(false)?;
+    let server = thread::spawn(move || {
+        for _ in 0..4 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let headers = BufReader::new(&stream)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|line| !line.is_empty())
+                .collect::<Vec<_>>();
+            let body = match headers[0].split_whitespace().nth(1).unwrap() {
+                "/favicon.ico" => {
+                    assert!(!headers.join("").contains("secret"));
+                    "\x00\x00\x01\x00"
+                }
+                "/v1/models" => r#"{"data":[{"id":"demo"}]}"#,
+                "/v1/magpie/mcp" => r#"{"servers":[{"name":"web","path":"/mcp/web"}]}"#,
+                "/v1/magpie/library" => "{}",
+                path => panic!("unexpected request {path}"),
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let source = store.sources.get_mut("test").unwrap();
+    page.initialize(source)?;
+    server.join().unwrap();
+    assert!(source.models.contains_key("demo"));
+    assert!(source.mcp.contains_key("web"));
+    assert!(!source.capabilities.unwrap().library);
+    assert!(!source.favicon.is_empty());
+    page.save_local(&mut store, input(), true, false)?;
+    let source = &store.sources["test"];
+    assert!(!source.sync_enabled());
+    assert!(source.mcp.is_empty());
+    assert!(source.models.contains_key("demo"));
+    Ok(())
+}
+
+#[test]
+fn local_skills_require_explicit_management_and_keep_backups() -> anyhow::Result<()> {
+    use pica::Assignment;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let local = root.join(".codex/skills/review");
+    let file = local.join("SKILL.md");
+    fs::create_dir_all(&local)?;
+    fs::write(&file, "original")?;
+    let mut source = Source::default();
+    source
+        .skills
+        .insert("review".into(), [("SKILL.md".into(), "aGk=".into())].into());
+    let apply = |kind| source.apply(root, "codex", kind, "review");
+    let status = || source.assignment(root, "codex", "skill", "review");
+    assert!(apply("skill").is_err());
+    assert!(apply("remove-skill").is_err());
+    apply("adopt-skill")?;
+    assert_eq!(fs::read_to_string(&file)?, "original");
+    assert_eq!(status()?, Assignment::UpdateAvailable);
+    assert!(apply("delete-local-skill").is_err());
+    fs::write(&file, "edited")?;
+    assert_eq!(status()?, Assignment::Local);
+    apply("replace-skill")?;
+    assert_eq!(fs::read_to_string(&file)?, "hi");
+    assert_eq!(status()?, Assignment::Assigned);
+    fs::write(&file, "edited again")?;
+    apply("delete-local-skill")?;
+    assert_eq!(status()?, Assignment::Available);
+    let mut backups = fs::read_dir(root.join(".pica/skill-backups/codex"))?
+        .map(|entry| fs::read_to_string(entry?.path().join("review/SKILL.md")))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    backups.sort();
+    assert_eq!(backups, ["edited", "edited again"]);
+    #[cfg(unix)]
+    {
+        let external = root.join("external");
+        fs::create_dir(&external)?;
+        fs::write(external.join("SKILL.md"), "external")?;
+        std::os::unix::fs::symlink(&external, &local)?;
+        assert!(apply("adopt-skill").is_err());
+        apply("delete-local-skill")?;
+        assert_eq!(fs::read_to_string(external.join("SKILL.md"))?, "external");
+    }
+    Ok(())
+}
+
+#[test]
+fn agent_inventory_includes_local_only_skills_and_archives_one_copy() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    for dir in [".codex", ".claude"] {
+        let path = root.join(dir).join("skills/local");
+        fs::create_dir_all(&path)?;
+        fs::write(path.join("SKILL.md"), "local")?;
+    }
+    fs::create_dir_all(root.join(".codex/skills/empty"))?;
+    assert_eq!(pica::local(root, "codex")?, ["local"]);
+    let store = Store::default();
+    store.archive_local_skill(root, "codex", "local")?;
+    assert!(pica::local(root, "codex")?.is_empty());
+    assert_eq!(pica::local(root, "claude")?, ["local"]);
+    let backup = fs::read_dir(root.join(".pica/skill-backups/codex"))?
+        .next()
+        .unwrap()?
+        .path();
+    assert_eq!(fs::read_to_string(backup.join("local/SKILL.md"))?, "local");
+    Ok(())
+}

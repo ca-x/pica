@@ -119,10 +119,50 @@ impl Session {
                 Ok(Err(err)) => self.status.set(format!("{err:#}")),
                 Err(err) => self.status.set(err.to_string()),
             }
-            if self.section.get_untracked() == "skill" {
+            if matches!(self.section.get_untracked(), "skill" | "agent-skills") {
                 self.config_revision.update(|revision| *revision += 1);
             }
             self.busy.set(false);
+        });
+    }
+    fn initialize_source(self, page: Page, name: String) {
+        let Some(expected) = self.data.get_untracked().sources.get(&name).cloned() else {
+            return;
+        };
+        self.task(async move {
+            let result = blocking(move || -> Result<_> {
+                let mut updated = expected.clone();
+                let outcome = page.initialize(&mut updated);
+                let root = home()?;
+                // Only hold the store lock while committing a still-current result.
+                let mut applied = false;
+                Store::change(&root, |store| {
+                    if store.sources.get(&name) == Some(&expected) {
+                        store.favorites.retain(|(provider, model)| {
+                            provider != &name || updated.models.contains_key(model)
+                        });
+                        store.sources.insert(name, updated);
+                        applied = true;
+                    }
+                    Ok(String::new())
+                })?;
+                Ok((Store::load(&root)?, applied, outcome))
+            })
+            .await;
+            match result {
+                Ok(Ok((data, true, outcome))) => {
+                    self.data.set(Rc::new(data));
+                    if !self.busy.get_untracked() {
+                        self.status.set(match outcome {
+                            Ok(()) => t!("source.ready"),
+                            Err(error) => format!("{} {error:#}", t!("source.failed")),
+                        });
+                    }
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => self.status.set(format!("{error:#}")),
+                Err(error) => self.status.set(error.to_string()),
+            }
         });
     }
     fn sync(self) {
@@ -160,24 +200,7 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
             }
         },
     ));
-    let icon = signal(false);
-    let mcp = signal(existing.is_some_and(|(_, source)| !source.skip_mcp));
-    let library = signal(existing.is_some_and(|(_, source)| !source.skip_library));
-    let detected = signal(existing.and_then(|(_, source)| source.capabilities));
-    let checking = signal(false);
-    let generation = signal(0_u64);
-    effect(move || {
-        address.get();
-        key.get();
-        let version = generation.get_untracked();
-        if version != 0 {
-            detected.set(None);
-            mcp.set(false);
-            library.set(false);
-            checking.set(false);
-        }
-        generation.set(version + 1);
-    });
+    let auto = signal(existing.is_none_or(|(_, source)| source.sync_enabled()));
     let mut form = view()
         .gap_3()
         .child(if replace {
@@ -202,95 +225,52 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
             key,
             true,
         ));
-    for item in page.form.fields {
-        form = form.child(match item {
-            Field::Model => field(t!("source.model"), model, false),
-            Field::Icon => toggle(t!("source.icon"), icon),
-        });
+    if page.form.fields.contains(&Field::Model) {
+        form = form.child(field(t!("source.model"), model, false));
     }
-    form.child(dynamic(move || {
-        let mut row = toolbar();
-        if checking.get() {
-            return row.child(text(t!("source.checking")));
-        }
-        row = row.child(action(t!("source.probe"), false, move || {
-            let version = generation.get_untracked();
-            let address = address.get_untracked();
-            let key = key.get_untracked();
-            let saved = if replace {
-                name.get_untracked()
-            } else {
-                String::new()
-            };
-            checking.set(true);
-            detected.set(None);
-            session.task(async move {
-                let result =
-                    blocking(move || page.probe(&Store::load(&home()?)?, &saved, &address, key))
-                        .await;
-                if generation.try_get() != Some(version) {
-                    return;
-                }
-                checking.set(false);
-                match result {
-                    Ok(Ok(caps)) => {
-                        detected.set(Some(caps));
-                        session.status.set(String::new());
+    form.child(toggle(t!("source.auto"), auto))
+        .child(
+            toolbar()
+                .child(action(t!("source.save"), true, move || {
+                    let enabled = auto.get();
+                    let input = plugins::Connection {
+                        name: name.get(),
+                        address: address.get(),
+                        key: key.get(),
+                        model: model.get(),
+                        ..Default::default()
+                    };
+                    let saved = input.name.clone();
+                    let origin = session.section.get_untracked();
+                    let status = t!("source.saved");
+                    session.run_then(
+                        move || {
+                            Store::change(&home()?, |store| {
+                                page.save_local(store, input, replace, enabled)?;
+                                Ok(status)
+                            })
+                        },
+                        move || {
+                            session.initialize_source(page, saved.clone());
+                            if session.section.get_untracked() == origin
+                                && session.draft.get_untracked().is_none()
+                            {
+                                session.browse_source(saved);
+                            }
+                        },
+                    );
+                }))
+                .child(dynamic(move || {
+                    let value = address.get();
+                    let value = value.trim();
+                    if !value.is_empty() && !value.to_ascii_lowercase().starts_with("https://") {
+                        text(t!("source.warning")).text_sm().into_element()
+                    } else {
+                        view().into_element()
                     }
-                    _ => session.status.set(t!("source.noResources")),
-                }
-            });
-        }));
-        if let Some(caps) = detected.get() {
-            if caps.mcp {
-                row = row.child(toggle(t!("source.mcp"), mcp));
-            }
-            if caps.library {
-                row = row.child(toggle(t!("source.library"), library));
-            }
-        }
-        row
-    }))
-    .child(
-        toolbar()
-            .child(action(t!("source.save"), true, move || {
-                if checking.get_untracked() {
-                    return;
-                }
-                let input = plugins::Connection {
-                    capabilities: detected.get_untracked(),
-                    name: name.get(),
-                    address: address.get(),
-                    key: key.get(),
-                    model: model.get(),
-                    fetch_icon: icon.get(),
-                    skip_mcp: !mcp.get(),
-                    skip_library: !library.get(),
-                };
-                let saved = input.name.clone();
-                let origin = session.section.get_untracked();
-                session.run_then(
-                    move || Store::change(&home()?, |store| page.save(store, input, replace)),
-                    move || {
-                        if session.section.get_untracked() == origin
-                            && session.draft.get_untracked().is_none()
-                        {
-                            session.browse_source(saved);
-                        }
-                    },
-                );
-            }))
-            .child(dynamic(move || {
-                let value = address.get();
-                let value = value.trim();
-                if !value.is_empty() && !value.to_ascii_lowercase().starts_with("https://") {
-                    text(t!("source.warning")).text_sm().into_element()
-                } else {
-                    view().into_element()
-                }
-            })),
-    )
-    .into_element()
+                })),
+        )
+        .into_element()
 }
 
 fn add_source(session: Session) -> AnyElement {
@@ -390,15 +370,25 @@ fn skill_action(
     id: String,
     kind: &'static str,
 ) -> AnyElement {
-    let label = if kind == "update-skill" {
-        t!("resource.update")
-    } else {
-        t!("resource.removeSkill")
+    let (label, hint) = match kind {
+        "adopt-skill" => (t!("resource.adopt"), "resource.adoptHint"),
+        "replace-skill" => (t!("resource.replace"), "resource.replaceHint"),
+        "archive-local" => (t!("resource.deleteLocal"), "skills.localDeleteHint"),
+        "delete-local-skill" => (t!("resource.deleteLocal"), "resource.deleteHint"),
+        "update-skill" => (t!("resource.update"), "resource.backup"),
+        _ => (t!("resource.removeSkill"), "resource.backup"),
     };
+    let folder = pica::agents::get(agent)
+        .and_then(|a| a.skill_dir())
+        .unwrap_or(agent);
     action(label.clone(), false, move || {
         let answer = nsh_base::alert_dialog()
             .title(format!("{label} · {id}"))
-            .description(t!("resource.backup", agent = agent, source = name.clone()))
+            .description(t!(
+                hint,
+                agent = format!("{agent} (~/{folder}/skills/{id})"),
+                source = name.clone()
+            ))
             .action("confirm", label.clone())
             .cancel("cancel", t!("editor.cancel"))
             .close_on_escape(true)
@@ -411,7 +401,11 @@ fn skill_action(
             {
                 session.run(move || {
                     let root = home()?;
-                    Store::load(&root)?
+                    let store = Store::load(&root)?;
+                    if kind == "archive-local" {
+                        return store.archive_local_skill(&root, agent, &id);
+                    }
+                    store
                         .source(&name)
                         .context("来源已移除")?
                         .apply(&root, agent, kind, &id)
@@ -641,7 +635,7 @@ pub fn App() -> impl IntoElement {
             app_window.on_focus_change(move |focused| {
                 if focused {
                     match session.section.get_untracked() {
-                        "agents" | "skill" => {
+                        "agents" | "skill" | "agent-skills" => {
                             session.config_revision.update(|revision| *revision += 1)
                         }
                         "settings" => session.refresh_startup(None),
@@ -767,7 +761,7 @@ pub fn App() -> impl IntoElement {
                         title,
                         glyph,
                         compact,
-                        current == id,
+                        current == id || (current == "agent-skills" && id == "agents"),
                         move || {
                             narrow_expanded.set(false);
                             session.navigate(id);
@@ -803,6 +797,11 @@ pub fn App() -> impl IntoElement {
                                 match session.section.get() {
                                     "model" => t!("models.title"),
                                     "agents" => t!("nav.agents"),
+                                    "agent-skills" => t!(
+                                        "skills.agentTitle",
+                                        agent = pica::agents::get(session.agent.get())
+                                            .map_or("", |a| a.title)
+                                    ),
                                     "sources" => t!("nav.sources"),
                                     "providers" => t!("nav.providers"),
                                     "skill" => t!("nav.skills"),
@@ -836,6 +835,9 @@ pub fn App() -> impl IntoElement {
                                 return catalog::editor(session, file);
                             }
                             let section = session.section.get();
+                            if section == "agent-skills" {
+                                return skills::agent_page(session);
+                            }
                             if section == "skill" {
                                 return skills::page(session);
                             }
@@ -986,6 +988,21 @@ fn browse() -> Result<(), String> {
     app.wait_for("匹配 1 / 1400 个模型")?;
     app.press("配置 Agent")?;
     app.wait_for("当前模型：before")?;
+    app.press("已安装技能 · 0")?;
+    app.wait_for("Codex 的技能")?;
+    app.press("可安装 · 1")?;
+    app.press("启用")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press(
+        "分配 1 个技能给 1 个 Agent".into(),
+    ))?;
+    app.wait_for("已安装技能 · 1")?;
+    app.press("已安装技能 · 1")?;
+    app.wait_for("review")?;
+    app.press("移除技能")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("移除技能".into()))?;
+    app.wait_for("已安装技能 · 0")?;
+    app.press("返回 Agent 配置")?;
+    app.wait_for("当前模型：before")?;
     app.press("配置")?;
     app.wait_for("主模型")?;
     app.wait_for("推理强度")?;
@@ -1095,9 +1112,9 @@ fn browse() -> Result<(), String> {
     app.press("Codex")?;
     app.press("提供商")?;
     app.press("添加提供商")?;
-    app.wait_for("检测同步能力")?;
-    app.wait_for_gone("同步 MCP 服务器", Duration::from_secs(1))?;
-    app.wait_for_gone("同步技能和提示词", Duration::from_secs(1))?;
+    app.wait_for("自动同步可用的 MCP、技能和提示词")?;
+    assert!(!app.shows("检测同步能力"));
+    assert!(!app.shows("获取网站图标"));
     app.press("技能")?;
     app.wait_for("review")?;
     app.press("选择")?;
@@ -1117,12 +1134,28 @@ fn browse() -> Result<(), String> {
     app.wait_for("已安装 1 · 已保留 0 · 失败 0")?;
     assert!(temp.path().join(".claude/skills/review/SKILL.md").exists());
     app.press_key("Escape")?;
-    app.wait_for("✓")?;
+    assert!(!app.shows("✓"));
     app.press("Claude Code · 已分配 · 关闭")?;
     app.answer_dialog(nsh_testing::DialogAnswer::Press("移除分配".into()))?;
     app.wait_for("已移除 1 · 已保留 0 · 失败 0")?;
-    app.wait_for_gone("✓", Duration::from_secs(2))?;
-    assert!(!temp.path().join(".claude/skills/review").exists());
+    let local = temp.path().join(".claude/skills/review");
+    assert!(!local.exists());
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::write(local.join("SKILL.md"), "local").unwrap();
+    app.press("MCP")?;
+    app.press("技能")?;
+    app.press("Claude Code · 本地同名，已保留")?;
+    app.wait_for("接管并保留本地内容")?;
+    app.wait_for("替换为来源版本")?;
+    app.press("删除本地技能")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
+    assert_eq!(
+        std::fs::read_to_string(local.join("SKILL.md")).unwrap(),
+        "local"
+    );
+    app.press_key("Escape")?;
+    std::fs::remove_file(local.join("SKILL.md")).unwrap();
+    std::fs::remove_dir(local).unwrap();
     app.press("设置")?;
     app.wait_for("开机启动：已关闭")?;
     for section in ["界面与语言", "启动与窗口", "自动同步", "技能管理"] {
@@ -1154,12 +1187,13 @@ fn browse() -> Result<(), String> {
         app.answer_dialog(nsh_testing::DialogAnswer::Press(
             "分配 1 个技能给 1 个 Agent".into(),
         ))?;
-        app.wait_for("✓")?;
+        app.wait_for("已安装 1 · 已保留 0 · 失败 0")?;
+        assert!(!app.shows("✓"));
         let target = temp.path().join(".claude/skills/review");
         assert!(target.is_symlink());
         app.press("Claude Code · 已分配 · 关闭")?;
         app.answer_dialog(nsh_testing::DialogAnswer::Press("移除分配".into()))?;
-        app.wait_for_gone("✓", Duration::from_secs(2))?;
+        app.wait_for("已移除 1 · 已保留 0 · 失败 0")?;
         assert!(!target.is_symlink());
         app.press("设置")?;
         app.wait_for("开机启动：已开启")?;
@@ -1196,6 +1230,12 @@ fn browse() -> Result<(), String> {
     assert!(!app.shows("检查更新"));
     app.press("关于")?;
     app.wait_for("关于 Pica")?;
+    app.press("自动下载并安装，下次启动生效")?;
+    app.type_text("更新代理（留空使用系统设置）", "http://127.0.0.1:7890")?;
+    app.press("保存更新设置")?;
+    let update_settings = pica::updates::Settings::load(temp.path()).unwrap();
+    assert!(update_settings.automatic && update_settings.install);
+    assert_eq!(update_settings.proxy, "http://127.0.0.1:7890");
     app.wait_for("反馈问题")?;
     app.press("检查更新")?;
     app.wait_for("已是最新版本")?;
@@ -1206,34 +1246,30 @@ fn browse() -> Result<(), String> {
     app.press("提供商")?;
     app.press("编辑来源")?;
     app.wait_for("API 密钥（地址不变时可留空沿用）")?;
-    let server = std::thread::spawn(move || {
-        use std::io::{BufRead, BufReader, Write};
-        for body in [r#"{"servers":[]}"#, r#"{"data":[]}"#] {
-            let (mut stream, _) = listener.accept().unwrap();
-            BufReader::new(&stream)
-                .lines()
-                .map(Result::unwrap)
-                .take_while(|line| !line.is_empty())
-                .for_each(drop);
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-        }
-    });
-    app.press("检测同步能力")?;
-    app.wait_for("同步 MCP 服务器")?;
-    server.join().unwrap();
-    app.wait_for_gone("同步技能和提示词", Duration::from_secs(1))?;
     app.type_text("API 密钥（地址不变时可留空沿用）", "new")?;
-    app.wait_for_gone("同步 MCP 服务器", Duration::from_secs(1))?;
-    app.press("返回来源列表")?;
+    app.wait_for("自动同步可用的 MCP、技能和提示词")?;
+    // The listener deliberately never responds. Save and removal must still work.
+    app.press("保存提供商")?;
+    app.wait_for("模型与提供商")?;
+    assert!(
+        Store::load(temp.path())
+            .unwrap()
+            .sources
+            .contains_key("test")
+    );
+    app.press("提供商")?;
     app.press("移除")?;
     app.press("确认移除")?;
     app.wait_for_gone("确认移除", Duration::from_secs(5))?;
+    app.wait_for("已移除 test，已写入 Agent 的配置不变")?;
     app.wait_for("添加提供商")?;
+    drop(listener);
+    assert!(
+        !Store::load(temp.path())
+            .unwrap()
+            .sources
+            .contains_key("test")
+    );
     app.press("模型")?;
     app.wait_for("模型与提供商")?;
     app.press("Agent 配置")?;

@@ -19,7 +19,7 @@ impl Source {
             mcp: self.kind == "magpie",
             library: self.kind == "magpie",
         });
-        caps.mcp && !self.skip_mcp || caps.library && !self.skip_library
+        self.auto_resources || caps.mcp && !self.skip_mcp || caps.library && !self.skip_library
     }
 
     fn resource_root(&self) -> &str {
@@ -141,11 +141,13 @@ impl Source {
         ensure!(!mcp || caps.mcp, "来源未提供 MCP");
         ensure!(!library || caps.library, "来源未提供技能库");
         let client = Self::resource_client(90)?;
+        let auto = std::mem::take(&mut self.auto_resources);
         let previous = (self.capabilities, self.skip_mcp, self.skip_library);
         self.capabilities = Some(caps);
         self.skip_mcp = !mcp;
         self.skip_library = !library;
         if let Err(error) = self.refresh_resources(&client) {
+            self.auto_resources = auto;
             (self.capabilities, self.skip_mcp, self.skip_library) = previous;
             return Err(error);
         }
@@ -153,6 +155,9 @@ impl Source {
     }
 
     pub(super) fn refresh_resources(&mut self, client: &Client) -> Result<()> {
+        if self.auto_resources {
+            return self.sync_available();
+        }
         let servers = if self.skip_mcp {
             BTreeMap::new()
         } else {
@@ -169,6 +174,31 @@ impl Source {
             self.tag = library.tag;
         }
         self.mcp = servers;
+        Ok(())
+    }
+
+    pub(super) fn sync_available(&mut self) -> Result<()> {
+        let client = Self::resource_client(15)?;
+        let mut caps = self.capabilities.unwrap_or_default();
+        // Optional endpoints are independent. Keep the previous cache on errors.
+        let (servers, bundle) = std::thread::scope(|scope| {
+            let servers = scope.spawn(|| self.servers(&client));
+            let library = self.library(&client, &self.tag);
+            (servers.join().unwrap(), library)
+        });
+        if let Ok(servers) = servers {
+            self.mcp = servers;
+            caps.mcp = true;
+        }
+        if let Ok(bundle) = bundle {
+            caps.library = true;
+            if let Some(library) = bundle {
+                self.skills = library.skills;
+                self.prompts = library.prompts;
+                self.tag = library.tag;
+            }
+        }
+        self.capabilities = Some(caps);
         Ok(())
     }
 }

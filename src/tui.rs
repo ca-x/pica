@@ -2,7 +2,7 @@ mod inventory;
 mod provider;
 use anyhow::{Context, Result, ensure};
 use crossterm::event::{self, Event, KeyCode::*, KeyEventKind, KeyModifiers};
-use pica::{Assignment, SkillBatch, Store, agents, search};
+use pica::{Assignment, SkillBatch, Store, agents, search, updates};
 use ratatui::{
     prelude::*,
     widgets::{Block, Paragraph, Tabs, Wrap},
@@ -15,27 +15,27 @@ impl App<'_> {
     fn hint(&self) -> &'static str {
         match PAGES[self.page] {
             "agent" => self.tr(
-                "● 当前  Enter 设为目标  i 详情  e 编辑  Space 多选  b 分配",
-                "● Current  Enter Target  i Info  e Edit  Space Mark  b Assign",
+                "● 当前  Enter 设为目标  i 详情  e 编辑  Space 多选  A 全选  I 反选  b 分配",
+                "● Current  Enter Target  i Info  e Edit  Space Mark  A All  I Invert  b Assign",
             ),
             "provider" => self.tr(
                 "n 添加提供商    s 刷新    d 移除    Enter 地址",
                 "n Add provider    s Refresh    d Remove    Enter Endpoint",
             ),
             "model" => self.tr(
-                "Enter 配置模型    a 选择 Agent    f 收藏    F 只看收藏    s 同步",
-                "Enter Configure    a Agent    f Favorite    F Favorites only    s Sync",
+                "Enter 配置  @ 快速应用  a 目标  Space 多选  A 全选  I 反选  f 收藏  F 只看收藏",
+                "Enter Apply  @ Quick apply  a Agent  Space Mark  A All  I Invert  f Star  F Starred",
             ),
             "skill" => self.tr(
-                "[x] 已安装  a 目标  i 详情  Enter 安装/复制/更新  d 移除  Space +多选  b 分配",
-                "[x] Installed  a Agent  i Info  Enter Install/copy/update  d Remove  Space +Mark  b Assign",
+                "[x] 已安装  @ 快速应用  Space 多选  A 全选  I 反选  b 分配  d 移除  i 详情",
+                "[x] Installed  @ Apply  Space Mark  A All  I Invert  b Assign  d Remove  i Info",
             ),
             "mcp" => self.tr(
-                "Enter 分配    d 移除    a 选择 Agent",
+                "Enter 分配    d 移除    a 选择智能体",
                 "Enter Assign    d Remove    a Choose agent",
             ),
             _ => self.tr(
-                "Enter 追加到指令文件    a 选择 Agent",
+                "Enter 追加到指令文件    a 选择智能体",
                 "Enter Append to instructions    a Choose agent",
             ),
         }
@@ -62,14 +62,25 @@ impl App<'_> {
         .areas(area);
         let mut header = vec![
             "  Pica  ".black().on_cyan().bold(),
-            format!("   Agent  {}", self.agent).bold(),
+            format!("   {}  {}", self.tr("智能体", "Agent"), self.agent).bold(),
         ];
-        if !self.batch.skills.is_empty() || !self.batch.targets.is_empty() {
+        if self.page == 0 && !self.marked_models.is_empty() {
             header.push(
                 format!(
-                    "     {} {}  ·  Agent {}    x {}",
+                    "   +{}   f {}   x {}",
+                    self.marked_models.len(),
+                    self.tr("批量收藏", "Favorites"),
+                    self.tr("清空", "Clear")
+                )
+                .yellow(),
+            );
+        } else if !self.batch.skills.is_empty() || !self.batch.targets.is_empty() {
+            header.push(
+                format!(
+                    "     {} {}  ·  {} {}    x {}",
                     self.tr("技能", "Skills"),
                     self.batch.skills.len(),
+                    self.tr("智能体", "Agents"),
                     self.batch.targets.len(),
                     self.tr("清空", "Clear")
                 )
@@ -80,7 +91,7 @@ impl App<'_> {
         let labels = if self.english {
             ["Models", "Agents", "Providers", "Skills", "MCP", "Prompts"]
         } else {
-            ["模型", "Agent", "提供商", "技能", "MCP", "提示词"]
+            ["模型", "智能体", "提供商", "技能", "MCP", "提示词"]
         };
         let names = labels.iter().enumerate().map(|(idx, name)| {
             if compact && idx != self.page {
@@ -174,7 +185,7 @@ impl App<'_> {
                 match self
                     .store
                     .source(name)
-                    .context("Missing source")
+                    .context(self.tr("来源不存在", "Missing source"))
                     .and_then(|source| source.assignment(self.root, self.agent, kind, id))
                 {
                     Ok(Assignment::Available) => self.tr("未分配", "Available"),
@@ -186,7 +197,9 @@ impl App<'_> {
             } else {
                 detail
             };
-            let pointer = if kind == "skill" && self.batch.skills.contains(&key) {
+            let pointer = if kind == "skill" && self.batch.skills.contains(&key)
+                || kind == "model" && self.marked_models.contains(&key)
+            {
                 "+"
             } else if kind == "agent" && id == self.agent {
                 "●"
@@ -221,7 +234,7 @@ impl App<'_> {
                     )
                 } else if kind == "skill" {
                     self.tr(
-                        " 暂无技能 · a 切换 Agent · r 重载",
+                        " 暂无技能 · a 切换智能体 · r 重载",
                         " No skills · a Agent · r Reload",
                     )
                 } else if self.store.sources.is_empty() {
@@ -233,7 +246,17 @@ impl App<'_> {
             );
         }
         let actions = if self.typing {
-            self.tr("Enter 保留筛选   Esc 清空", "Enter Keep filter   Esc Clear")
+            if self.picker.is_some() {
+                self.tr(
+                    "搜索 Agent · Enter 确认目标 · Esc 返回",
+                    "Find agent · Enter Choose · Esc Back",
+                )
+            } else {
+                self.tr(
+                    "Enter 保留筛选   Ctrl+U 清空   Ctrl+W 删除词",
+                    "Enter Keep filter   Ctrl+U Clear   Ctrl+W Delete word",
+                )
+            }
         } else if compact && kind == "skill" {
             self.tr(
                 "[x] 已安装 a 目标 i 详情 Enter 操作\nSpace 多选 b 分配 d 移除",
@@ -252,13 +275,13 @@ impl App<'_> {
             self.tr("  ↑↓ 进入结果列表", "  ↑↓ Browse results")
         } else if compact {
             self.tr(
-                " ↑↓移动 Tab切页 /搜索 ?帮助 q退出",
-                " ↑↓ Move Tab Page / Find ? Help q Quit",
+                " ↑↓移动 Tab切页 /搜索 l语言 ?帮助 q退出",
+                " ↑↓ Move Tab / Find l Lang ? Help q Quit",
             )
         } else {
             self.tr(
-                "  ↑↓ 选择    Tab 切换    / 搜索    Esc 返回    ? 快捷键    q 退出",
-                "  ↑↓ Move    Tab Switch    / Search    Esc Back    ? Help    q Quit",
+                "  ↑↓ 选择    Tab 切换    / 搜索    Esc 返回    l 语言    ? 快捷键    q 退出",
+                "  ↑↓ Move  Tab Switch  / Search  Esc Back  l Language  ? Help  q Quit",
             )
         };
         frame.render_widget(Paragraph::new(shortcuts).bold(), footer);
@@ -267,7 +290,7 @@ impl App<'_> {
         }
         if self.help || !self.message.is_empty() || self.worker.is_some() {
             let message = if self.help {
-                format!("{}\n\n{}\n\n{}",self.hint(),self.tr("1–6 切换页面 · j/k 上下 · PgUp/PgDn 翻页 · Home/End 首尾\n/ 输入关键词，Enter 保留筛选，Esc 清空 · r 重载 · n 添加提供商","1–6 Tabs · j/k Move · PgUp/PgDn Page · Home/End Jump\n/ Search · Enter Keep filter · Esc Clear · r Reload · n Add provider"),self.tr("在技能和 Agent 页按空格多选，b 核对并分配，x 清空。\n未勾选 Agent 时使用当前目标。","Space marks skills and agents. Press b to review, x to clear.\nWithout marked agents, the current target is used."))
+                format!("{}\n\n{}\n\n{}",self.hint(),self.tr("l 切换语言 · 1–6 切换页面 · j/k 上下 · PgUp/PgDn 翻页 · Home/End 首尾\n/ 输入关键词，Enter 保留筛选，Esc 清空 · r 重载 · n 添加提供商","l Language · 1–6 Tabs · j/k Move · PgUp/PgDn Page · Home/End Jump\n/ Search · Enter Keep filter · Esc Clear · r Reload · n Add provider"),self.tr("模型、技能、智能体：Space 多选，A 全选筛选结果，I 反选，x 清空。f 批量切换收藏，b 分配技能。@ 选择 Agent 快速应用当前模型或所选技能。搜索时 Ctrl+U 清空，Ctrl+W 删除词，Ctrl+N/P 移动。\n未勾选智能体 时使用当前目标。","Space Mark · A Select filtered · I Invert filtered · x Clear · f Toggle stars · b Assign skills · @ Apply current model or marked skills to an agent. Search: Ctrl+U clear, Ctrl+W delete word, Ctrl+N/P move.\nWithout marked agents, the current target is used."))
             } else if self.worker.is_some() {
                 if self.form.is_some() {
                     self.tr("连接并保存中…", "Connecting and saving…")
@@ -316,17 +339,31 @@ impl App<'_> {
         Ok(())
     }
     fn events(&mut self, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
+        let root = self.root.to_owned();
+        let mut check = Some(std::thread::spawn(
+            move || -> Option<Option<updates::Release>> {
+                let settings = updates::Settings::load(&root).ok()?;
+                if !settings.automatic || updates::owner(&std::env::current_exe().ok()?).is_some() {
+                    return None;
+                }
+                let release = updates::check(&settings, updates::Edition::Terminal).ok()??;
+                if settings.install {
+                    release.install(&settings).ok()?;
+                    Some(None)
+                } else {
+                    Some(Some(release))
+                }
+            },
+        ));
         loop {
             let rows = terminal.draw(|frame| self.draw(frame))?.area.height;
             let height = rows.saturating_sub(if rows < 16 { 8 } else { 10 }).max(1);
             if let Some(worker) = self.worker.as_ref() {
                 if worker.is_finished() {
-                    let result = self
-                        .worker
-                        .take()
-                        .unwrap()
-                        .join()
-                        .map_err(|_| anyhow::anyhow!("Sync interrupted"))?;
+                    let result =
+                        self.worker.take().unwrap().join().map_err(|_| {
+                            anyhow::anyhow!(self.tr("同步中断", "Sync interrupted"))
+                        })?;
                     self.message = match result {
                         Ok(message) => {
                             if self.form.take().is_some() {
@@ -341,6 +378,30 @@ impl App<'_> {
                     event::read()?;
                 }
                 continue;
+            }
+            if check.is_some() && self.idle() {
+                if check.as_ref().is_some_and(|job| job.is_finished()) {
+                    if let Some(release) = check.take().and_then(|job| job.join().ok()).flatten() {
+                        let Some(release) = release else {
+                            self.message = self
+                                .tr("已更新，请重新启动 Pica", "Updated. Restart Pica")
+                                .into();
+                            continue;
+                        };
+                        self.message = format!(
+                            "Pica {} · {}",
+                            release.version(),
+                            self.tr(
+                                "安装更新？下次启动生效",
+                                "Install update? Takes effect on next launch"
+                            )
+                        );
+                        self.pending = Some(Pending::Update(release));
+                        continue;
+                    }
+                } else if !event::poll(Duration::from_millis(400))? {
+                    continue;
+                }
             }
             let Event::Key(key) = event::read()? else {
                 continue;
@@ -370,6 +431,28 @@ impl App<'_> {
                     Ok(()) => self.tr("已保存", "Saved").into(),
                     Err(error) => error.to_string(),
                 };
+                continue;
+            }
+            if self.typing && key.modifiers.contains(KeyModifiers::CONTROL) {
+                match key.code {
+                    Char('u') => self.query.clear(),
+                    Char('w') => {
+                        let trimmed = self.query.trim_end();
+                        self.query
+                            .truncate(trimmed.rfind(char::is_whitespace).unwrap_or(0));
+                    }
+                    Char('n') => {
+                        self.index = (self.index + 1).min(self.rows.len().saturating_sub(1));
+                        continue;
+                    }
+                    Char('p') => {
+                        self.index = self.index.saturating_sub(1);
+                        continue;
+                    }
+                    _ => continue,
+                }
+                self.index = 0;
+                self.filter();
                 continue;
             }
             match self.key(key.code, height.into()) {
@@ -474,6 +557,7 @@ fn compact_navigation_and_dialog_focus() -> Result<()> {
 type Row = (String, String, String);
 
 enum Pending {
+    Update(updates::Release),
     Files(Vec<agents::Change>),
     Skill(&'static str),
     Remove,
@@ -491,6 +575,8 @@ struct App<'home> {
     query: String,
     typing: bool,
     stars: bool,
+    marked_models: std::collections::BTreeSet<(String, String)>,
+    picker: Option<(String, Row, bool)>,
     rows: Vec<Row>,
     index: usize,
     batch: SkillBatch,
@@ -518,6 +604,8 @@ impl<'home> App<'home> {
             query: String::new(),
             typing: false,
             stars: false,
+            marked_models: Default::default(),
+            picker: None,
             rows: vec![],
             index: 0,
             batch: SkillBatch::default(),
@@ -540,6 +628,15 @@ impl<'home> App<'home> {
     fn tr(&self, zh: &'static str, en: &'static str) -> &'static str {
         if self.english { en } else { zh }
     }
+    fn idle(&self) -> bool {
+        !self.typing
+            && !self.help
+            && self.form.is_none()
+            && self.message.is_empty()
+            && self.pending.is_none()
+            && self.worker.is_none()
+            && self.picker.is_none()
+    }
     fn reload(&mut self) -> Result<()> {
         let previous = self.rows.get(self.index).cloned();
         self.store = Store::load(self.root)?;
@@ -560,6 +657,9 @@ impl<'home> App<'home> {
         Ok(())
     }
     fn switch(&mut self, page: usize) {
+        if self.page == 1 && page % PAGES.len() != 1 {
+            self.picker = None;
+        }
         if self.page != 1 {
             self.return_page = self.page;
         }
@@ -574,10 +674,10 @@ impl<'home> App<'home> {
     fn filter(&mut self) {
         self.rows.clear();
         let query = self.query.to_lowercase();
+        let words: Vec<_> = query.split_whitespace().collect();
         let matches = |label: &str| {
-            query
-                .split_whitespace()
-                .all(|word| label.to_lowercase().contains(word))
+            let label = label.to_lowercase();
+            words.iter().all(|word| label.contains(word))
         };
         match PAGES[self.page] {
             "model" => {
@@ -634,13 +734,37 @@ impl<'home> App<'home> {
             .cloned()
             .context(self.tr("没有选中项", "Nothing selected"))
     }
+    fn leave_picker(&mut self) -> bool {
+        let picker = self.picker.take();
+        self.typing = false;
+        self.switch(self.return_page);
+        if let Some((query, row, quick)) = picker {
+            self.query = query;
+            self.filter();
+            if let Some(pos) = self.rows.iter().position(|r| r.0 == row.0 && r.1 == row.1) {
+                self.index = pos;
+                return quick;
+            }
+        }
+        false
+    }
     fn plan(&mut self, remove: bool) -> Result<()> {
         let (source, id, _) = self.selected()?;
         let mut kind = PAGES[self.page];
         if kind == "agent" {
             self.agent = agents::get(&id)?.id;
             self.scan()?;
-            self.switch(self.return_page);
+            let quick = self.leave_picker();
+            if quick {
+                if self.page == 3 && !self.batch.skills.is_empty() {
+                    let mut batch = self.batch.clone();
+                    batch.targets = [self.agent.to_owned()].into();
+                    self.message = batch.summary();
+                    self.pending = Some(Pending::Batch(batch));
+                } else {
+                    self.plan(false)?;
+                }
+            }
             return Ok(());
         }
         if kind == "skill" && source.is_empty() {
@@ -671,7 +795,10 @@ impl<'home> App<'home> {
             }
             return Ok(());
         }
-        let provider = self.store.source(&source).context("Missing source")?;
+        let provider = self
+            .store
+            .source(&source)
+            .context(self.tr("来源不存在", "Missing source"))?;
         let mut detail = String::new();
         let action = match kind {
             "provider" => {
@@ -712,14 +839,36 @@ impl<'home> App<'home> {
                 Pending::Files(files)
             }
         };
-        self.message = format!("{kind} · {source}/{id} → {}\n{detail}", self.agent);
+        let label = match kind {
+            "model" => self.tr("配置模型", "Configure model"),
+            "skill" => self.tr("安装技能", "Install skill"),
+            "update-skill" => self.tr("更新技能", "Update skill"),
+            "remove-skill" => self.tr("移除技能", "Remove skill"),
+            "mcp" => self.tr("分配 MCP", "Assign MCP"),
+            "remove-mcp" => self.tr("移除 MCP", "Remove MCP"),
+            "prompt" => self.tr("追加提示词", "Append prompt"),
+            _ => unreachable!(),
+        };
+        self.message = format!("{label} · {source}/{id} → {}\n{detail}", self.agent);
         self.pending = Some(action);
         Ok(())
     }
     fn confirm(&mut self, action: Pending) -> Result<()> {
         let done = self.tr("已保存", "Saved");
         self.message = match action {
-            Pending::Copy(from, id) => pica::copy_skill(self.root, from, self.agent, &id)?,
+            Pending::Update(release) => {
+                let settings = updates::Settings::load(self.root)?;
+                let done = self.tr("已更新，请重新启动 Pica", "Updated. Restart Pica");
+                self.worker = Some(std::thread::spawn(move || {
+                    release.install(&settings)?;
+                    Ok(done.into())
+                }));
+                return Ok(());
+            }
+            Pending::Copy(from, id) => {
+                pica::copy_skill(self.root, from, self.agent, &id)?;
+                self.tr("已复制", "Copied").into()
+            }
             Pending::Batch(batch) => {
                 let report = batch.install(self.root, &self.store, self.english)?;
                 self.batch = SkillBatch::default();
@@ -733,7 +882,7 @@ impl<'home> App<'home> {
                 let (name, id, _) = self.selected()?;
                 self.store
                     .source(&name)
-                    .context("Missing source")?
+                    .context(self.tr("来源不存在", "Missing source"))?
                     .apply(self.root, self.agent, kind, &id)?;
                 done.into()
             }
@@ -782,8 +931,24 @@ impl<'home> App<'home> {
             self.provider_key(key)?;
             return Ok(true);
         }
+        if self.picker.is_some() && key == Esc {
+            self.leave_picker();
+            return Ok(true);
+        }
         if self.typing {
             match key {
+                Enter if self.picker.is_some() => {
+                    self.plan(false)?;
+                    return Ok(true);
+                }
+                Down if self.picker.is_some() => {
+                    self.index = (self.index + 1).min(self.rows.len().saturating_sub(1));
+                    return Ok(true);
+                }
+                Up if self.picker.is_some() => {
+                    self.index = self.index.saturating_sub(1);
+                    return Ok(true);
+                }
                 Char(ch) => self.query.push(ch),
                 Backspace => {
                     self.query.pop();
@@ -807,6 +972,13 @@ impl<'home> App<'home> {
         let kind = PAGES[self.page];
         match key {
             Char('n') => self.form = Some(provider::Form::new()?),
+            Char('l') => {
+                let mut prefs = pica::Preferences::load(self.root)?;
+                prefs.english = !self.english;
+                prefs.save(self.root)?;
+                self.english = !self.english;
+                self.reload()?;
+            }
             Char('q') => return Ok(false),
             Char('?') => self.help = true,
             Char('/') => self.typing = true,
@@ -832,7 +1004,20 @@ impl<'home> App<'home> {
                     }
                 }
             }
-            Char('a') => self.switch(1),
+            Char('@') if matches!(kind, "skill" | "model") => {
+                self.picker = Some((self.query.clone(), self.selected()?, true));
+                self.switch(1);
+                self.typing = true;
+            }
+            Char('a') => {
+                if kind != "agent" {
+                    self.picker = self
+                        .selected()
+                        .ok()
+                        .map(|row| (self.query.clone(), row, false));
+                    self.switch(1);
+                }
+            }
             Tab | Right => self.switch(self.page + 1),
             BackTab | Left => self.switch(self.page + 5),
             Up | Char('k') => self.index = self.index.saturating_sub(1),
@@ -845,6 +1030,44 @@ impl<'home> App<'home> {
                 self.stars = !self.stars;
                 self.index = 0;
                 self.filter();
+            }
+            Char('A' | 'I') if matches!(kind, "model" | "skill" | "agent") => {
+                let invert = key == Char('I');
+                for (name, id, _) in &self.rows {
+                    if kind == "agent" {
+                        if agents::get(id)?.skills && !(invert && self.batch.targets.remove(id)) {
+                            self.batch.targets.insert(id.clone());
+                        }
+                    } else if !name.is_empty() {
+                        let marked = if kind == "model" {
+                            &mut self.marked_models
+                        } else {
+                            &mut self.batch.skills
+                        };
+                        let item = (name.clone(), id.clone());
+                        if !invert || !marked.remove(&item) {
+                            marked.insert(item);
+                        }
+                    }
+                }
+            }
+            Char(' ') if kind == "model" => {
+                let (source, id, _) = self.selected()?;
+                let item = (source, id);
+                if !self.marked_models.remove(&item) {
+                    self.marked_models.insert(item);
+                }
+            }
+            Char('f') if kind == "model" && !self.marked_models.is_empty() => {
+                Store::change(self.root, |store| {
+                    let enable = !self.marked_models.is_subset(&store.favorites);
+                    for (source, id) in &self.marked_models {
+                        store.favorite(source, id, enable)?;
+                    }
+                    Ok(String::new())
+                })?;
+                self.marked_models.clear();
+                self.reload()?;
             }
             Char('f') if kind == "model" => {
                 let row = self.selected()?;
@@ -881,6 +1104,9 @@ impl<'home> App<'home> {
                     self.batch.skills.insert((name, id));
                 }
             }
+            Char('x') if kind == "model" && !self.marked_models.is_empty() => {
+                self.marked_models.clear()
+            }
             Char('x') => self.batch = SkillBatch::default(),
             Char('b') => {
                 ensure!(
@@ -902,6 +1128,7 @@ impl<'home> App<'home> {
             Enter => self.plan(false)?,
             Char('r') => self.reload()?,
             Char('s') => {
+                let english = self.english;
                 let root = self.root.to_owned();
                 let name = if kind == "provider" {
                     Some(self.selected()?.0)
@@ -910,8 +1137,8 @@ impl<'home> App<'home> {
                 };
                 self.worker = Some(std::thread::spawn(move || {
                     Store::change(&root, |store| match name {
-                        Some(name) => store.refresh_source(&name),
-                        None => store.sync(),
+                        Some(name) => store.refresh_source_lang(&name, english),
+                        None => store.sync_lang(english),
                     })
                 }));
             }
@@ -980,5 +1207,109 @@ fn provider_picker_masks_input_and_keeps_focus() -> Result<()> {
     app.key(Esc, 2)?;
     assert!(app.form.is_none() && app.store.sources.is_empty());
     assert!(!temp.path().join(".pica/state.json").exists());
+    Ok(())
+}
+
+#[test]
+fn language_switch_refreshes_rows_and_preserves_preferences() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    pica::Preferences {
+        sync_minutes: 30,
+        ..Default::default()
+    }
+    .save(root)?;
+    let mut app = App::new(root, false)?;
+    app.switch(1);
+    let original = app.rows.clone();
+    assert!(!original.is_empty());
+    app.key(Char('l'), 10)?;
+    assert!(app.english);
+    assert_ne!(original, app.rows);
+    let prefs = pica::Preferences::load(root)?;
+    assert!(prefs.english);
+    assert_eq!(prefs.sync_minutes, 30);
+    app.key(Char('l'), 10)?;
+    assert_eq!(app.rows, original);
+    assert!(!pica::Preferences::load(root)?.english);
+    app.key(Char('/'), 10)?;
+    app.key(Char('l'), 10)?;
+    assert_eq!(app.query, "l");
+    Ok(())
+}
+
+#[test]
+fn filtered_marks_and_quick_target_preserve_search() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    Store::change(root, |store| {
+        let mut source = pica::Source::new(
+            pica::plugins::pages()?[1],
+            "https://example.org/v1",
+            "key".into(),
+            "alpha-one",
+        )?;
+        for name in ["alpha-one", "alpha-two", "other"] {
+            source.models.insert(name.into(), "test".into());
+            source
+                .skills
+                .insert(name.into(), [("SKILL.md".into(), "aGk=".into())].into());
+        }
+        store.sources.insert("test".into(), source);
+        Ok(String::new())
+    })?;
+    let mut app = App::new(root, true)?;
+    for code in [
+        Char('1'),
+        Char('A'),
+        Char('/'),
+        Char('a'),
+        Char('l'),
+        Enter,
+        Char('I'),
+    ] {
+        app.key(code, 10)?;
+    }
+    assert_eq!(app.marked_models.len(), 1);
+    app.key(Char('f'), 10)?;
+    assert!(
+        app.store
+            .favorites
+            .contains(&("test".into(), "other".into()))
+    );
+    for code in [Down, Char('@'), Char('c'), Char('o'), Char('d'), Enter] {
+        app.key(code, 10)?;
+    }
+    assert!(matches!(app.pending, Some(Pending::Files(_))));
+    assert_eq!(app.query, "al");
+    assert_eq!(app.selected()?.1, "alpha-two");
+    app.key(Esc, 10)?;
+    for code in [
+        Char('4'),
+        Char('/'),
+        Char('a'),
+        Char('l'),
+        Enter,
+        Char('A'),
+        Char('I'),
+        Char('A'),
+        Char('@'),
+        Char('c'),
+        Char('l'),
+        Char('a'),
+        Char('u'),
+        Char('d'),
+        Char('e'),
+        Enter,
+    ] {
+        app.key(code, 10)?;
+    }
+    assert_eq!(app.agent, "claude");
+    assert_eq!(app.query, "al");
+    assert_eq!(app.batch.skills.len(), 2);
+    assert!(pica::local(root, "claude")?.is_empty());
+    app.key(Char('y'), 10)?;
+    assert_eq!(pica::local(root, "claude")?, ["alpha-one", "alpha-two"]);
+    assert!(pica::local(root, "codex")?.is_empty());
     Ok(())
 }

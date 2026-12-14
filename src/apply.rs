@@ -117,7 +117,15 @@ impl Source {
         }
     }
     pub fn apply(&self, root: &Path, agent: &str, kind: &str, id: &str) -> Result<String> {
-        if matches!(kind, "skill" | "update-skill" | "remove-skill") {
+        if matches!(
+            kind,
+            "skill"
+                | "update-skill"
+                | "remove-skill"
+                | "adopt-skill"
+                | "replace-skill"
+                | "delete-local-skill"
+        ) {
             return self.manage_skill(root, agent, id, kind);
         }
         agents::save_all(&self.changes(root, agent, kind, id)?)

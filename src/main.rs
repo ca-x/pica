@@ -52,6 +52,7 @@ fn args(english: bool) -> Args {
         ("edit", "Edit with EDITOR and validate before saving"),
         ("add", "Connect Magpie or an API using a prompt or PICA_KEY"),
         ("sync", "Sync enabled providers"),
+        ("update", "Update Pica or configure automatic checks"),
         ("list", "List resources and local skills"),
         (
             "status",
@@ -75,6 +76,15 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    #[command(about = "更新 Pica，或设置更新代理和启动检查")]
+    Update {
+        #[arg(long, help = "Check only / 仅检查")]
+        check: bool,
+        #[arg(long, help = "Save proxy URL, empty to reset / 保存代理，空字符串重置")]
+        proxy: Option<String>,
+        #[arg(long, value_parser=["on","off","install"], help="Check at startup / 启动检查")]
+        auto: Option<String>,
+    },
     #[command(about = "按关键词或仓库查找技能")]
     FindSkills { query: String },
     #[command(about = "将仓库中的技能加入资源库")]
@@ -255,6 +265,43 @@ fn main() -> Result<()> {
         },
     };
     let message = match action {
+        Action::Update { check, proxy, auto } => {
+            use pica::updates::{self, Edition};
+            let mut settings = updates::Settings::load(&root)?;
+            if proxy.is_some() || auto.is_some() {
+                if let Some(value) = proxy {
+                    settings.proxy = value.trim().into();
+                }
+                if let Some(value) = auto {
+                    settings.automatic = value != "off";
+                    settings.install = value == "install";
+                }
+                settings.save(&root)?;
+                if !check {
+                    println!("{}", tr("已保存更新设置", "Update settings saved"));
+                    return Ok(());
+                }
+            }
+            if let Some(package) = updates::owner(&std::env::current_exe()?) {
+                format!(
+                    "{} {package}",
+                    tr(
+                        "请通过软件包管理器更新",
+                        "Update using your package manager"
+                    )
+                )
+            } else if let Some(release) = updates::check(&settings, Edition::Terminal)? {
+                let version = release.version().to_owned();
+                if check {
+                    format!("Pica {version} · pica update")
+                } else {
+                    release.install(&settings)?;
+                    format!("{} Pica {version}", tr("已更新到", "Updated to"))
+                }
+            } else {
+                tr("已是最新版本", "Already up to date").into()
+            }
+        }
         Action::Connection {
             source,
             agent,

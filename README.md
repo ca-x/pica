@@ -31,11 +31,27 @@ Open the [latest release](https://github.com/ca-x/pica/releases/latest). Under A
 
 Extract the archive and open `pica-desktop`. For the CLI, run `./pica` in the extracted folder. On Windows, run `.\pica.exe` in PowerShell.
 
+## Update Pica
+
+The desktop app and interactive terminal check at startup and ask before installing by default. In **About → Automatic updates**, disable checks or opt into automatic installation for the next launch. NSH handles packaged apps. Standalone builds verify the platform archive against SHA-256 before replacing the executable. Update package-managed installations using their original package manager.
+
+Both apps share update preferences. Use an HTTP, HTTPS, SOCKS5 or SOCKS5H proxy or leave it blank for system defaults. When GitHub CLI is signed in, Pica uses its github.com token only for GitHub API checks. Pica does not store the token or send it to download hosts.
+
+```sh
+pica update --check                         # Check only
+pica update                                 # Update the terminal executable
+pica update --proxy http://127.0.0.1:7890   # Save an update proxy
+pica update --proxy ""                      # Restore proxy defaults
+pica update --auto install                  # Check and install automatically
+pica update --auto on                       # Check and ask before installing
+pica update --auto off                      # Disable startup checks
+```
+
 ## Set up your first model
 
 Open **Providers → Add provider** and choose Magpie, a vendor preset or a custom endpoint. Enter the HTTPS address and key. For custom endpoints, choose OpenAI Responses, Chat Completions, Anthropic Messages or Google Gemini. Leave the model ID blank to fetch the list, or enter an ID if your provider doesn't offer a list.
 
-For models only, select **Save provider**. For resources, select **Check sync support** first. Pica shows only the options available to your URL and key. Enable MCP servers or skills and prompts, then save. This also works with custom providers that implement Magpie's resource endpoints.
+Select **Save provider** to save locally. Pica fetches the website icon and discovers models in the background. **Automatically sync available MCP servers, skills and prompts** is on by default for new providers. Pica syncs each supported Magpie resource endpoint independently. Clear the checkbox for models only.
 
 | Connect a provider and choose what to sync | Search models and pin favorites |
 | --- | --- |
@@ -68,8 +84,9 @@ In **Skills**, search skills.sh by keyword or enter `owner/repo` or a public Git
 ## Manage settings and sync
 
 * **Edit or restore a file.** In **Agent configuration**, choose an agent and open the file under **Advanced configuration**. To undo the last write, select **Preview last backup**, review it and save. Edit YAML manually to preserve comments. Automatic writes for Qwen target version 1.x.
-* **Assign resources.** Choose an agent and a resource in **Skills**, **MCP** or **Prompts**. Pica never uploads local skills or overwrites a skill with the same name. It keeps MCP entries you edited when you remove a server. Prompts append to the agent's global instructions. Only assign resources you trust.
-* **Update skills.** Sync refreshes the library, not installed copies. Select **Update skill** under **Skills** to apply a new version. Pica backs up managed copies in `~/.pica/skill-backups` before an update or removal and protects local edits and unrelated copies. Changes affect all agents sharing that skill directory.
+* **Assign resources.** Choose an agent and a resource in **Skills**, **MCP** or **Prompts**. Pica keeps local skills on your machine and preserves matching names by default. It keeps MCP entries you edited when you remove a server. Prompts append to the agent's global instructions. Only assign resources you trust.
+* **Manage skills for one agent.** Select an agent in **Agent configuration** and click **Installed skills** to see its skill directory and installed copies. Search by name or source, or open **Available** to install a skill for this agent.
+* **Update skills.** Sync refreshes the library, not installed copies. Select **Update skill** under **Skills** to apply a new version. Pica backs up managed copies in `~/.pica/skill-backups` before an update or removal and protects local edits and unrelated copies. Select a locked agent icon to manage the existing files in place, replace them with the source version, or move the local skill to the backup directory. Changes affect all agents sharing that skill directory.
 * **Automatic sync.** By default, the desktop app refreshes discovered models and enabled resources for Magpie and custom providers at startup and every five minutes. Manually entered models stay unchanged. In **Settings → Automatic sync**, choose 1, 5, 15, 30 or 60 minutes, or turn it off and use **Sync now**. **Startup and window** shows login status and lets you minimize to the tray to keep syncing.
 * **Remove a provider.** Removing a provider leaves agent files and credentials intact. To disable a key, revoke it with the service that issued it.
 
@@ -77,7 +94,12 @@ In **Skills**, search skills.sh by keyword or enter `owner/repo` or a public Git
 
 ## Use the terminal
 
-Run `pica` in a terminal. Use `1` through `6` or `Tab` to switch tabs, `↑` `↓` or `j` `k` to move, `/` to search and the arrow keys to browse results. Press `Enter` to select, `Esc` to clear the filter, `?` for shortcuts or `q` to quit. Scroll long dialogs with `↑` `↓` and close them with `Esc`.
+Run `pica` in a terminal. Press `l` to switch between English and Chinese. This saves the shared desktop and terminal language. `PICA_LANG` overrides it at startup. Use `1` through `6` or `Tab` to switch tabs, `↑` `↓` or `j` `k` to move, `/` to search and the arrow keys to browse results. Press `Enter` to select, `Esc` to clear the filter, `?` for shortcuts or `q` to quit. Scroll long dialogs with `↑` `↓` and close them with `Esc`.
+
+Press `/` to search for several keywords. Use `Ctrl+U` to clear, `Ctrl+W` to delete the previous word and `Ctrl+N/P` to move through results. Press Enter to keep the filter.
+
+- On Models, Skills and Agents, use `Space` to toggle one row, `A` to mark all filtered rows and `I` to invert the filtered selection. Other marks persist. On Models, `f` stars the selection or clears its stars if all are starred.
+- On Models or Skills, press `@`, search for an agent, press Enter to review and `y` to confirm. This applies the highlighted model or the marked skills, falling back to the highlighted skill. Esc restores the original search position.
 
 ![Terminal model browser and keyboard shortcuts](docs/screenshots/tui.en.png)
 

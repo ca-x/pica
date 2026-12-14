@@ -682,6 +682,14 @@ pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
         .collect::<Vec<_>>();
     nsh_longbridge::select()
         .items(choices)
+        .render_item(|entry: &nsh_longbridge::SelectEntry| {
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(agent_icon(&entry.value))
+                .child(text(entry.title.clone()))
+        })
         .searchable(true)
         .placeholder(if kind == "model" {
             t!("form.more")
@@ -852,6 +860,19 @@ fn model_list(
                     advanced.set(!advanced.get_untracked())
                 }));
             }
+            if agent.skills {
+                session.config_revision.get();
+                match home().and_then(|root| pica::local(&root, agent.id)) {
+                    Ok(ids) => {
+                        files = files.child(action(
+                            t!("skills.installed", count = ids.len()),
+                            false,
+                            move || session.navigate("agent-skills"),
+                        ))
+                    }
+                    Err(error) => files = files.child(text(error.to_string()).text_sm()),
+                }
+            }
             for (index, name) in agent.files.iter().enumerate().filter(|_| advanced.get()) {
                 files = files.child(action(t!("editor.open", name = name), false, move || {
                     open(index, false)
@@ -886,10 +907,24 @@ fn model_list(
                     .chain((!PINNED.contains(&selected)).then_some(selected))
                 {
                     if let Ok(agent) = agents::get(id) {
-                        tabs =
-                            tabs.child(action(agent.title, session.agent.get() == id, move || {
-                                session.agent.set(id)
-                            }));
+                        tabs = tabs.child(
+                            nsh_longbridge::button()
+                                .variant(if selected == id {
+                                    nsh_longbridge::ButtonVariant::Default
+                                } else {
+                                    nsh_longbridge::ButtonVariant::Outline
+                                })
+                                .accessibility_label(agent.title)
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(agent_icon(id))
+                                        .child(text(agent.title)),
+                                )
+                                .on_press(move |_: &_| session.agent.set(id)),
+                        );
                     }
                 }
                 tabs.child(choose_agent(session, "model"))

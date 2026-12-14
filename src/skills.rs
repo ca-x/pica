@@ -255,14 +255,7 @@ impl Source {
         let base = root.join(folder(agent)?).join("skills");
         let target = base.join(id);
         let receipt = receipt_path(root, folder(agent)?, id);
-        let state = root.join(".pica");
-        fs::create_dir_all(&state)?;
-        let lock = fs::File::options()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(state.join("skills.lock"))?;
-        lock.try_lock().context("另一个 Pica 正在修改技能")?;
+        let _lock = skill_lock(root)?;
         let status = self.skill_status(root, agent, id)?;
         ensure!(
             matches!(
@@ -270,17 +263,30 @@ impl Source {
                 ("skill", Assignment::Available)
                     | ("update-skill", Assignment::UpdateAvailable)
                     | (
+                        "adopt-skill" | "replace-skill" | "delete-local-skill",
+                        Assignment::Local
+                    )
+                    | (
                         "remove-skill",
                         Assignment::Assigned | Assignment::UpdateAvailable
                     )
             ),
             "技能状态已变化或存在本地副本，未覆盖"
         );
+        let local = status == Assignment::Local;
+        if local {
+            ensure!(
+                !base.is_symlink() && !root.join(folder(agent)?).is_symlink(),
+                "不能接管链接指向的技能目录"
+            );
+            ensure!(target.is_symlink() || target.is_dir(), "本地技能目录不存在");
+        }
+        let remove = matches!(kind, "remove-skill" | "delete-local-skill");
         let files = &self.skills[id];
         fs::create_dir_all(&base)?;
         let staging = tempfile::tempdir_in(&base)?;
         let mut remaining = MAX_BYTES;
-        if kind != "remove-skill" {
+        if !remove {
             ensure!(
                 files.contains_key("SKILL.md") && files.len() <= MAX_ENTRIES,
                 "技能不完整或文件过多"
@@ -301,26 +307,39 @@ impl Source {
             }
         }
         let next = Receipt {
-            linked: kind != "remove-skill" && crate::Preferences::load(root)?.link_skills,
+            linked: !remove && crate::Preferences::load(root)?.link_skills,
             origin: self.skill_origin(),
             revision: revision(files),
             files: fingerprint(staging.path())?,
         };
+        if kind == "adopt-skill" {
+            ensure!(!target.is_symlink(), "不能直接接管外部链接，请使用替换");
+            let current = fingerprint(&target)?;
+            ensure!(target.join("SKILL.md").is_file(), "本地技能缺少 SKILL.md");
+            let mut adopted = next;
+            adopted.linked = false;
+            if current != adopted.files {
+                // Preserve the local contents and offer the source version as an explicit update.
+                adopted.revision = revision(&current);
+                adopted.files = current;
+            }
+            write(&receipt, &serde_json::to_vec(&adopted)?)?;
+            return Ok(format!("已接管 {}", target.display()));
+        }
         let mut backup = None;
         if status != Assignment::Available {
-            let backups = state.join("skill-backups").join(agent);
-            fs::create_dir_all(&backups)?;
-            let saved = tempfile::tempdir_in(backups)?.keep().join(id);
-            fs::rename(&target, &saved)?;
+            let saved = backup_skill(root, agent, id, &target)?;
             backup = Some(saved);
         }
         let result = (|| -> Result<()> {
-            if let Some(saved) = &backup {
+            if !local && let Some(saved) = &backup {
                 let prior: Receipt = serde_json::from_slice(&read(&receipt)?)?;
                 ensure!(prior.matches(root, saved)?, "技能已被修改");
             }
-            if kind == "remove-skill" {
-                fs::remove_file(&receipt)?;
+            if remove {
+                if !local || receipt.try_exists()? {
+                    fs::remove_file(&receipt)?;
+                }
             } else {
                 ensure!(!target.is_symlink() && !target.try_exists()?, "目标已存在");
                 next.place(root, staging.path(), &target)?;
@@ -353,5 +372,61 @@ impl Source {
         }
         result?;
         Ok(format!("已安装 {}", target.display()))
+    }
+}
+
+fn skill_lock(root: &Path) -> Result<fs::File> {
+    let state = root.join(".pica");
+    fs::create_dir_all(&state)?;
+    let lock = fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(state.join("skills.lock"))?;
+    lock.try_lock().context("另一个 Pica 正在修改技能")?;
+    Ok(lock)
+}
+
+fn backup_skill(root: &Path, agent: &str, id: &str, target: &Path) -> Result<PathBuf> {
+    let backups = root.join(".pica").join("skill-backups").join(agent);
+    fs::create_dir_all(&backups)?;
+    let saved = tempfile::tempdir_in(backups)?.keep().join(id);
+    fs::rename(target, &saved)?;
+    Ok(saved)
+}
+
+impl crate::Store {
+    pub fn archive_local_skill(&self, root: &Path, agent: &str, id: &str) -> Result<String> {
+        valid(id)?;
+        let _lock = skill_lock(root)?;
+        ensure!(
+            !self
+                .sources
+                .values()
+                .chain(self.library.values())
+                .any(|s| s.skills.contains_key(id)),
+            "技能来源已变化，请刷新"
+        );
+        let dir = folder(agent)?;
+        let base = root.join(dir).join("skills");
+        let target = base.join(id);
+        ensure!(
+            !root.join(dir).is_symlink() && !base.is_symlink() && target.join("SKILL.md").is_file(),
+            "本地技能目录已变化"
+        );
+        let saved = backup_skill(root, agent, id, &target)?;
+        let receipt = receipt_path(root, dir, id);
+        if let Err(err) = fs::remove_file(receipt)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            ensure!(
+                !target.is_symlink() && !target.try_exists()?,
+                "原技能保存在 {}",
+                saved.display()
+            );
+            fs::rename(&saved, &target)?;
+            return Err(err.into());
+        }
+        Ok(format!("{agent} / {id}，原版本保存在 {}", saved.display()))
     }
 }

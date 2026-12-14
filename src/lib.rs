@@ -83,8 +83,10 @@ pub struct Store {
     #[serde(default)]
     pub favorites: std::collections::BTreeSet<(String, String)>,
 }
-#[derive(Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Source {
+    #[serde(default)]
+    pub auto_resources: bool,
     #[serde(default)]
     pub discovered: bool,
     #[serde(default)]
@@ -185,33 +187,59 @@ impl Store {
         Ok(format!("已移除 {name}，已写入 Agent 的配置不变"))
     }
     pub fn refresh_source(&mut self, name: &str) -> Result<String> {
+        self.refresh_source_lang(name, false)
+    }
+    pub fn refresh_source_lang(&mut self, name: &str, english: bool) -> Result<String> {
         let source = self.sources.get_mut(name).context("来源不存在")?;
         if source.kind == "magpie" {
-            return source.refresh();
+            return source.refresh_lang(english);
         }
         source.refresh_catalog(name)?;
-        Ok(format!("{name}：已获取 {} 个模型", source.models.len()))
+        if english {
+            Ok(format!("{name}: fetched {} models", source.models.len()))
+        } else {
+            Ok(format!("{name}：已获取 {} 个模型", source.models.len()))
+        }
     }
     pub fn sync(&mut self) -> Result<String> {
+        self.sync_lang(false)
+    }
+    pub fn sync_lang(&mut self, english: bool) -> Result<String> {
         let mut results = vec![];
         let mut succeeded = false;
         for (name, source) in &mut self.sources {
             if source.can_sync() {
                 let result = if source.discovered && source.kind != "magpie" {
-                    source.refresh_catalog(name).map(|()| source.sync_report())
+                    source
+                        .refresh_catalog(name)
+                        .map(|()| source.sync_report(english))
                 } else {
-                    source.refresh()
+                    source.refresh_lang(english)
                 };
                 match result {
                     Ok(message) => {
                         succeeded = true;
-                        results.push(format!("{name}：{message}"))
+                        results.push(if english {
+                            format!("{name}: {message}")
+                        } else {
+                            format!("{name}：{message}")
+                        })
+                    }
+                    Err(err) if english => {
+                        results.push(format!("{name}: sync failed, cache retained: {err}"))
                     }
                     Err(err) => results.push(format!("{name} 同步失败，保留缓存：{err:#}")),
                 }
             }
         }
-        ensure!(!results.is_empty(), "尚未启用来源同步");
+        ensure!(
+            !results.is_empty(),
+            if english {
+                "No sources enabled for sync"
+            } else {
+                "尚未启用来源同步"
+            }
+        );
         ensure!(succeeded, "{}", results.join("\n"));
         Ok(results.join("\n"))
     }
@@ -260,10 +288,16 @@ impl Source {
         Ok(())
     }
     pub fn new(page: plugins::Page, address: &str, key: String, model: &str) -> Result<Self> {
+        let mut source = Self::local(page, address, key, model)?;
+        if source.discovered {
+            source.discover(page.title)?;
+        }
+        Ok(source)
+    }
+    fn local(page: plugins::Page, address: &str, key: String, model: &str) -> Result<Self> {
         let mut source = Self::credentials(page, address, key)?;
         if page.form.fields.contains(&plugins::Field::Model) {
             if model.trim().is_empty() {
-                source.discover(page.title)?;
                 source.discovered = true;
             } else {
                 let mut id = model.trim();
@@ -331,14 +365,27 @@ impl Source {
         self.discover_api(title)
     }
     pub fn refresh(&mut self) -> Result<String> {
+        self.refresh_lang(false)
+    }
+    fn refresh_lang(&mut self, english: bool) -> Result<String> {
         let client = Self::resource_client(90)?;
         if self.kind != "magpie" {
             ensure!(self.sync_enabled(), "请先探测并启用资源同步");
             self.refresh_resources(&client)?;
-            return Ok(self.sync_report());
+            return Ok(self.sync_report(english));
         }
+        let (catalog, labels) = self.magpie_catalog(&client)?;
+        self.refresh_resources(&client)?;
+        self.models = catalog;
+        self.labels = labels;
+        Ok(self.sync_report(english))
+    }
+    fn magpie_catalog(
+        &self,
+        client: &Client,
+    ) -> Result<(BTreeMap<String, String>, BTreeMap<String, String>)> {
         let (models, _) = self
-            .resource(&client, "models", "")?
+            .resource(client, "models", "")?
             .context("模型列表为空")?;
         let mut catalog = BTreeMap::new();
         let mut labels = BTreeMap::new();
@@ -357,12 +404,18 @@ impl Source {
                     .to_owned(),
             );
         }
-        self.refresh_resources(&client)?;
-        self.models = catalog;
-        self.labels = labels;
-        Ok(self.sync_report())
+        Ok((catalog, labels))
     }
-    fn sync_report(&self) -> String {
+    fn sync_report(&self, english: bool) -> String {
+        if english {
+            return format!(
+                "Synced {} models, {} skills, {} MCP servers, {} prompts",
+                self.models.len(),
+                self.skills.len(),
+                self.mcp.len(),
+                self.prompts.len()
+            );
+        }
         format!(
             "已同步 {} 个模型、{} 个技能、{} 个 MCP、{} 组提示词",
             self.models.len(),

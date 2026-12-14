@@ -138,7 +138,11 @@ pub fn mark(id: &str, bytes: &[u8]) -> AnyElement {
         "baidu",
         "ppio",
         "openai",
-        "anthropic"
+        "anthropic",
+        "codex",
+        "claude-color",
+        "gemini-color",
+        "opencode"
     ) {
         let logo = image(ImageSrc::svg_markup(svg)).w_6().h_6();
         if svg.contains("currentColor") {
@@ -218,4 +222,15 @@ pub fn checkbox(
         .on_change(move |value: &bool| change(*value))
         .child(text(label))
         .into_element()
+}
+
+pub fn agent_icon(id: &str) -> AnyElement {
+    mark(
+        match id {
+            "claude" | "claude-desktop" => "claude-color",
+            "gemini" => "gemini-color",
+            other => other,
+        },
+        &[],
+    )
 }
