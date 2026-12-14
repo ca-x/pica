@@ -99,11 +99,17 @@ Run `pica` in a terminal. Press `l` to switch between English and Chinese. This 
 Press `/` to search for several keywords. Use `Ctrl+U` to clear, `Ctrl+W` to delete the previous word and `Ctrl+N/P` to move through results. Press Enter to keep the filter.
 
 - On Models, Skills and Agents, use `Space` to toggle one row, `A` to mark all filtered rows and `I` to invert the filtered selection. Other marks persist. On Models, `f` stars the selection or clears its stars if all are starred.
-- On Models or Skills, press `@`, search for an agent, press Enter to review and `y` to confirm. This applies the highlighted model or the marked skills, falling back to the highlighted skill. Esc restores the original search position.
+- On Models or Skills, press `@`, search for an agent, press Enter to review and `y` to confirm. This applies the highlighted model or the pending additions in single-agent mode, falling back to the highlighted skill. Resolve pending removals before quick apply. Esc restores the original search position.
 
 ![Terminal model browser and keyboard shortcuts](docs/screenshots/tui.en.png)
 
-Press `n` to add a provider in the terminal. Type its number or search by name, then press Enter. Use `s` to sync and `f` to favorite a model. Tab `2` shows detected agent directories and configuration files. Press `i` for paths or `e` to edit. On tab `4`, `[x]` means installed for the current agent. The right column lists agents with that skill. Press `a` to switch targets, Enter to install, update or copy a local skill, and `i` for full details. Use Space to mark catalog skills (`+`) and agents, then `b` to review, `y` to confirm or `x` to clear. Without marked agents, Pica uses the current target.
+Press `n` to add a provider in the terminal. Type its number or search by name, then press Enter. Use `s` to sync and `f` to favorite a model. Tab `2` shows detected agent directories and configuration files. Press `i` for paths or `e` to edit.
+
+### Assign skills in the terminal
+
+- **One agent.** Press `4` for Skills, then `a` to choose an agent. Search with `/`, type `pi` and press Enter. The header shows the installed count. Space toggles a checkbox, `+` marks an addition and `-` marks a removal. Press `x` to reset this agent’s changes. Each agent keeps its own draft for this session.
+- **Review changes.** Press `b` to preview additions, removals and the target directory. Confirm with `y` or return with `n`. Pica backs up and removes only unmodified copies it manages. Local edits and manual installs are preserved.
+- **Multiple agents.** Press `m` on Skills, mark skills, press `b` to choose agents, then `b` to review and `y` to apply. Both steps support search, Space, `A` to select filtered rows and `I` to invert them. Only missing skills are installed. The preview identifies the source of each local copy. Shared folders are written once. Press `m` to leave this mode.
 
 To connect to Magpie with commands, replace the example URL with your server address and enter your key at the prompt. `remote` is the name you give this source.
 

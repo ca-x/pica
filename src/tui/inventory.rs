@@ -1,12 +1,17 @@
-use super::*;
+use super::{App, Row};
+use anyhow::Result;
+use pica::{Assignment, agents};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct Inventory {
+    pub installed_count: usize,
     pub agents: Vec<Row>,
     pub local: BTreeMap<String, Vec<&'static str>>,
     owners: BTreeMap<String, Vec<&'static str>>,
     pub skills: Vec<Row>,
+    pub available: std::collections::BTreeSet<(String, String)>,
     pub checked: std::collections::BTreeSet<(String, String)>,
 }
 
@@ -44,6 +49,9 @@ impl App<'_> {
             if agent.skills && (detected || agent.id == self.agent) {
                 match pica::local(self.root, agent.id) {
                     Ok(names) => {
+                        if agent.id == self.agent {
+                            inventory.installed_count = names.len();
+                        }
                         detail.push_str(&format!(
                             " · {} {}",
                             self.tr("技能", "Skills"),
@@ -72,9 +80,13 @@ impl App<'_> {
         let mut rows = vec![];
         let mut local = self.inventory.owners.clone();
         self.inventory.checked.clear();
+        self.inventory.available.clear();
         for (name, source) in self.store.sources.iter().chain(&self.store.library) {
             for id in source.skills.keys() {
                 let state = source.assignment(self.root, self.agent, "skill", id);
+                if matches!(state, Ok(Assignment::Available)) {
+                    self.inventory.available.insert((name.clone(), id.clone()));
+                }
                 let mut assigned = Vec::new();
                 for &owner in self.inventory.owners.get(id).into_iter().flatten() {
                     let status = if owner == self.agent {
@@ -102,13 +114,21 @@ impl App<'_> {
                     Ok(Assignment::Available) => self.tr("未安装", "Available"),
                     Err(_) => self.tr("不可用", "Unavailable"),
                 };
-                let mut detail = status.to_string();
+                let mut detail = if self.selection.multi() {
+                    self.tr("已安装目标", "Installed on").to_owned()
+                } else {
+                    status.to_string()
+                };
                 if !assigned.is_empty() {
-                    detail.push_str(&format!(" · {}", assigned.join(", ")));
+                    detail.push_str(" · ");
+                    detail.push_str(&assigned.join(", "));
+                } else if self.selection.multi() {
+                    detail = self.tr("未安装", "Available").to_owned();
                 }
                 let description = pica::online::description(source, id);
                 if !description.is_empty() {
-                    detail.push_str(&format!(" · {description}"));
+                    detail.push_str(" · ");
+                    detail.push_str(&description);
                 }
                 rows.push((name.clone(), id.clone(), detail));
             }
@@ -118,7 +138,9 @@ impl App<'_> {
             if owners.is_empty() {
                 continue;
             }
-            let status = if owners.contains(&self.agent) {
+            let status = if self.selection.multi() {
+                self.tr("本地复制", "Copy local")
+            } else if owners.contains(&self.agent) {
                 self.inventory.checked.insert((String::new(), id.clone()));
                 self.tr("已安装", "Installed")
             } else {
@@ -130,12 +152,15 @@ impl App<'_> {
                 format!("{status} · {}", owners.join(", ")),
             ));
         }
-        rows.sort_by_key(|row| {
-            !self
-                .inventory
-                .checked
-                .contains(&(row.0.clone(), row.1.clone()))
-        });
+        if !self.selection.multi() {
+            rows.sort_by_key(|row| {
+                !self
+                    .inventory
+                    .checked
+                    .contains(&(row.0.clone(), row.1.clone()))
+            });
+        }
         self.inventory.skills = rows;
+        self.reconcile_draft();
     }
 }
