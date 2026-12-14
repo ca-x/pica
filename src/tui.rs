@@ -12,6 +12,10 @@ use std::{path::Path, process::Command, time::Duration};
 
 const PAGES: [&str; 6] = ["model", "agent", "provider", "skill", "mcp", "prompt"];
 
+fn too_small(area: Rect) -> bool {
+    area.width < 40 || area.height < 10
+}
+
 impl App<'_> {
     fn hint(&self) -> &'static str {
         match PAGES[self.page] {
@@ -44,7 +48,7 @@ impl App<'_> {
     }
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
-        if area.width < 40 || area.height < 10 {
+        if too_small(area) {
             frame.render_widget(
                 Paragraph::new(self.tr("请放大终端 · q 退出", "Resize terminal · q Quit")),
                 area,
@@ -285,10 +289,15 @@ impl App<'_> {
                 "Space 选择  A 全选  I 反选  x 清空\nb 预览应用  Esc 返回选技能",
                 "Space Mark  A All  I Invert  x Clear\nb Review  Esc Back to skills",
             )
+        } else if compact && kind == "model" {
+            self.tr(
+                "Enter 配置 @ 快速应用 a 目标\nSpace 勾选 f 收藏 F 只看收藏",
+                "Enter Apply @ Quick apply a Agent\nSpace Mark f Star F Starred",
+            )
         } else if compact && kind == "skill" {
             self.tr(
-                "a 目标 m 多目标 Space 勾选\nA 全选 I 反选 b 应用 x 撤销",
-                "a Agent m Multi Space Toggle\nA All I Invert b Apply x Reset",
+                "a 目标 m 多目标 Space 勾选\nA 全选 I 反选 b 预览 x 撤销 i 详情",
+                "a Agent m Multi Space Toggle\nA All I Invert b Review x Reset i Info",
             )
         } else {
             self.hint()
@@ -351,7 +360,8 @@ impl App<'_> {
             self.scroll = self.scroll.min(max_scroll);
             let mut block = Block::bordered().title_bottom(bottom).cyan();
             if max_scroll > 0 {
-                block = block.title(self.tr(" ↑↓ 滚动 ", " ↑↓ Scroll "));
+                block = block
+                    .title(self.tr(" ↑↓ 滚动 · PgUp/PgDn 翻页 ", " ↑↓ Scroll · PgUp/PgDn Page "));
             }
             frame.render_widget(ratatui::widgets::Clear, popup);
             frame.render_widget(body.block(block).scroll((self.scroll, 0)), popup);
@@ -384,7 +394,8 @@ impl App<'_> {
             },
         ));
         loop {
-            let rows = terminal.draw(|frame| self.draw(frame))?.area.height;
+            let area = terminal.draw(|frame| self.draw(frame))?.area;
+            let rows = area.height;
             let height = rows.saturating_sub(if rows < 16 { 8 } else { 10 }).max(1);
             if let Some(worker) = self.worker.as_ref() {
                 if worker.is_finished() {
@@ -441,6 +452,13 @@ impl App<'_> {
                 break;
             }
 
+            // Do not dispatch edits or confirmations while their controls are hidden.
+            if too_small(area) {
+                if key.code == Char('q') {
+                    break;
+                }
+                continue;
+            }
             if !self.typing
                 && self.message.is_empty()
                 && self.pending.is_none()
@@ -541,6 +559,33 @@ fn keyboard_search_cancel_confirm_and_resize() -> Result<()> {
     Ok(())
 }
 #[test]
+fn all_tabs_keep_navigation_visible_at_small_sizes() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    for english in [true, false] {
+        let mut app = App::new(temp.path(), english)?;
+        for width in [40, 71, 72, 120] {
+            let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(width, 10))?;
+            for page in 0..PAGES.len() {
+                app.switch(page);
+                terminal.draw(|frame| app.draw(frame))?;
+                let footer = terminal
+                    .backend()
+                    .buffer()
+                    .content()
+                    .rchunks(width.into())
+                    .next()
+                    .expect("footer row")
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>();
+                assert!(footer.contains('q'), "page {page} width {width}: {footer}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn compact_navigation_and_dialog_focus() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(temp.path(), true)?;
@@ -573,6 +618,10 @@ fn compact_navigation_and_dialog_focus() -> Result<()> {
     app.key(Esc, 2)?;
     app.key(Char('?'), 2)?;
     terminal.draw(|frame| app.draw(frame))?;
+    app.key(PageDown, 2)?;
+    assert!(app.help && app.scroll == 2);
+    app.key(PageUp, 2)?;
+    assert!(app.help && app.scroll == 0);
     app.key(End, 2)?;
     assert!(app.help && app.scroll > 0);
     app.key(Esc, 2)?;
@@ -963,9 +1012,12 @@ impl<'home> App<'home> {
         if self.help || !self.message.is_empty() {
             let limit = self.max_scroll;
             let offset = self.scroll.min(limit);
+            let step = u16::try_from(height).unwrap_or(u16::MAX);
             match key {
                 Up | Char('k') => self.scroll = offset.saturating_sub(1),
                 Down | Char('j') => self.scroll = offset.saturating_add(1).min(limit),
+                PageUp => self.scroll = offset.saturating_sub(step),
+                PageDown => self.scroll = offset.saturating_add(step).min(limit),
                 Home => self.scroll = 0,
                 End => self.scroll = limit,
                 _ => {
@@ -977,7 +1029,10 @@ impl<'home> App<'home> {
                     }
                 }
             }
-            if matches!(key, Up | Down | Char('j' | 'k') | Home | End) {
+            if matches!(
+                key,
+                Up | Down | Char('j' | 'k') | PageUp | PageDown | Home | End
+            ) {
                 return Ok(true);
             }
         }
@@ -1187,13 +1242,21 @@ fn local_skills_follow_target_without_providers() -> Result<()> {
     let root = home.path();
     let dir = root.join(".codex/skills/review");
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("SKILL.md"), "local")?;
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "\u{feff}---\r\ndescription: >-\r\n  Audit\r\n  dependencies\r\n---\r\n",
+    )?;
     std::fs::write(root.join(".codex/config.toml"), "model = 'my-model'")?;
     let mut app = App::new(root, true)?;
     app.key(Char('4'), 10)?;
     let key = (String::new(), "review".to_string());
     assert!(app.inventory.checked.contains(&key));
     assert!(app.selected()?.2.contains("codex"));
+    app.query = "dependencies".to_owned();
+    app.filter();
+    assert!(app.selected()?.2.contains("Audit dependencies"));
+    app.query.clear();
+    app.filter();
     assert!(app.key(Char('d'), 10).is_err());
     app.key(Char('a'), 10)?;
     assert!(app.selected()?.2.contains("my-model"));

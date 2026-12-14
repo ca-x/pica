@@ -242,6 +242,19 @@ fn all_batch(skills: BTreeSet<Key>) -> SkillBatch {
     }
 }
 
+fn with_description(info: nsh_core::element::View, detail: &str) -> nsh_core::element::View {
+    if detail.is_empty() {
+        return info;
+    }
+    info.tooltip(lb::tooltip().child(text(detail.to_owned())))
+        .child(
+            text(detail.to_owned())
+                .text_sm()
+                .number_of_lines(2)
+                .text_color(|| theme().muted_foreground),
+        )
+}
+
 fn controls(session: Session, keys: BTreeSet<Key>) -> AnyElement {
     let batch = all_batch(keys.clone());
     let remove = batch.clone();
@@ -472,7 +485,7 @@ pub fn page(session: Session) -> AnyElement {
                 .min_w(px(220.))
                 .max_w(px(520.))
                 .flex_1()
-                .child(search_box(t!("resource.filter"), query)),
+                .child(search_box(t!("skills.searchAgent"), query)),
         )
         .child(picker(t!("skills.agent"), filter, move || {
             session.config_revision.get();
@@ -517,7 +530,7 @@ pub fn page(session: Session) -> AnyElement {
     let body = dynamic(move || {
         session.config_revision.get();
         let store = session.data.get();
-        let search = query.get().to_lowercase();
+        let search = query.get().trim().to_lowercase();
         let target = filter.get();
         let order = sort.get();
         let picking = selecting.get();
@@ -639,19 +652,17 @@ pub fn page(session: Session) -> AnyElement {
                 row = row.child(nsh_icon::icon(Lucide::FileText).size(px(18.)));
             }
             let info = view().flex_1().child(text(id.clone()).truncate());
-            let subtitle = if order != 0 || detail.is_empty() {
-                format!("{name}  {detail}")
-            } else {
-                detail
-            };
-            row = row.child(
+            let info = if order != 0 {
                 info.child(
-                    text(subtitle)
+                    text(name.clone())
                         .text_sm()
                         .truncate()
                         .text_color(|| theme().muted_foreground),
-                ),
-            );
+                )
+            } else {
+                info
+            };
+            row = row.child(with_description(info, &detail));
             let mut full = !visible.is_empty();
             let mut icons = view().flex_row().items_center();
             let mut updates = vec![];
@@ -785,34 +796,10 @@ pub fn page(session: Session) -> AnyElement {
             );
         }
         let mut pane = view().flex_1().gap_2().child(scroll().flex_1().child(list));
-        if total > 20 {
-            let mut nav = toolbar().child(text(t!(
-                "resource.range",
-                first = start + 1,
-                last = (start + 20).min(total),
-                total = total
-            )));
-            if start > 0 {
-                nav = nav.child(icon_action(
-                    Lucide::ChevronLeft,
-                    t!("resource.previous"),
-                    lb::ButtonVariant::Outline,
-                    move || offset.set(start - 20),
-                ));
-            }
-            if start + 20 < total {
-                nav = nav.child(icon_action(
-                    Lucide::ChevronRight,
-                    t!("resource.next"),
-                    lb::ButtonVariant::Outline,
-                    move || offset.set(start + 20),
-                ));
-            }
-            pane = pane.child(nav);
-        }
+        pane = with_pagination(pane, offset, start, total, 20);
         if picking {
             pane = pane.child(dynamic(move || {
-                let picked = marked.get();
+                let picked: BTreeSet<_> = keys.intersection(&marked.get()).cloned().collect();
                 let mut bar = toolbar()
                     .child(selection(
                         keys.clone(),
@@ -829,12 +816,7 @@ pub fn page(session: Session) -> AnyElement {
                         move || marked.set(Default::default()),
                     ));
                 }
-                bar.child(icon_action(
-                    Lucide::Check,
-                    t!("skills.done"),
-                    lb::ButtonVariant::Outline,
-                    toggle,
-                ))
+                bar
             }));
         }
         pane.into_element()

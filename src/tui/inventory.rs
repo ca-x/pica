@@ -146,11 +146,18 @@ impl App<'_> {
             } else {
                 self.tr("未安装", "Available")
             };
-            rows.push((
-                String::new(),
-                id.clone(),
-                format!("{status} · {}", owners.join(", ")),
-            ));
+            let owner = if owners.contains(&self.agent) {
+                self.agent
+            } else {
+                owners[0]
+            };
+            let description = pica::online::local_description(self.root, owner, id);
+            let mut detail = format!("{status} · {}", owners.join(", "));
+            if !description.is_empty() {
+                detail.push_str(" · ");
+                detail.push_str(&description);
+            }
+            rows.push((String::new(), id.clone(), detail));
         }
         if !self.selection.multi() {
             rows.sort_by_key(|row| {

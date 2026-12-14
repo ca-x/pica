@@ -304,7 +304,7 @@ fn sources(session: Session, pages: Signal<Vec<Page>>) -> AnyElement {
     scroll()
         .flex_1()
         .child(dynamic(move || {
-            let mut list = view().gap_3();
+            let mut list = view().gap_3().max_w(px(1040.));
             let selected = editing.get();
             if !selected.is_empty() {
                 let snapshot = session.data.get_untracked();
@@ -746,10 +746,7 @@ pub fn App() -> impl IntoElement {
                                 }
                                 return scroll().flex_1().child(form).into_element();
                             }
-                            scroll()
-                                .flex_1()
-                                .child(library(session, section))
-                                .into_element()
+                            library(session, section)
                         })),
                 )
         })
@@ -774,9 +771,14 @@ fn browse() -> Result<(), String> {
                 .models
                 .insert(format!("demo-{index:04}"), "example".into());
         }
-        source
-            .skills
-            .insert("review".into(), [("SKILL.md".into(), "aGk=".into())].into());
+        source.skills.insert(
+            "review".into(),
+            [(
+                "SKILL.md".into(),
+                "LS0tCmRlc2NyaXB0aW9uOiBSZXZpZXcgUnVzdCBjaGFuZ2VzCi0tLQo=".into(),
+            )]
+            .into(),
+        );
         store.sources.insert("test".into(), source);
         Ok(String::new())
     })
@@ -876,7 +878,14 @@ fn browse() -> Result<(), String> {
     app.press("已安装技能 · 0")?;
     app.wait_for("Codex 的技能")?;
     app.press("可安装 · 1")?;
-    app.press("启用")?;
+    app.wait_for("Review Rust changes")?;
+    app.press("选择")?;
+    app.press("全部")?;
+    app.press("安装")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
+    app.press("结束选择")?;
+    assert!(!temp.path().join(".codex/skills/review").exists());
+    app.press("安装")?;
     app.answer_dialog(nsh_testing::DialogAnswer::Press(
         "分配 1 个技能给 1 个 Agent".into(),
     ))?;
@@ -1044,7 +1053,11 @@ fn browse() -> Result<(), String> {
     let batch = ["local-a", "local-b"].map(|id| temp.path().join(".claude/skills").join(id));
     for dir in &batch {
         std::fs::create_dir_all(dir).unwrap();
-        std::fs::write(dir.join("SKILL.md"), "local").unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\ndescription: Inspect changes\n---\n",
+        )
+        .unwrap();
     }
     app.press("Agent 配置")?;
     app.press("Claude Code")?;
@@ -1054,6 +1067,13 @@ fn browse() -> Result<(), String> {
     app.press("选择")?;
     app.wait_for("已选 0 个")?;
     app.press("全部")?;
+    app.wait_for("已选 2 个")?;
+    app.type_text("搜索技能名称、用途或提供商", "Inspect")?;
+    app.wait_for("local-a")?;
+    app.clear("搜索技能名称、用途或提供商")?;
+    app.type_text("搜索技能名称、用途或提供商", "local-b")?;
+    app.wait_for("已选 1 个")?;
+    app.clear("搜索技能名称、用途或提供商")?;
     app.wait_for("已选 2 个")?;
     app.press("备份并移除本地技能")?;
     app.answer_dialog(nsh_testing::DialogAnswer::Press(

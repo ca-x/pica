@@ -145,23 +145,52 @@ fn archive(input: impl Read) -> Result<BTreeMap<String, Files>> {
     Ok(results)
 }
 
+// Only the YAML header is needed, even for skills with large examples.
+const HEADER_BYTES: usize = 24 * 1024;
+
 fn metadata(encoded: &str, key: &str) -> String {
-    let parsed = || -> Option<String> {
-        let bytes = STANDARD
-            .decode(encoded.get(..encoded.len().min(32768))?)
+    encoded
+        .get(..encoded.len().min(HEADER_BYTES / 3 * 4))
+        .and_then(|prefix| STANDARD.decode(prefix).ok())
+        .and_then(|bytes| header_field(&bytes, key))
+        .unwrap_or_default()
+}
+
+fn header_field(bytes: &[u8], key: &str) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes).replace("\r\n", "\n");
+    let front = text
+        .trim_start_matches('\u{feff}')
+        .strip_prefix("---\n")?
+        .split_once("\n---")?
+        .0;
+    let doc: serde_yaml::Value = serde_yaml::from_str(front).ok()?;
+    Some(
+        doc[key]
+            .as_str()?
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+/// Read an installed skill's description, leaving unreadable or missing metadata blank.
+pub fn local_description(root: &Path, agent: &str, id: &str) -> String {
+    let read = || -> Option<String> {
+        valid(id).ok()?;
+        let dir = crate::agents::get(agent).ok()?.skill_dir().ok()?;
+        let path = root.join(dir).join("skills").join(id).join("SKILL.md");
+        if !path.is_file() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .ok()?
+            .take(HEADER_BYTES as u64)
+            .read_to_end(&mut bytes)
             .ok()?;
-        let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
-        let front = text.strip_prefix("---\n")?.split_once("\n---")?.0;
-        let doc: serde_yaml::Value = serde_yaml::from_str(front).ok()?;
-        Some(
-            doc[key]
-                .as_str()?
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" "),
-        )
+        header_field(&bytes, "description")
     };
-    parsed().unwrap_or_default()
+    read().unwrap_or_default()
 }
 
 pub fn description(source: &Source, id: &str) -> String {

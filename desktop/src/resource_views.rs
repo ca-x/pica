@@ -152,7 +152,7 @@ pub(crate) fn library(session: Session, kind: &'static str) -> AnyElement {
     let rows = dynamic(move || {
         let data = session.data.get();
         let agent = session.agent.get();
-        let filter = query.get().to_lowercase();
+        let filter = query.get().trim().to_lowercase();
         let mut items = vec![];
         for (name, source) in &data.sources {
             let ids: Vec<_> = match kind {
@@ -170,14 +170,6 @@ pub(crate) fn library(session: Session, kind: &'static str) -> AnyElement {
         let total = items.len();
         let start = offset.get().min(total.saturating_sub(1) / 20 * 20);
         let mut list = view().gap_2();
-        if total > 20 {
-            list = list.child(text(t!(
-                "resource.range",
-                total = total,
-                first = (start + 1).min(total),
-                last = (start + 20).min(total)
-            )));
-        }
         if total == 0 {
             list = list.child(text(t!("resource.none")))
         }
@@ -220,25 +212,10 @@ pub(crate) fn library(session: Session, kind: &'static str) -> AnyElement {
                 session.preview(name, kind, id)
             })));
         }
-        if start > 0 {
-            list = list.child(icon_action(
-                Lucide::ChevronLeft,
-                t!("resource.previous"),
-                lb::ButtonVariant::Outline,
-                move || offset.set(start.saturating_sub(20)),
-            ))
-        }
-        if start + 20 < total {
-            list = list.child(icon_action(
-                Lucide::ChevronRight,
-                t!("resource.next"),
-                lb::ButtonVariant::Outline,
-                move || offset.set(start + 20),
-            ))
-        }
-        list
+        let pane = view().flex_1().gap_2().child(scroll().flex_1().child(list));
+        with_pagination(pane, offset, start, total, 20)
     });
-    let pane = view().gap_3().child(
+    let pane = view().flex_1().max_w(px(1040.)).gap_3().child(
         toolbar()
             .child(agents)
             .child(text(t!("resource.trust")).text_sm()),

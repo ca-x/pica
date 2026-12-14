@@ -61,6 +61,44 @@ pub fn toolbar() -> nsh_core::element::View {
     view().flex_row().flex_wrap().items_center().gap_2()
 }
 
+pub fn with_pagination(
+    pane: nsh_core::element::View,
+    offset: Signal<usize>,
+    start: usize,
+    total: usize,
+    size: usize,
+) -> nsh_core::element::View {
+    if total <= size {
+        return pane;
+    }
+    let mut nav = toolbar().child(
+        text(t!(
+            "resource.range",
+            total = total,
+            first = start + 1,
+            last = (start + size).min(total)
+        ))
+        .text_sm(),
+    );
+    if start > 0 {
+        nav = nav.child(icon_action(
+            Lucide::ChevronLeft,
+            t!("resource.previous"),
+            lb::ButtonVariant::Outline,
+            move || offset.set(start.saturating_sub(size)),
+        ))
+    }
+    if start + size < total {
+        nav = nav.child(icon_action(
+            Lucide::ChevronRight,
+            t!("resource.next"),
+            lb::ButtonVariant::Outline,
+            move || offset.set(start + size),
+        ))
+    }
+    pane.child(nav)
+}
+
 pub fn picker(
     label: String,
     selected: Signal<String>,
@@ -312,6 +350,16 @@ pub fn choices(
         group = group.child(lb::toggle_group_item().value(id).child(text));
     }
     group.into_element()
+}
+
+pub fn primary_icon_action(glyph: Icon, label: String, run: impl Fn() + 'static) -> AnyElement {
+    lb::button()
+        .variant(lb::ButtonVariant::Default)
+        .accessibility_label(label.clone())
+        .on_press(move |_: &_| run())
+        .child(nsh_icon::icon(glyph).size(px(16.)))
+        .child(label)
+        .into_element()
 }
 
 /// An icon-only action button with a tooltip and an accessible name.

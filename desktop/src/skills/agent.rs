@@ -14,6 +14,7 @@ pub fn agent_page(session: Session) -> AnyElement {
     );
     view()
         .flex_1()
+        .max_w(px(1040.))
         .gap_3()
         .child(
             toolbar().child(back).child(agent_icon(id)).child(
@@ -141,8 +142,22 @@ pub fn agent_page(session: Session) -> AnyElement {
             let rows: Vec<_> = rows
                 .into_iter()
                 .map(|(skill, name, status)| {
-                    let key = format!("{skill} {}", name.unwrap_or_default()).to_lowercase();
-                    (key, skill.to_owned(), name.map(str::to_owned), status)
+                    let detail = if status == Assignment::Local {
+                        online::local_description(&root, id, skill)
+                    } else {
+                        name.and_then(|origin| store.source(origin))
+                            .map(|source| online::description(source, skill))
+                            .unwrap_or_default()
+                    };
+                    let key =
+                        format!("{skill} {} {detail}", name.unwrap_or_default()).to_lowercase();
+                    (
+                        key,
+                        skill.to_owned(),
+                        name.map(str::to_owned),
+                        status,
+                        detail,
+                    )
                 })
                 .collect();
             let offset = signal(0usize);
@@ -156,9 +171,10 @@ pub fn agent_page(session: Session) -> AnyElement {
                     .iter()
                     .filter(|(key, ..)| key.contains(&search))
                     .collect();
-                let start = offset.get();
+                let start = offset.get().min(matches.len().saturating_sub(1) / 30 * 30);
                 let mut list = view().gap_2();
-                for (_, skill, name, status) in matches.iter().copied().skip(start).take(30) {
+                for (_, skill, name, status, detail) in matches.iter().copied().skip(start).take(30)
+                {
                     let status = *status;
                     let origin = name.as_deref().unwrap_or_default();
                     let label = match status {
@@ -188,16 +204,16 @@ pub fn agent_page(session: Session) -> AnyElement {
                                 }),
                         );
                     }
-                    row = row.child(
-                        view()
-                            .flex_1()
-                            .child(text(skill.to_owned()).truncate())
-                            .child(
-                                text(format!("{label}  {origin}"))
-                                    .text_sm()
-                                    .text_color(|| theme().muted_foreground),
-                            ),
-                    );
+                    let info = view()
+                        .flex_1()
+                        .child(text(skill.to_owned()).truncate())
+                        .child(
+                            text(format!("{label}  {origin}").trim().to_owned())
+                                .text_sm()
+                                .truncate()
+                                .text_color(|| theme().muted_foreground),
+                        );
+                    row = row.child(with_description(info, detail));
                     if !selecting.get() {
                         let button = |kind| {
                             skill_action_icon(session, key.0.clone(), id, key.1.clone(), kind)
@@ -205,8 +221,8 @@ pub fn agent_page(session: Session) -> AnyElement {
                         match status {
                             Assignment::Available => {
                                 row = row.child(icon_action(
-                                    Lucide::Check,
-                                    t!("skills.enable"),
+                                    Lucide::Download,
+                                    t!("skills.install"),
                                     lb::ButtonVariant::Outline,
                                     move || {
                                         confirm(
@@ -249,44 +265,28 @@ pub fn agent_page(session: Session) -> AnyElement {
                     };
                     list = list.child(text(message));
                 }
-                let mut pages = toolbar();
-                if start > 0 {
-                    pages = pages.child(icon_action(
-                        Lucide::ChevronLeft,
-                        t!("resource.previous"),
-                        lb::ButtonVariant::Outline,
-                        move || offset.set(start.saturating_sub(30)),
-                    ));
-                }
-                if start + 30 < matches.len() {
-                    pages = pages.child(icon_action(
-                        Lucide::ChevronRight,
-                        t!("resource.next"),
-                        lb::ButtonVariant::Outline,
-                        move || offset.set(start + 30),
-                    ));
-                }
-                let mut pane = view().flex_1().child(scroll().flex_1().child(list));
+                let mut pane = view().flex_1().gap_2().child(scroll().flex_1().child(list));
                 if selecting.get() {
-                    let picked = marked.get();
+                    let marked_keys = marked.get();
                     let selectable: BTreeSet<Key> = matches
                         .iter()
                         .copied()
-                        .map(|(_, skill, name, _)| {
+                        .map(|(_, skill, name, _, _)| {
                             (name.clone().unwrap_or_default(), skill.clone())
                         })
                         .collect();
+                    let picked: BTreeSet<_> =
+                        selectable.intersection(&marked_keys).cloned().collect();
                     let mut bar = toolbar()
-                        .child(selection(selectable.clone(), marked, t!("skills.all")))
+                        .child(selection(selectable, marked, t!("skills.all")))
                         .child(text(t!("skills.count", count = picked.len())))
                         .child(view().flex_1());
                     if !picked.is_empty() {
                         if available.get() {
                             let skills = picked.clone();
-                            bar = bar.child(icon_action(
-                                Lucide::Check,
-                                t!("skills.enable"),
-                                lb::ButtonVariant::Outline,
+                            bar = bar.child(primary_icon_action(
+                                Lucide::Download,
+                                t!("skills.install"),
                                 move || {
                                     confirm(
                                         session,
@@ -302,7 +302,7 @@ pub fn agent_page(session: Session) -> AnyElement {
                             let assigned: BTreeSet<Key> = matches
                                 .iter()
                                 .copied()
-                                .filter(|(_, skill, name, status)| {
+                                .filter(|(_, skill, name, status, _)| {
                                     matches!(
                                         status,
                                         Assignment::Assigned | Assignment::UpdateAvailable
@@ -311,21 +311,21 @@ pub fn agent_page(session: Session) -> AnyElement {
                                         skill.clone(),
                                     ))
                                 })
-                                .map(|(_, skill, name, _)| {
+                                .map(|(_, skill, name, _, _)| {
                                     (name.clone().unwrap_or_default(), skill.clone())
                                 })
                                 .collect();
                             let local: BTreeSet<String> = matches
                                 .iter()
                                 .copied()
-                                .filter(|(_, skill, name, status)| {
+                                .filter(|(_, skill, name, status, _)| {
                                     *status == Assignment::Local
                                         && picked.contains(&(
                                             name.clone().unwrap_or_default(),
                                             skill.clone(),
                                         ))
                                 })
-                                .map(|(_, skill, _, _)| skill.clone())
+                                .map(|(_, skill, _, _, _)| skill.clone())
                                 .collect();
                             if !assigned.is_empty() {
                                 let skills = assigned.clone();
@@ -362,18 +362,9 @@ pub fn agent_page(session: Session) -> AnyElement {
                             move || marked.set(Default::default()),
                         ));
                     }
-                    bar = bar.child(icon_action(
-                        Lucide::Check,
-                        t!("skills.done"),
-                        lb::ButtonVariant::Outline,
-                        move || {
-                            selecting.set(false);
-                            marked.set(Default::default());
-                        },
-                    ));
                     pane = pane.child(bar);
                 }
-                pane.child(pages)
+                with_pagination(pane, offset, start, matches.len(), 30)
             });
             view()
                 .flex_1()
