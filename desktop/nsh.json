@@ -1,7 +1,7 @@
 {
   "name": "Pica",
   "id": "org.czyt.pica",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "icon": "pica.png",
   "updater": { "github": "ca-x/pica" },
   "build": 4,

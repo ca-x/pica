@@ -1,3 +1,5 @@
+mod inventory;
+mod provider;
 use anyhow::{Context, Result, ensure};
 use crossterm::event::{self, Event, KeyCode::*, KeyEventKind, KeyModifiers};
 use pica::{Assignment, SkillBatch, Store, agents, search};
@@ -13,8 +15,8 @@ impl App<'_> {
     fn hint(&self) -> &'static str {
         match PAGES[self.page] {
             "agent" => self.tr(
-                "Enter 设为目标    e 编辑配置    Space 勾选批量目标    b 分配",
-                "Enter Target    e Edit config    Space Mark agent    b Assign batch",
+                "● 当前  Enter 设为目标  i 详情  e 编辑  Space 多选  b 分配",
+                "● Current  Enter Target  i Info  e Edit  Space Mark  b Assign",
             ),
             "provider" => self.tr(
                 "n 添加提供商    s 刷新    d 移除    Enter 地址",
@@ -25,8 +27,8 @@ impl App<'_> {
                 "Enter Configure    a Agent    f Favorite    F Favorites only    s Sync",
             ),
             "skill" => self.tr(
-                "Space 勾选    2 选 Agent    b 批量分配    Enter 安装或更新    d 移除",
-                "Space Mark    2 Agents    b Assign batch    Enter Install/update    d Remove",
+                "[x] 已安装  a 目标  i 详情  Enter 安装/复制/更新  d 移除  Space +多选  b 分配",
+                "[x] Installed  a Agent  i Info  Enter Install/copy/update  d Remove  Space +Mark  b Assign",
             ),
             "mcp" => self.tr(
                 "Enter 分配    d 移除    a 选择 Agent",
@@ -140,8 +142,10 @@ impl App<'_> {
             let key = (name.clone(), id.clone());
             let mark = match kind {
                 "model" if self.store.favorites.contains(&key) => " ★ ",
-                "skill" if self.batch.skills.contains(&key) => "[x]",
+                "skill" if self.inventory.checked.contains(&key) => "[x]",
+
                 "agent" if self.batch.targets.contains(id) => "[x]",
+                "agent" if !agents::get(id).is_ok_and(|agent| agent.skills) => "   ",
                 "skill" | "agent" => "[ ]",
                 _ => "   ",
             };
@@ -152,7 +156,10 @@ impl App<'_> {
                 Style::default()
             };
             let (source_width, detail_width) = match kind {
-                "agent" | "provider" => (0, 42),
+                "agent" => (0, 55),
+                "skill" if compact => (0, 49),
+                "skill" => (19, 40),
+                "provider" => (0, 42),
                 "prompt" => (32, 0),
                 "model" if compact => (33, 0),
                 _ => (20, 27),
@@ -163,7 +170,7 @@ impl App<'_> {
                 Constraint::Percentage(detail_width),
             ])
             .areas(row);
-            let meta = if active && matches!(kind, "skill" | "mcp") {
+            let meta = if active && kind == "mcp" {
                 match self
                     .store
                     .source(name)
@@ -179,17 +186,28 @@ impl App<'_> {
             } else {
                 detail
             };
-            let pointer = if active { "›" } else { " " };
+            let pointer = if kind == "skill" && self.batch.skills.contains(&key) {
+                "+"
+            } else if kind == "agent" && id == self.agent {
+                "●"
+            } else if active {
+                "›"
+            } else {
+                " "
+            };
             frame.render_widget(
                 Paragraph::new(format!("{pointer}{mark}  {id}")).style(style),
                 item,
             );
             frame.render_widget(
-                Paragraph::new(if kind == "provider" { "" } else { name }).style(if active {
-                    style
+                Paragraph::new(if kind == "provider" {
+                    ""
+                } else if kind == "skill" && name.is_empty() {
+                    self.tr("本地", "Local")
                 } else {
-                    style.cyan()
-                }),
+                    name
+                })
+                .style(if active { style } else { style.cyan() }),
                 provider,
             );
             frame.render_widget(Paragraph::new(meta).style(style), extra);
@@ -201,6 +219,11 @@ impl App<'_> {
                         " 没有匹配项 · Esc 清空搜索",
                         " No results · Esc Clear search",
                     )
+                } else if kind == "skill" {
+                    self.tr(
+                        " 暂无技能 · a 切换 Agent · r 重载",
+                        " No skills · a Agent · r Reload",
+                    )
                 } else if self.store.sources.is_empty() {
                     self.tr(" n 添加提供商", " n Add provider")
                 } else {
@@ -211,6 +234,11 @@ impl App<'_> {
         }
         let actions = if self.typing {
             self.tr("Enter 保留筛选   Esc 清空", "Enter Keep filter   Esc Clear")
+        } else if compact && kind == "skill" {
+            self.tr(
+                "[x] 已安装 a 目标 i 详情 Enter 操作\nSpace 多选 b 分配 d 移除",
+                "[x] Installed a Agent i Info Enter Act\nSpace Mark b Assign d Remove",
+            )
         } else {
             self.hint()
         };
@@ -234,11 +262,19 @@ impl App<'_> {
             )
         };
         frame.render_widget(Paragraph::new(shortcuts).bold(), footer);
+        if let Some(form) = &self.form {
+            form.draw(self, frame);
+        }
         if self.help || !self.message.is_empty() || self.worker.is_some() {
             let message = if self.help {
                 format!("{}\n\n{}\n\n{}",self.hint(),self.tr("1–6 切换页面 · j/k 上下 · PgUp/PgDn 翻页 · Home/End 首尾\n/ 输入关键词，Enter 保留筛选，Esc 清空 · r 重载 · n 添加提供商","1–6 Tabs · j/k Move · PgUp/PgDn Page · Home/End Jump\n/ Search · Enter Keep filter · Esc Clear · r Reload · n Add provider"),self.tr("在技能和 Agent 页按空格多选，b 核对并分配，x 清空。\n未勾选 Agent 时使用当前目标。","Space marks skills and agents. Press b to review, x to clear.\nWithout marked agents, the current target is used."))
             } else if self.worker.is_some() {
-                self.tr("同步中…", "Syncing…").into()
+                if self.form.is_some() {
+                    self.tr("连接并保存中…", "Connecting and saving…")
+                } else {
+                    self.tr("同步中…", "Syncing…")
+                }
+                .into()
             } else {
                 self.message.clone()
             };
@@ -270,15 +306,9 @@ impl App<'_> {
             frame.render_widget(body.block(block).scroll((self.scroll, 0)), popup);
         }
     }
-    fn external(&self, add: bool) -> Result<()> {
+    fn edit_agent(&self) -> Result<()> {
         let mut command = Command::new(std::env::current_exe()?);
-        if add {
-            let name = super::ask(self.tr("名称", "Name"))?;
-            let kind = super::ask("magpie / openai / chat / anthropic / gemini")?;
-            command.args(["add", "--kind", &kind, "--", &name]);
-        } else {
-            command.args(["edit", &self.selected()?.1]);
-        }
+        command.args(["edit", &self.selected()?.1]);
         ensure!(
             command.status()?.success(),
             self.tr("操作未完成", "Operation failed")
@@ -299,6 +329,9 @@ impl App<'_> {
                         .map_err(|_| anyhow::anyhow!("Sync interrupted"))?;
                     self.message = match result {
                         Ok(message) => {
+                            if self.form.take().is_some() {
+                                self.switch(2);
+                            }
                             self.reload()?;
                             message
                         }
@@ -318,15 +351,17 @@ impl App<'_> {
             if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == Char('c') {
                 break;
             }
-            let add = key.code == Char('n');
+
             if !self.typing
                 && self.message.is_empty()
                 && self.pending.is_none()
                 && !self.help
-                && (add || self.page == 1 && key.code == Char('e'))
+                && self.form.is_none()
+                && self.page == 1
+                && key.code == Char('e')
             {
                 ratatui::try_restore()?;
-                let result = self.external(add);
+                let result = self.edit_agent();
                 crossterm::terminal::enable_raw_mode()?;
                 crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen)?;
                 terminal.clear()?;
@@ -442,6 +477,7 @@ enum Pending {
     Files(Vec<agents::Change>),
     Skill(&'static str),
     Remove,
+    Copy(&'static str, String),
     Batch(SkillBatch),
 }
 
@@ -463,6 +499,9 @@ struct App<'home> {
     max_scroll: u16,
     pending: Option<Pending>,
     help: bool,
+    form: Option<provider::Form>,
+    inventory: inventory::Inventory,
+    return_page: usize,
     worker: Option<std::thread::JoinHandle<Result<String>>>,
 }
 
@@ -487,6 +526,9 @@ impl<'home> App<'home> {
             max_scroll: 0,
             pending: None,
             help: false,
+            form: None,
+            inventory: Default::default(),
+            return_page: 0,
             worker: None,
         };
         app.reload()?;
@@ -499,13 +541,32 @@ impl<'home> App<'home> {
         if self.english { en } else { zh }
     }
     fn reload(&mut self) -> Result<()> {
+        let previous = self.rows.get(self.index).cloned();
         self.store = Store::load(self.root)?;
         self.models = search::index(&self.store);
+        self.scan()?;
+        if self.page == 3 {
+            self.scan_skills();
+        }
         self.filter();
+        if let Some((name, id, _)) = previous
+            && let Some(pos) = self
+                .rows
+                .iter()
+                .position(|row| row.0 == name && row.1 == id)
+        {
+            self.index = pos;
+        }
         Ok(())
     }
     fn switch(&mut self, page: usize) {
+        if self.page != 1 {
+            self.return_page = self.page;
+        }
         self.page = page % PAGES.len();
+        if self.page == 3 {
+            self.scan_skills();
+        }
         self.query.clear();
         self.index = 0;
         self.filter();
@@ -531,21 +592,20 @@ impl<'home> App<'home> {
                     }
                 }
             }
-            "agent" => {
-                for plugin in agents::all().unwrap_or_default() {
-                    if matches(&format!("{} {}", plugin.title, plugin.id)) {
-                        self.rows
-                            .push((String::new(), plugin.id.into(), plugin.title.into()));
-                    }
-                }
+            "agent" | "skill" => {
+                let rows = if self.page == 1 {
+                    &self.inventory.agents
+                } else {
+                    &self.inventory.skills
+                };
+                self.rows.extend(
+                    rows.iter()
+                        .filter(|(name, id, detail)| matches(&format!("{name} {id} {detail}")))
+                        .cloned(),
+                );
             }
             kind => {
-                for (name, source) in self
-                    .store
-                    .sources
-                    .iter()
-                    .chain(self.store.library.iter().filter(|_| kind == "skill"))
-                {
+                for (name, source) in self.store.sources.iter() {
                     if kind == "provider" {
                         if matches(name) {
                             self.rows.push((
@@ -557,7 +617,6 @@ impl<'home> App<'home> {
                         continue;
                     }
                     let names: Box<dyn Iterator<Item = &String> + '_> = match kind {
-                        "skill" => Box::new(source.skills.keys()),
                         "mcp" => Box::new(source.mcp.keys()),
                         _ => Box::new(source.prompts.keys()),
                     };
@@ -580,7 +639,36 @@ impl<'home> App<'home> {
         let mut kind = PAGES[self.page];
         if kind == "agent" {
             self.agent = agents::get(&id)?.id;
-            self.switch(0);
+            self.scan()?;
+            self.switch(self.return_page);
+            return Ok(());
+        }
+        if kind == "skill" && source.is_empty() {
+            ensure!(!remove, self.tr("保留本地副本", "Local copy protected"));
+            let owners = &self.inventory.local[&id];
+            if owners.contains(&self.agent) {
+                self.message = format!(
+                    "{id} · {}\n{}",
+                    owners.join(", "),
+                    self.root
+                        .join(agents::get(self.agent)?.skill_dir()?)
+                        .join("skills")
+                        .join(&id)
+                        .display()
+                );
+            } else {
+                ensure!(
+                    agents::get(self.agent)?.skills,
+                    self.tr("不支持技能", "Skills not supported")
+                );
+                self.message = format!(
+                    "{} {id} · {} → {}",
+                    self.tr("复制", "Copy"),
+                    owners[0],
+                    self.agent
+                );
+                self.pending = Some(Pending::Copy(owners[0], id));
+            }
             return Ok(());
         }
         let provider = self.store.source(&source).context("Missing source")?;
@@ -631,6 +719,7 @@ impl<'home> App<'home> {
     fn confirm(&mut self, action: Pending) -> Result<()> {
         let done = self.tr("已保存", "Saved");
         self.message = match action {
+            Pending::Copy(from, id) => pica::copy_skill(self.root, from, self.agent, &id)?,
             Pending::Batch(batch) => {
                 let report = batch.install(self.root, &self.store, self.english)?;
                 self.batch = SkillBatch::default();
@@ -651,11 +740,10 @@ impl<'home> App<'home> {
             Pending::Remove => {
                 let (name, _, _) = self.selected()?;
                 Store::change(self.root, |store| store.remove(&name))?;
-                self.reload()?;
                 done.into()
             }
         };
-        Ok(())
+        self.reload()
     }
     fn key(&mut self, key: event::KeyCode, height: usize) -> Result<bool> {
         if self.help || !self.message.is_empty() {
@@ -690,6 +778,10 @@ impl<'home> App<'home> {
             }
             return Ok(true);
         }
+        if self.form.is_some() {
+            self.provider_key(key)?;
+            return Ok(true);
+        }
         if self.typing {
             match key {
                 Char(ch) => self.query.push(ch),
@@ -714,6 +806,7 @@ impl<'home> App<'home> {
         let last = self.rows.len().saturating_sub(1);
         let kind = PAGES[self.page];
         match key {
+            Char('n') => self.form = Some(provider::Form::new()?),
             Char('q') => return Ok(false),
             Char('?') => self.help = true,
             Char('/') => self.typing = true,
@@ -724,6 +817,19 @@ impl<'home> App<'home> {
             Char('1'..='6') => {
                 if let Char(digit) = key {
                     self.switch(digit as usize - '1' as usize);
+                }
+            }
+            Char('i') => {
+                let (name, id, detail) = self.selected()?;
+                self.message = format!("{id}\n{name}\n{detail}");
+                if kind == "agent" {
+                    let agent = agents::get(&id)?;
+                    for i in 0..agent.files.len() {
+                        let path = agent.path(self.root, i)?;
+                        let mark = if path.is_file() { "[x]" } else { "[ ]" };
+                        self.message
+                            .push_str(&format!("\n{mark} {}", path.display()));
+                    }
                 }
             }
             Char('a') => self.switch(1),
@@ -764,6 +870,13 @@ impl<'home> App<'home> {
                     if !self.batch.targets.remove(&id) {
                         self.batch.targets.insert(id);
                     }
+                } else if name.is_empty() {
+                    self.message = self
+                        .tr(
+                            "本地技能请按 Enter 查看或复制",
+                            "Press Enter to inspect or copy a local skill",
+                        )
+                        .into();
                 } else if !self.batch.skills.remove(&(name.clone(), id.clone())) {
                     self.batch.skills.insert((name, id));
                 }
@@ -806,4 +919,66 @@ impl<'home> App<'home> {
         }
         Ok(true)
     }
+}
+
+#[test]
+fn local_skills_follow_target_without_providers() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path();
+    let dir = root.join(".codex/skills/review");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("SKILL.md"), "local")?;
+    std::fs::write(root.join(".codex/config.toml"), "model = 'my-model'")?;
+    let mut app = App::new(root, true)?;
+    app.key(Char('4'), 10)?;
+    let key = (String::new(), "review".to_string());
+    assert!(app.inventory.checked.contains(&key));
+    assert!(app.selected()?.2.contains("codex"));
+    assert!(app.key(Char('d'), 10).is_err());
+    app.key(Char('a'), 10)?;
+    assert!(app.selected()?.2.contains("my-model"));
+    app.key(Down, 10)?;
+    app.key(Enter, 10)?;
+    assert_eq!((app.page, app.agent), (3, "claude"));
+    assert!(!app.inventory.checked.contains(&key));
+    for code in [Enter, Esc, Enter, Char('y')] {
+        app.key(code, 10)?;
+    }
+    assert!(app.inventory.checked.contains(&key));
+    assert_eq!(pica::local(root, "claude")?, ["review"]);
+    Ok(())
+}
+
+#[test]
+fn provider_picker_masks_input_and_keeps_focus() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(temp.path(), true)?;
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(40, 10))?;
+    for code in [
+        Char('n'),
+        Char('1'),
+        Char('2'),
+        Enter,
+        Char('q'),
+        Enter,
+        Enter,
+        Char('e'),
+        Char('n'),
+        Char('3'),
+    ] {
+        assert!(app.key(code, 2)?);
+    }
+    terminal.draw(|frame| app.draw(frame))?;
+    let screen = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(screen.contains("•••") && !screen.contains("en3"));
+    app.key(Esc, 2)?;
+    assert!(app.form.is_none() && app.store.sources.is_empty());
+    assert!(!temp.path().join(".pica/state.json").exists());
+    Ok(())
 }

@@ -81,7 +81,7 @@ Run `pica` in a terminal. Use `1` through `6` or `Tab` to switch tabs, `â†‘` `â†
 
 ![Terminal model browser and keyboard shortcuts](docs/screenshots/tui.en.png)
 
-Press `n` to add a provider, `s` to sync or `f` to favorite a model. On tab `2`, select an agent or press `e` to edit its configuration. To assign a batch, use Space to mark skills on tab `4` and agents on tab `2`. Press `b` to review, `y` to confirm or `x` to clear. Without marked agents, Pica uses the current target.
+Press `n` to add a provider in the terminal. Type its number or search by name, then press Enter. Use `s` to sync and `f` to favorite a model. Tab `2` shows detected agent directories and configuration files. Press `i` for paths or `e` to edit. On tab `4`, `[x]` means installed for the current agent. The right column lists agents with that skill. Press `a` to switch targets, Enter to install, update or copy a local skill, and `i` for full details. Use Space to mark catalog skills (`+`) and agents, then `b` to review, `y` to confirm or `x` to clear. Without marked agents, Pica uses the current target.
 
 To connect to Magpie with commands, replace the example URL with your server address and enter your key at the prompt. `remote` is the name you give this source.
 
