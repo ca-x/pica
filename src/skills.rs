@@ -1,4 +1,8 @@
-use crate::{Assignment, Source, apply::folder, read, valid, write};
+use crate::{
+    Assignment, Source,
+    apply::{LinkMode, folder},
+    read, valid, write,
+};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
@@ -88,9 +92,13 @@ impl SkillBatch {
             folders.insert(folder(agent)?, agent);
         }
         let link_requested = !remove && crate::Preferences::load(root)?.link_skills;
-        let link = link_requested && symlinks_available(root);
+        let mode = if link_requested && symlinks_available(root) {
+            LinkMode::Link
+        } else {
+            LinkMode::Copy
+        };
         let (mut installed, mut skipped) = (0, 0);
-        let mut failures = BTreeMap::<String, usize>::new();
+        let mut failures = BTreeMap::<String, (usize, String)>::new();
         for agent in folders.values() {
             for (name, id) in &self.skills {
                 let source = store.source(name).context("Missing source")?;
@@ -107,19 +115,29 @@ impl SkillBatch {
                             agent,
                             id,
                             if remove { "remove-skill" } else { "skill" },
-                            link,
+                            mode,
                         ) {
                             Ok(_) => installed += 1,
-                            Err(error) => *failures.entry(error.to_string()).or_default() += 1,
+                            Err(error) => {
+                                let entry = failures
+                                    .entry(error.to_string())
+                                    .or_insert_with(|| (0, format!("{agent}/{id}")));
+                                entry.0 += 1;
+                            }
                         }
                     }
                     Ok(_) => skipped += 1,
-                    Err(error) => *failures.entry(error.to_string()).or_default() += 1,
+                    Err(error) => {
+                        let entry = failures
+                            .entry(error.to_string())
+                            .or_insert_with(|| (0, format!("{agent}/{id}")));
+                        entry.0 += 1;
+                    }
                 }
             }
         }
-        let failed: usize = failures.values().sum();
-        let fallback = link_requested && !link;
+        let failed: usize = failures.values().map(|(count, _)| count).sum();
+        let fallback = link_requested && mode == LinkMode::Copy;
         let note = match (fallback, english) {
             (true, true) => " · Symbolic links unavailable, copied instead",
             (true, false) => " · 无法创建软链接，已复制",
@@ -140,11 +158,11 @@ impl SkillBatch {
             let mut details: Vec<_> = failures
                 .iter()
                 .take(3)
-                .map(|(error, count)| {
+                .map(|(error, (count, first))| {
                     if *count > 1 {
-                        format!("{error} (×{count})")
+                        format!("{first}: {error} (×{count})")
                     } else {
-                        error.clone()
+                        format!("{first}: {error}")
                     }
                 })
                 .collect();
@@ -303,7 +321,7 @@ impl Source {
         agent: &str,
         id: &str,
         kind: &str,
-        link: bool,
+        mode: LinkMode,
     ) -> Result<String> {
         valid(id)?;
         let base = root.join(folder(agent)?).join("skills");
@@ -361,7 +379,7 @@ impl Source {
             }
         }
         let next = Receipt {
-            linked: !remove && link,
+            linked: !remove && mode == LinkMode::Link,
             origin: self.skill_origin(),
             revision: revision(files),
             files: fingerprint(staging.path())?,

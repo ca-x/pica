@@ -13,6 +13,9 @@ use std::{
 
 const PINNED: [&str; 4] = ["codex", "claude", "gemini", "opencode"];
 
+/// How long a copy button shows the check mark before returning to the copy glyph.
+const COPIED_FEEDBACK_MS: u64 = 1200;
+
 type ModelPath = (String, String);
 
 #[derive(Clone, PartialEq)]
@@ -117,7 +120,9 @@ fn copy_row(session: Session, label: String, value: String, button: String) -> A
                     spawn(async move {
                         let _ = nsh_core::element::set_clipboard_text(value).await;
                     });
-                    set_timeout(Duration::from_millis(1200), move || copied.set(false));
+                    set_timeout(Duration::from_millis(COPIED_FEEDBACK_MS), move || {
+                        copied.set(false)
+                    });
                 },
             )
         }
@@ -800,6 +805,13 @@ fn model_list(
             );
     }
     let controls = toolbar()
+        .child(
+            view()
+                .min_w(px(220.))
+                .max_w(px(520.))
+                .flex_1()
+                .child(search_box(t!("models.search"), query)),
+        )
         .child(picker(t!("models.source"), provider, move || {
             compatible.get().iter().cloned().collect()
         }))
@@ -1125,7 +1137,6 @@ fn model_list(
         return page.child(add_source(session)).into_element();
     }
     page.child(controls)
-        .child(search_box(t!("models.search"), query))
         .child(
             text(move || {
                 t!(

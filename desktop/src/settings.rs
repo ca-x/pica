@@ -461,6 +461,7 @@ pub fn page(session: Session) -> AnyElement {
         .child(
             view()
                 .gap_6()
+                .max_w(px(760.))
                 .child(
                     section(t!("prefs.interface"))
                         .child(
@@ -547,6 +548,7 @@ pub fn about(session: Session, logo: ImageSrc) -> AnyElement {
         .child(
             view()
                 .gap_6()
+                .max_w(px(760.))
                 .child(
                     view()
                         .gap_3()

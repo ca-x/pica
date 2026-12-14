@@ -4,6 +4,9 @@ use nsh_core::prelude::*;
 use nsh_icon_lucide::{Icon, Lucide};
 use nsh_longbridge as lb;
 
+/// Widest a search field grows on wide windows.
+const SEARCH_WIDTH: f32 = 520.;
+
 pub fn nav_button(
     label: String,
     glyph: Icon,
@@ -94,6 +97,8 @@ pub fn code(draft: Signal<SharedString>, language: &'static str) -> AnyElement {
         .flex_1()
         .into_element()
 }
+/// Renders a bundled SVG/PNG icon by id, or a letter tile when none matches.
+/// Favicon bytes take precedence when provided.
 pub fn mark(id: &str, bytes: &[u8]) -> AnyElement {
     let id = id.strip_suffix("-chat").unwrap_or(id);
     let id = if id == "chat" { "openai" } else { id };
@@ -286,6 +291,7 @@ pub fn action(label: impl Into<String>, primary: bool, run: impl Fn() + 'static)
         .into_element()
 }
 
+/// A button in a single-choice group that exposes its selected state.
 pub fn choice(label: impl Into<String>, selected: bool, run: impl Fn() + 'static) -> AnyElement {
     let label = label.into();
     lb::button()
@@ -301,6 +307,7 @@ pub fn choice(label: impl Into<String>, selected: bool, run: impl Fn() + 'static
         .into_element()
 }
 
+/// An icon-only action button with a tooltip and an accessible name.
 pub fn icon_action(
     glyph: Icon,
     label: impl Into<String>,
@@ -318,6 +325,7 @@ pub fn icon_action(
         .into_element()
 }
 
+/// A popover trigger shown as a ghost icon button with a tooltip and accessible name.
 pub fn icon_trigger(glyph: Icon, label: String) -> impl IntoElement {
     lb::button()
         .variant(lb::ButtonVariant::Ghost)
@@ -333,9 +341,11 @@ pub fn field(label: String, draft: Signal<String>, masked: bool) -> AnyElement {
         .child(input(label, draft, masked))
         .into_element()
 }
+/// A labeled search field with a persistent search icon, capped on wide windows.
 pub fn search_box(label: String, draft: Signal<String>) -> AnyElement {
     view()
         .w_full()
+        .max_w(px(SEARCH_WIDTH))
         .flex_row()
         .items_center()
         .gap_2()
@@ -389,6 +399,7 @@ pub fn checkbox(
         .into_element()
 }
 
+/// The brand mark for an agent id, falling back to a generic agent glyph.
 pub fn agent_icon(id: &str) -> AnyElement {
     mark(
         match id {

@@ -97,6 +97,13 @@ pub fn copy_skill(root: &Path, from: &str, to: &str, id: &str) -> Result<String>
     fs::rename(staging.path(), &target)?;
     Ok(format!("已复制 {id} 到 {to}，不会上传或同步覆盖"))
 }
+/// Whether a skill install writes a private copy or a shared symbolic link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinkMode {
+    Copy,
+    Link,
+}
+
 impl Source {
     pub fn assignment(&self, root: &Path, agent: &str, kind: &str, id: &str) -> Result<Assignment> {
         valid(id)?;
@@ -126,10 +133,15 @@ impl Source {
                 | "replace-skill"
                 | "delete-local-skill"
         ) {
-            let link = matches!(kind, "skill" | "update-skill" | "replace-skill")
+            let mode = if matches!(kind, "skill" | "update-skill" | "replace-skill")
                 && crate::Preferences::load(root)?.link_skills
-                && crate::symlinks_available(root);
-            return self.manage_skill(root, agent, id, kind, link);
+                && crate::symlinks_available(root)
+            {
+                LinkMode::Link
+            } else {
+                LinkMode::Copy
+            };
+            return self.manage_skill(root, agent, id, kind, mode);
         }
         agents::save_all(&self.changes(root, agent, kind, id)?)
     }
@@ -140,9 +152,9 @@ impl Source {
         agent: &str,
         id: &str,
         kind: &str,
-        link: bool,
+        mode: LinkMode,
     ) -> Result<String> {
-        self.manage_skill(root, agent, id, kind, link)
+        self.manage_skill(root, agent, id, kind, mode)
     }
     pub fn changes(
         &self,

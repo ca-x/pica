@@ -219,6 +219,7 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
     let auto = signal(existing.is_none_or(|(_, source)| source.sync_enabled()));
     let mut form = view()
         .gap_3()
+        .max_w(px(640.))
         .child(if replace {
             toolbar()
                 .child(mark(page.id, &[]))
@@ -735,7 +736,7 @@ pub fn App() -> impl IntoElement {
                                             template.set(page.id)
                                         }
                                     });
-                                let mut form = view().gap_3().child(
+                                let mut form = view().gap_3().max_w(px(640.)).child(
                                     toolbar().child(mark(template.get(), &[])).child(select),
                                 );
                                 if let Some(page) =
@@ -785,6 +786,31 @@ fn browse() -> Result<(), String> {
     config_ui.viewport = nsh_core::Size::new(px(960.), px(720.));
     let mut app = nsh_testing::Headless::start(config_ui).map_err(|err| err.to_string())?;
     app.wait_for("模型与提供商")?;
+    let search = app
+        .screen()
+        .layout("label:搜索模型、别名或提供商")?
+        .ok_or("model search box missing from layout")?;
+    assert!(
+        search.bounds.size.height.0 <= 60.0,
+        "model search box stretched to {}px",
+        search.bounds.size.height.0
+    );
+    assert!(
+        search.bounds.size.width.0 <= 600.0,
+        "model search box spans {}px",
+        search.bounds.size.width.0
+    );
+    app.set_viewport(nsh_core::Size::new(px(1440.), px(900.)))?;
+    let wide = app
+        .screen()
+        .layout("label:搜索模型、别名或提供商")?
+        .ok_or("model search box missing on wide layout")?;
+    assert!(
+        wide.bounds.size.width.0 <= 600.0,
+        "model search box grows to {}px on wide windows",
+        wide.bounds.size.width.0
+    );
+    app.set_viewport(nsh_core::Size::new(px(960.), px(720.)))?;
     app.answer_dialogs_myself();
     app.press_window_close("main")?;
     assert_eq!(

@@ -150,6 +150,7 @@ pub(super) fn settings_form(session: Session, agent: agents::Agent, file: Rc<Dra
     view()
         .flex_1()
         .gap_3()
+        .max_w(px(860.))
         .child(text(agent.title))
         .child(scroll().flex_1().child(form))
         .child(dynamic(move || {

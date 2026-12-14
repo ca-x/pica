@@ -118,11 +118,16 @@ fn confirm_local_delete(session: Session, agent: &'static str, skills: BTreeSet<
                 let root = home()?;
                 let store = Store::load(&root)?;
                 let mut deleted = 0usize;
-                let mut failures = BTreeMap::<String, usize>::new();
+                let mut failures = BTreeMap::<String, (usize, String)>::new();
                 for id in &ids {
                     match store.archive_local_skill(&root, agent, id) {
                         Ok(_) => deleted += 1,
-                        Err(error) => *failures.entry(error.to_string()).or_default() += 1,
+                        Err(error) => {
+                            let entry = failures
+                                .entry(error.to_string())
+                                .or_insert_with(|| (0, id.clone()));
+                            entry.0 += 1;
+                        }
                     }
                 }
                 let report = if english {
@@ -136,11 +141,11 @@ fn confirm_local_delete(session: Session, agent: &'static str, skills: BTreeSet<
                     let mut details: Vec<_> = failures
                         .iter()
                         .take(3)
-                        .map(|(error, count)| {
+                        .map(|(error, (count, first))| {
                             if *count > 1 {
-                                format!("{error} (×{count})")
+                                format!("{first}: {error} (×{count})")
                             } else {
-                                error.clone()
+                                format!("{first}: {error}")
                             }
                         })
                         .collect();
@@ -460,7 +465,8 @@ pub fn page(session: Session) -> AnyElement {
     let tools = toolbar()
         .child(
             view()
-                .min_w(px(128.))
+                .min_w(px(220.))
+                .max_w(px(520.))
                 .flex_1()
                 .child(search_box(t!("resource.filter"), query)),
         )
