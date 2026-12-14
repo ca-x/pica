@@ -69,7 +69,7 @@ fn startup_row(session: Session) -> AnyElement {
             }
             Startup::Ready(enabled) => {
                 row = row.child(
-                    lb::checkbox()
+                    lb::switch()
                         .checked(move || enabled)
                         .accessibility_label(t!("prefs.launchToggle"))
                         .on_change(move |checked: &bool| session.refresh_startup(Some(*checked))),
@@ -495,16 +495,40 @@ pub fn page(session: Session) -> AnyElement {
                 .child(syncs)
                 .child(
                     section(t!("prefs.skills"))
-                        .child(preference(t!("skills.mode")).child(checkbox(
-                            t!("skills.link"),
-                            move || prefs.link_skills,
-                            move |enabled| {
-                                session.change(Preferences {
-                                    link_skills: enabled,
-                                    ..prefs
-                                })
-                            },
-                        )))
+                        .child(
+                            preference(t!("skills.mode")).child(
+                                lb::toggle_group()
+                                    .variant(lb::ToggleVariant::Outline)
+                                    .role(Some(AccessibilityRole::Radiogroup))
+                                    .accessibility_label(t!("skills.mode"))
+                                    .value(move || {
+                                        Some(vec![SharedString::from(if prefs.link_skills {
+                                            "link"
+                                        } else {
+                                            "copy"
+                                        })])
+                                    })
+                                    .on_change(move |value: &Vec<SharedString>| {
+                                        let link = value.iter().any(|item| item.as_ref() == "link");
+                                        if link != prefs.link_skills {
+                                            session.change(Preferences {
+                                                link_skills: link,
+                                                ..prefs
+                                            });
+                                        }
+                                    })
+                                    .child(
+                                        lb::toggle_group_item()
+                                            .value("copy")
+                                            .child(t!("skills.copy")),
+                                    )
+                                    .child(
+                                        lb::toggle_group_item()
+                                            .value("link")
+                                            .child(t!("skills.link")),
+                                    ),
+                            ),
+                        )
                         .child(dynamic(move || {
                             if !prefs.link_skills {
                                 return view().into_element();
