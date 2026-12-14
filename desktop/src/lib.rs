@@ -1,10 +1,13 @@
 mod catalog;
+mod resource_views;
 mod settings;
 mod skills;
+use resource_views::{library, local_skills, skill_action, skill_action_icon};
 mod ui;
 use anyhow::{Context, Result};
 use nsh_base::theme;
 use nsh_core::{
+    LiveRegion,
     desktop::WindowAttributes,
     element::{ImageSrc, desktop::*},
     prelude::*,
@@ -61,19 +64,31 @@ struct Session {
     draft: Signal<Option<Rc<catalog::Draft>>>,
     data: Signal<Rc<Store>>,
     status: Signal<String>,
+    status_error: Signal<bool>,
     busy: Signal<bool>,
     checking: Signal<bool>,
     section: Signal<&'static str>,
     agent: Signal<&'static str>,
 }
 impl Session {
+    fn note(self, message: impl Into<String>) {
+        self.status_error.set(false);
+        self.status.set(message.into());
+    }
+    fn fail(self, message: impl Into<String>) {
+        self.status_error.set(true);
+        self.status.set(message.into());
+    }
+    fn clear_status(self) {
+        self.note(String::new());
+    }
     fn navigate(self, section: &'static str) {
         if self.draft.get_untracked().is_some() {
-            self.status.set(t!("editor.pending"));
+            self.fail(t!("editor.pending"));
             return;
         }
         if !self.busy.get_untracked() {
-            self.status.set(String::new());
+            self.clear_status();
         }
         self.section.set(section);
         if section == "settings" {
@@ -104,7 +119,7 @@ impl Session {
             return;
         }
         self.busy.set(true);
-        self.status.set(t!("app.busy"));
+        self.note(t!("app.busy"));
         self.task(async move {
             let result = blocking(move || -> Result<_> {
                 let message = job()?;
@@ -114,11 +129,11 @@ impl Session {
             match result {
                 Ok(Ok((message, data))) => {
                     self.data.set(Rc::new(data));
-                    self.status.set(message);
+                    self.note(message);
                     done();
                 }
-                Ok(Err(err)) => self.status.set(format!("{err:#}")),
-                Err(err) => self.status.set(err.to_string()),
+                Ok(Err(err)) => self.fail(format!("{err:#}")),
+                Err(err) => self.fail(err.to_string()),
             }
             if matches!(self.section.get_untracked(), "skill" | "agent-skills") {
                 self.config_revision.update(|revision| *revision += 1);
@@ -154,15 +169,15 @@ impl Session {
                 Ok(Ok((data, true, outcome))) => {
                     self.data.set(Rc::new(data));
                     if !self.busy.get_untracked() {
-                        self.status.set(match outcome {
-                            Ok(()) => t!("source.ready"),
-                            Err(error) => format!("{} {error:#}", t!("source.failed")),
-                        });
+                        match outcome {
+                            Ok(()) => self.note(t!("source.ready")),
+                            Err(error) => self.fail(format!("{} {error:#}", t!("source.failed"))),
+                        }
                     }
                 }
                 Ok(Ok(_)) => {}
-                Ok(Err(error)) => self.status.set(format!("{error:#}")),
-                Err(error) => self.status.set(error.to_string()),
+                Ok(Err(error)) => self.fail(format!("{error:#}")),
+                Err(error) => self.fail(error.to_string()),
             }
         });
     }
@@ -378,309 +393,6 @@ fn sources(session: Session, pages: Signal<Vec<Page>>) -> AnyElement {
         .into_element()
 }
 
-fn skill_action_spec(kind: &'static str) -> (String, &'static str, Icon, lb::ButtonVariant) {
-    match kind {
-        "adopt-skill" => (
-            t!("resource.adopt"),
-            "resource.adoptHint",
-            Lucide::Link2,
-            lb::ButtonVariant::Outline,
-        ),
-        "replace-skill" => (
-            t!("resource.replace"),
-            "resource.replaceHint",
-            Lucide::RefreshCw,
-            lb::ButtonVariant::Outline,
-        ),
-        "archive-local" => (
-            t!("resource.deleteLocal"),
-            "skills.localDeleteHint",
-            Lucide::Trash,
-            lb::ButtonVariant::Destructive,
-        ),
-        "delete-local-skill" => (
-            t!("resource.deleteLocal"),
-            "resource.deleteHint",
-            Lucide::Trash,
-            lb::ButtonVariant::Destructive,
-        ),
-        "update-skill" => (
-            t!("resource.update"),
-            "resource.backup",
-            Lucide::RefreshCw,
-            lb::ButtonVariant::Outline,
-        ),
-        _ => (
-            t!("resource.removeSkill"),
-            "resource.backup",
-            Lucide::Unlink,
-            lb::ButtonVariant::Destructive,
-        ),
-    }
-}
-
-fn run_skill_action(
-    session: Session,
-    name: String,
-    agent: &'static str,
-    id: String,
-    kind: &'static str,
-    label: String,
-    hint: &'static str,
-) {
-    let folder = pica::agents::get(agent)
-        .and_then(|a| a.skill_dir())
-        .unwrap_or(agent);
-    let answer = nsh_base::alert_dialog()
-        .title(format!("{label} · {id}"))
-        .description(t!(
-            hint,
-            agent = format!("{agent} (~/{folder}/skills/{id})"),
-            source = name.clone()
-        ))
-        .action("confirm", label.clone())
-        .cancel("cancel", t!("editor.cancel"))
-        .close_on_escape(true)
-        .show();
-    session.task(async move {
-        if answer
-            .await
-            .is_ok_and(|reply| reply.action.as_deref() == Some("confirm"))
-        {
-            session.run(move || {
-                let root = home()?;
-                let store = Store::load(&root)?;
-                if kind == "archive-local" {
-                    return store.archive_local_skill(&root, agent, &id);
-                }
-                store
-                    .source(&name)
-                    .context("来源已移除")?
-                    .apply(&root, agent, kind, &id)
-            });
-        }
-    });
-}
-
-fn skill_action(
-    session: Session,
-    name: String,
-    agent: &'static str,
-    id: String,
-    kind: &'static str,
-) -> AnyElement {
-    let (label, hint, _, _) = skill_action_spec(kind);
-    let shown = label.clone();
-    action(label, false, move || {
-        run_skill_action(
-            session,
-            name.clone(),
-            agent,
-            id.clone(),
-            kind,
-            shown.clone(),
-            hint,
-        )
-    })
-}
-
-fn skill_action_icon(
-    session: Session,
-    name: String,
-    agent: &'static str,
-    id: String,
-    kind: &'static str,
-) -> AnyElement {
-    let (label, hint, glyph, variant) = skill_action_spec(kind);
-    let shown = label.clone();
-    icon_action(glyph, label, variant, move || {
-        run_skill_action(
-            session,
-            name.clone(),
-            agent,
-            id.clone(),
-            kind,
-            shown.clone(),
-            hint,
-        )
-    })
-}
-
-fn library(session: Session, kind: &'static str) -> AnyElement {
-    let query = signal(String::new());
-    let offset = signal(0usize);
-    effect(move || {
-        query.get();
-        offset.set(0)
-    });
-    let compatible = |plugin: &pica::agents::Agent| match kind {
-        "mcp" => !plugin.mcp.is_empty(),
-        _ => plugin.instructions().is_some(),
-    };
-    if !pica::agents::get(session.agent.get_untracked())
-        .as_ref()
-        .is_ok_and(compatible)
-    {
-        session.agent.set("codex")
-    }
-    let agents = catalog::choose_agent(session, kind);
-    let rows = dynamic(move || {
-        let data = session.data.get();
-        let agent = session.agent.get();
-        let filter = query.get().to_lowercase();
-        let mut items = vec![];
-        for (name, source) in &data.sources {
-            let ids: Vec<_> = match kind {
-                "model" => source.models.keys().collect(),
-                "mcp" => source.mcp.keys().collect(),
-                _ => source.prompts.keys().collect(),
-            };
-            for id in ids {
-                let label = format!("{name}   /   {id}");
-                if label.to_lowercase().contains(&filter) {
-                    items.push((name.clone(), id.clone(), label))
-                }
-            }
-        }
-        let total = items.len();
-        let start = offset.get().min(total.saturating_sub(1) / 20 * 20);
-        let mut list = view().gap_2();
-        if total > 20 {
-            list = list.child(text(t!(
-                "resource.range",
-                total = total,
-                first = (start + 1).min(total),
-                last = (start + 20).min(total)
-            )));
-        }
-        if total == 0 {
-            list = list.child(text(t!("resource.none")))
-        }
-        for (name, id, label) in items.into_iter().skip(start).take(20) {
-            if kind == "prompt" {
-                list = list.child(text(data.sources[&name].prompts[&id].clone()));
-            }
-            let title = t!("resource.preview", agent = agent);
-            let mut row = view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(text(label).flex_1());
-            if kind == "mcp" {
-                match home()
-                    .and_then(|root| data.sources[&name].assignment(&root, agent, kind, &id))
-                {
-                    Ok(pica::Assignment::Available) => (),
-                    Ok(pica::Assignment::Assigned | pica::Assignment::UpdateAvailable) => {
-                        row = row.child(text(t!("resource.assigned")).text_sm());
-                        list = list.child(row.child(action(
-                            t!("resource.detach"),
-                            false,
-                            move || session.preview(name.clone(), "remove-mcp", id.clone()),
-                        )));
-                        continue;
-                    }
-                    Ok(pica::Assignment::Local) => {
-                        list = list.child(row.child(text(t!("resource.protected")).text_sm()));
-                        continue;
-                    }
-                    Err(error) => {
-                        list = list.child(row.child(text(error.to_string()).text_sm()));
-                        continue;
-                    }
-                }
-            }
-            list = list.child(row.child(action(title, false, move || {
-                let (name, id) = (name.clone(), id.clone());
-                session.preview(name, kind, id)
-            })));
-        }
-        if start > 0 {
-            list = list.child(icon_action(
-                Lucide::ChevronLeft,
-                t!("resource.previous"),
-                lb::ButtonVariant::Outline,
-                move || offset.set(start.saturating_sub(20)),
-            ))
-        }
-        if start + 20 < total {
-            list = list.child(icon_action(
-                Lucide::ChevronRight,
-                t!("resource.next"),
-                lb::ButtonVariant::Outline,
-                move || offset.set(start + 20),
-            ))
-        }
-        list
-    });
-    let pane = view().gap_3().child(
-        toolbar()
-            .child(agents)
-            .child(text(t!("resource.trust")).text_sm()),
-    );
-    pane.child(search_box(t!("resource.filter"), query))
-        .child(rows)
-        .into_element()
-}
-
-fn local_skills(session: Session) -> AnyElement {
-    let origin = signal(String::new());
-    let selected = signal(String::new());
-    effect(move || {
-        origin.get();
-        selected.set(String::new())
-    });
-    view()
-        .gap_2()
-        .child(catalog::choose_agent(session, "skill"))
-        .child(dynamic(move || {
-            session.data.get();
-            let names = home()
-                .and_then(|root| pica::local(&root, session.agent.get()))
-                .unwrap_or_default();
-            text(t!(
-                "resource.local",
-                count = names.len(),
-                names = names.join(", ")
-            ))
-            .text_sm()
-        }))
-        .child(
-            toolbar()
-                .child(picker(t!("resource.from"), origin, move || {
-                    pica::agents::all()
-                        .unwrap_or_default()
-                        .iter()
-                        .filter(|plugin| plugin.skills && plugin.id != session.agent.get())
-                        .map(|plugin| plugin.id.into())
-                        .collect()
-                }))
-                .child(picker(t!("resource.skill"), selected, move || {
-                    let from = origin.get();
-                    if from.is_empty() {
-                        return Vec::new();
-                    }
-                    home()
-                        .and_then(|root| pica::local(&root, &from))
-                        .unwrap_or_default()
-                }))
-                .child(icon_action(
-                    Lucide::Copy,
-                    t!("resource.copy"),
-                    lb::ButtonVariant::Outline,
-                    move || {
-                        let (from, to, id) = (origin.get(), session.agent.get(), selected.get());
-                        if from.is_empty() || id.is_empty() || to == from {
-                            session.status.set(t!("resource.localHint"));
-                            return;
-                        }
-                        session.run(move || pica::copy_skill(&home()?, &from, to, &id));
-                    },
-                )),
-        )
-        .into_element()
-}
-
 fn show(main: &WindowRef) {
     main.show();
     main.restore();
@@ -721,6 +433,7 @@ pub fn App() -> impl IntoElement {
                 draft: signal(None),
                 data: signal(Rc::new(Store::default())),
                 status: signal(t!("app.loading")),
+                status_error: signal(false),
                 busy: signal(false),
                 checking: signal(false),
                 section: signal("sources"),
@@ -774,13 +487,13 @@ pub fn App() -> impl IntoElement {
                         if has_sources && session.section.get_untracked() == "sources" {
                             session.section.set("model")
                         };
-                        session.status.set(String::new());
+                        session.clear_status();
                         if session.prefs.get_untracked().sync_minutes != 0 {
                             session.sync()
                         }
                     }
-                    Ok(Err(err)) => session.status.set(err.to_string()),
-                    Err(err) => session.status.set(err.to_string()),
+                    Ok(Err(err)) => session.fail(err.to_string()),
+                    Err(err) => session.fail(err.to_string()),
                 }
             });
             let interval = computed(move || session.prefs.get().sync_minutes);
@@ -914,16 +627,55 @@ pub fn App() -> impl IntoElement {
                                     _ => "Magpie".into(),
                                 }
                             };
+                            let status = session.status.get();
+                            let failed = session.status_error.get();
+                            let mut status_view = view()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .min_w(px(96.))
+                                .flex_1()
+                                .overflow_hidden();
+                            if failed && !status.is_empty() {
+                                status_view = status_view.child(
+                                    nsh_icon::icon(Lucide::CircleAlert)
+                                        .size(px(14.))
+                                        .text_color(|| theme().destructive),
+                                );
+                            }
+                            status_view = status_view.child(
+                                text(status.clone())
+                                    .text_sm()
+                                    .truncate()
+                                    .text_color(move || {
+                                        if failed {
+                                            theme().destructive
+                                        } else {
+                                            theme().foreground
+                                        }
+                                    })
+                                    .accessibility_live_region(move || {
+                                        if failed {
+                                            LiveRegion::Assertive
+                                        } else {
+                                            LiveRegion::Polite
+                                        }
+                                    }),
+                            );
+                            if !status.is_empty() {
+                                status_view =
+                                    status_view.tooltip(lb::tooltip().child(text(status)));
+                            }
                             let header = view()
                                 .flex_row()
                                 .flex_wrap()
                                 .items_center()
                                 .gap_3()
                                 .child(heading(title))
-                                .child(
-                                    text(session.status.get()).text_sm().min_w(px(96.)).flex_1(),
-                                );
-                            if session.draft.get().is_none()
+                                .child(status_view);
+                            if session.busy.get() {
+                                header.child(lb::spinner().size(lb::Size::Sm))
+                            } else if session.draft.get().is_none()
                                 && session.section.get() != "about"
                                 && session.data.get().sources.values().any(Source::can_sync)
                             {

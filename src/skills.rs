@@ -11,6 +11,33 @@ use std::{
 const MAX_BYTES: u64 = 64 << 20;
 const MAX_ENTRIES: usize = 4096;
 
+/// Whether Pica can create directory symbolic links under `root`.
+///
+/// Unix always allows them. Windows needs Developer Mode or elevated rights,
+/// so probe with a temporary link in the user's directory and fall back to the
+/// system temp directory when it is not writable.
+pub fn symlinks_available(root: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        let _ = root;
+        true
+    }
+    #[cfg(windows)]
+    {
+        let Ok(dir) = tempfile::tempdir_in(root).or_else(|_| tempfile::tempdir()) else {
+            return false;
+        };
+        let target = dir.path().join("target");
+        let link = dir.path().join("link");
+        fs::create_dir(&target).is_ok() && std::os::windows::fs::symlink_dir(&target, &link).is_ok()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = root;
+        false
+    }
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub struct SkillBatch {
     pub targets: BTreeSet<String>,
@@ -60,8 +87,10 @@ impl SkillBatch {
         for agent in &self.targets {
             folders.insert(folder(agent)?, agent);
         }
+        let link_requested = !remove && crate::Preferences::load(root)?.link_skills;
+        let link = link_requested && symlinks_available(root);
         let (mut installed, mut skipped) = (0, 0);
-        let mut failures = vec![];
+        let mut failures = BTreeMap::<String, usize>::new();
         for agent in folders.values() {
             for (name, id) in &self.skills {
                 let source = store.source(name).context("Missing source")?;
@@ -73,34 +102,58 @@ impl SkillBatch {
                             status == Assignment::Available
                         } =>
                     {
-                        match source.apply(
+                        match source.apply_skill(
                             root,
                             agent,
-                            if remove { "remove-skill" } else { "skill" },
                             id,
+                            if remove { "remove-skill" } else { "skill" },
+                            link,
                         ) {
                             Ok(_) => installed += 1,
-                            Err(error) => failures.push(format!("{agent}/{id}: {error}")),
+                            Err(error) => *failures.entry(error.to_string()).or_default() += 1,
                         }
                     }
                     Ok(_) => skipped += 1,
-                    Err(error) => failures.push(format!("{agent}/{id}: {error}")),
+                    Err(error) => *failures.entry(error.to_string()).or_default() += 1,
                 }
             }
         }
-        let failed = failures.len();
+        let failed: usize = failures.values().sum();
+        let fallback = link_requested && !link;
+        let note = match (fallback, english) {
+            (true, true) => " · Symbolic links unavailable, copied instead",
+            (true, false) => " · 无法创建软链接，已复制",
+            _ => "",
+        };
         let report = if english {
             format!(
-                "{} {installed} · Kept {skipped} · Failed {failed}",
+                "{} {installed} · Kept {skipped} · Failed {failed}{note}",
                 if remove { "Removed" } else { "Installed" }
             )
         } else {
             format!(
-                "{} {installed} · 已保留 {skipped} · 失败 {failed}",
+                "{} {installed} · 已保留 {skipped} · 失败 {failed}{note}",
                 if remove { "已移除" } else { "已安装" }
             )
         };
-        ensure!(failures.is_empty(), "{report} · {}", failures.join("; "));
+        if failed > 0 {
+            let mut details: Vec<_> = failures
+                .iter()
+                .take(3)
+                .map(|(error, count)| {
+                    if *count > 1 {
+                        format!("{error} (×{count})")
+                    } else {
+                        error.clone()
+                    }
+                })
+                .collect();
+            let more = failures.len().saturating_sub(details.len());
+            if more > 0 {
+                details.push(format!("+{more}"));
+            }
+            ensure!(failures.is_empty(), "{report} · {}", details.join("; "));
+        }
         Ok(report)
     }
 }
@@ -250,6 +303,7 @@ impl Source {
         agent: &str,
         id: &str,
         kind: &str,
+        link: bool,
     ) -> Result<String> {
         valid(id)?;
         let base = root.join(folder(agent)?).join("skills");
@@ -307,7 +361,7 @@ impl Source {
             }
         }
         let next = Receipt {
-            linked: !remove && crate::Preferences::load(root)?.link_skills,
+            linked: !remove && link,
             origin: self.skill_origin(),
             revision: revision(files),
             files: fingerprint(staging.path())?,

@@ -6,7 +6,7 @@ mod resources;
 pub mod search;
 mod skills;
 pub use resources::Capabilities;
-pub use skills::SkillBatch;
+pub use skills::{SkillBatch, symlinks_available};
 pub mod updates;
 #[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Theme {

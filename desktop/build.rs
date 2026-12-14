@@ -17,8 +17,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?);
     }
     IcoEncoder::new(std::fs::File::create(&path)?).encode_images(&frames)?;
+    // Skill symbolic links need SeCreateSymbolicLinkPrivilege on Windows, which
+    // standard users only have with Developer Mode. Request elevation at launch
+    // so linked installs work without requiring Developer Mode.
+    const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+</assembly>
+"#;
     winresource::WindowsResource::new()
         .set_icon(path.to_str().ok_or("Invalid icon path")?)
+        .set_manifest(MANIFEST)
         .compile()?;
     Ok(())
 }

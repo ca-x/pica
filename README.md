@@ -75,7 +75,7 @@ In **Skills**, search skills.sh by keyword or enter `owner/repo` or a public Git
 
 1. Click **Select**. Mark individual skills, a source or all matching results. Choose **By agent** in the bottom bar, check the targets, click **Enable** and confirm.
 2. Click an agent icon to enable or disable a single skill. **All** targets agents with detected configuration directories. Pica writes to shared directories once. Disabling only removes unmodified copies managed by Pica.
-3. In **Settings**, turn on **Symbolic link** to link new installs and updates; copying is the default. Links to the same version share edits. Windows may require Developer Mode for links.
+3. In **Settings**, turn on **Symbolic link** to link new installs and updates; copying is the default. Links to the same version share edits. On Windows the desktop app requests administrator rights at launch so links work without Developer Mode; if linking is still unavailable, Pica copies instead.
 
 | Choose skills and agents | Check assignments and update skills |
 | --- | --- |

@@ -1,5 +1,7 @@
 use super::*;
 use nsh_longbridge as lb;
+mod form;
+use form::settings_form;
 use pica::{
     agents::{self, Agent, ModelAction},
     search,
@@ -89,21 +91,41 @@ fn operation(agent: Agent) -> (&'static str, &'static str) {
     }
 }
 
-fn copy_row(label: String, value: String, button: String) -> AnyElement {
+fn copy_row(session: Session, label: String, value: String, button: String) -> AnyElement {
+    let copied = signal(false);
+    let copy_value = value.clone();
+    let copy_button = button.clone();
+    let copy = dynamic(move || {
+        if copied.get() {
+            icon_action(
+                Lucide::Check,
+                t!("editor.copied"),
+                lb::ButtonVariant::Secondary,
+                || {},
+            )
+        } else {
+            let value = copy_value.clone();
+            let button = copy_button.clone();
+            icon_action(
+                Lucide::Copy,
+                button,
+                lb::ButtonVariant::Outline,
+                move || {
+                    let value = value.clone();
+                    copied.set(true);
+                    session.note(t!("editor.copied"));
+                    spawn(async move {
+                        let _ = nsh_core::element::set_clipboard_text(value).await;
+                    });
+                    set_timeout(Duration::from_millis(1200), move || copied.set(false));
+                },
+            )
+        }
+    });
     toolbar()
         .child(text(label).w(px(128.)))
-        .child(text(value.clone()).flex_1().min_w(px(150.)))
-        .child(icon_action(
-            Lucide::Copy,
-            button,
-            lb::ButtonVariant::Outline,
-            move || {
-                let value = value.clone();
-                spawn(async move {
-                    let _ = nsh_core::element::set_clipboard_text(value).await;
-                });
-            },
-        ))
+        .child(text(value).flex_1().min_w(px(150.)))
+        .child(copy)
         .into_element()
 }
 
@@ -169,8 +191,12 @@ fn profile_fields(
             );
             if manual {
                 if source.models.contains_key(&model.get()) {
-                    details =
-                        details.child(copy_row(t!("profile.id"), model.get(), t!("models.copyId")));
+                    details = details.child(copy_row(
+                        session,
+                        t!("profile.id"),
+                        model.get(),
+                        t!("models.copyId"),
+                    ));
                 }
                 for protocol in source.protocols() {
                     if let Ok(url) = source.connection_url(protocol) {
@@ -180,11 +206,21 @@ fn profile_fields(
                             "anthropic" => "Messages",
                             _ => "Gemini",
                         };
-                        details = details.child(copy_row(label.into(), url, t!("models.copyUrl")));
+                        details = details.child(copy_row(
+                            session,
+                            label.into(),
+                            url,
+                            t!("models.copyUrl"),
+                        ));
                     }
                 }
             } else if let Ok(url) = agent.model_endpoint(source) {
-                details = details.child(copy_row(t!("profile.url"), url, t!("models.copyUrl")));
+                details = details.child(copy_row(
+                    session,
+                    t!("profile.url"),
+                    url,
+                    t!("models.copyUrl"),
+                ));
             }
             details.into_element()
         }))
@@ -270,9 +306,11 @@ impl Draft {
             &provider.get_untracked(),
             &model.get_untracked(),
             t!("profile.choose"),
+            t!("source.missing"),
+            t!("editor.missingOptions"),
         )?
         .into_iter();
-        let (path, original, bytes) = updated.next().context("缺少选项文件")?;
+        let (path, original, bytes) = updated.next().context(t!("editor.missingOptions"))?;
         let companions: Vec<_> = updated.collect();
         anyhow::ensure!(
             path == self.path
@@ -296,13 +334,14 @@ impl Session {
             agent = agent.title,
             model = model.clone()
         );
+        let missing_source = t!("source.missing");
         self.run_then(
             move || {
                 let root = home()?;
                 Store::load(&root)?
                     .sources
                     .get(&name)
-                    .context("来源不存在")?
+                    .context(missing_source)?
                     .apply(&root, agent.id, "model", &model)?;
                 Ok(message)
             },
@@ -314,24 +353,35 @@ impl Session {
         name: &str,
         model: &str,
         missing_model: String,
+        missing_source: String,
+        missing_options: String,
     ) -> Result<Vec<agents::Change>> {
         let root = home()?;
         let store = Store::load(&root)?;
-        let source = store.sources.get(name).context("来源不存在")?;
+        let source = store.sources.get(name).context(missing_source)?;
         anyhow::ensure!(source.models.contains_key(model), missing_model);
         let mut files = source.changes(&root, agent.id, "model", model)?;
         let path = agent.path(&root, agent.option_file())?;
         let index = files
             .iter()
             .position(|change| change.0 == path)
-            .context("缺少选项文件")?;
+            .context(missing_options)?;
         files.swap(0, index);
         Ok(files)
     }
     fn prepare_model(self, agent: Agent, name: String, model: String) {
         let missing_model = t!("profile.choose");
+        let missing_source = t!("source.missing");
+        let missing_options = t!("editor.missingOptions");
         self.open(true, Some((name.clone(), model.clone())), move || {
-            Self::model_files(agent, &name, &model, missing_model)
+            Self::model_files(
+                agent,
+                &name,
+                &model,
+                missing_model,
+                missing_source,
+                missing_options,
+            )
         });
     }
     fn open(
@@ -344,12 +394,13 @@ impl Session {
             return;
         }
         self.busy.set(true);
-        self.status.set(String::new());
+        self.clear_status();
         let agent = self.agent.get_untracked();
+        let no_files = t!("editor.noFiles");
         self.task(async move {
             let result = blocking(move || -> Result<_> {
                 let mut files = load()?.into_iter();
-                let (path, original, bytes) = files.next().context("没有可编辑的文件")?;
+                let (path, original, bytes) = files.next().context(no_files)?;
                 Ok(Draft {
                     form,
                     target,
@@ -363,20 +414,21 @@ impl Session {
             .await;
             match result {
                 Ok(Ok(draft)) => self.draft.set(Some(Rc::new(draft))),
-                Ok(Err(err)) => self.status.set(format!("{err:#}")),
-                Err(err) => self.status.set(err.to_string()),
+                Ok(Err(err)) => self.fail(format!("{err:#}")),
+                Err(err) => self.fail(err.to_string()),
             }
             self.busy.set(false);
         });
     }
     pub fn preview(self, name: String, kind: &'static str, id: String) {
         let agent = self.agent.get();
+        let missing_source = t!("source.missing");
         self.open(false, None, move || {
             let root = home()?;
             Store::load(&root)?
                 .sources
                 .get(&name)
-                .context("来源不存在")?
+                .context(missing_source)?
                 .changes(&root, agent, kind, &id)
         })
     }
@@ -398,7 +450,7 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
     let backup = file.path.with_added_extension("pica.bak");
     let mut buttons = toolbar().child(action(t!("editor.cancel"), false, move || {
         session.draft.set(None);
-        session.status.set(String::new());
+        session.clear_status();
     }));
     if backup.is_file() && !backup.is_symlink() {
         buttons =
@@ -407,7 +459,7 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
                 false,
                 move || match std::fs::read_to_string(&backup) {
                     Ok(value) => draft.set(value.into()),
-                    Err(err) => session.status.set(err.to_string()),
+                    Err(err) => session.fail(err.to_string()),
                 },
             ))
     }
@@ -449,236 +501,12 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
         match result {
             Ok(message) => {
                 session.draft.set(None);
-                session.status.set(message)
+                session.note(message)
             }
-            Err(err) => session.status.set(err.to_string()),
+            Err(err) => session.fail(err.to_string()),
         }
     }));
     panel.child(editors).child(buttons).into_element()
-}
-fn settings_form(session: Session, agent: agents::Agent, file: Rc<Draft>) -> AnyElement {
-    let mut form = view().gap_3();
-    let selection = file
-        .target
-        .clone()
-        .map(|(name, model)| (signal(name), signal(model)));
-    if let Some((provider, model)) = selection {
-        form = form.child(profile_fields(session, agent, provider, model));
-    }
-    let mut inputs = vec![];
-    let group = |id: &str| match id {
-        "effort" | "verbosity" | "subagent_effort" => 0,
-        "checkpoints" | "memory_usage" => 5,
-        "approval" | "sandbox" | "permission_mode" | "advisor_tool" | "ultracode" => 3,
-        _ if id.ends_with("_name") => 4,
-        _ => 1,
-    };
-    for (index, title) in [
-        "reasoning",
-        "roles",
-        "limits",
-        "permissions",
-        "names",
-        "session",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let mut fields = agent
-            .options()
-            .iter()
-            .filter(|field| (if field.numeric() { 2 } else { group(field.id) }) == index)
-            .peekable();
-        if fields.peek().is_none() {
-            continue;
-        }
-        form =
-            form.child(text(t!(&format!("form.{title}"))).text_color(|| theme().muted_foreground));
-        for field in fields {
-            let label = t!(&format!("option.{}", field.id));
-            let original = match agent.option_value(&file.content, field.id) {
-                Ok(value) => value.unwrap_or_default(),
-                Err(err) => {
-                    form = form.child(text(format!("{label}: {err}")));
-                    continue;
-                }
-            };
-            let input = signal(original.clone());
-            inputs.push((field.id, original, input));
-            let mut row = toolbar().child(text(label.clone()).w(px(156.)));
-            if !field.choices.is_empty() {
-                row = row.child(
-                    nsh_longbridge::select()
-                        .items(
-                            field
-                                .choices
-                                .iter()
-                                .map(|&value| {
-                                    nsh_longbridge::SelectItem::new(
-                                        value,
-                                        choice_label(field.id, value),
-                                    )
-                                })
-                                .collect::<Vec<_>>(),
-                        )
-                        .placeholder(t!("form.default"))
-                        .accessibility_label(label)
-                        .value(move || {
-                            let value = input.get();
-                            (!value.is_empty()).then(|| SharedString::from(value))
-                        })
-                        .on_change(move |value: &Option<SharedString>| {
-                            input.set(value.as_ref().map(ToString::to_string).unwrap_or_default())
-                        }),
-                );
-            } else {
-                let models =
-                    agent.role_models(&file.content, field.id, &session.data.get_untracked());
-                let mut controls = view().flex_1().min_w(px(168.)).gap_1();
-                if !models.is_empty()
-                    && let Some((provider, _)) = selection
-                    && matches!(agent.model, "codex" | "claude" | "opencode")
-                {
-                    controls = controls.child(picker(t!("models.sourceModel"), input, move || {
-                        let data = session.data.get();
-                        data.sources
-                            .get(&provider.get())
-                            .into_iter()
-                            .flat_map(|source| source.models.keys())
-                            .map(|id| {
-                                if agent.model == "opencode" {
-                                    format!("pica/{id}")
-                                } else {
-                                    id.clone()
-                                }
-                            })
-                            .collect()
-                    }));
-                } else if !models.is_empty() {
-                    let models = signal(models);
-                    controls = controls.child(picker(t!("models.sourceModel"), input, move || {
-                        models.get()
-                    }));
-                }
-                row = row.child(
-                    controls.child(
-                        nsh_longbridge::input()
-                            .placeholder(if field.id == "session_turns" {
-                                t!("form.turns")
-                            } else if field.numeric() {
-                                t!("form.positive")
-                            } else {
-                                t!("form.default")
-                            })
-                            .accessibility_label(label)
-                            .value(move || Some(SharedString::from(input.get())))
-                            .on_change(move |value: &String| input.set(value.clone())),
-                    ),
-                );
-            }
-            form = form.child(row.child(icon_action(
-                Lucide::RotateCcw,
-                t!("form.reset"),
-                lb::ButtonVariant::Outline,
-                move || input.set(String::new()),
-            )));
-        }
-    }
-    view()
-        .flex_1()
-        .gap_3()
-        .child(text(agent.title))
-        .child(scroll().flex_1().child(form))
-        .child(
-            toolbar()
-                .child(action(
-                    t!(if selection.is_some() {
-                        "profile.back"
-                    } else {
-                        "editor.cancel"
-                    }),
-                    false,
-                    move || {
-                        session.status.set(String::new());
-                        session.draft.set(None)
-                    },
-                ))
-                .child(action(
-                    t!(if file.target.is_some() {
-                        "profile.saveSwitch"
-                    } else {
-                        "form.save"
-                    }),
-                    true,
-                    move || {
-                        let (mut content, mut files) = match file.selected_files(agent, selection) {
-                            Ok(next) => next,
-                            Err(err) => {
-                                session.status.set(err.to_string());
-                                return;
-                            }
-                        };
-                        let changed = |key| {
-                            inputs.iter().any(|(id, original, input)| {
-                                *id == key && *original != input.get_untracked()
-                            })
-                        };
-                        if changed("context") && changed("compact") {
-                            match agent.set_option(&content, "compact", "") {
-                                Ok(next) => content = next,
-                                Err(err) => {
-                                    session.status.set(err.to_string());
-                                    return;
-                                }
-                            }
-                        }
-                        for (id, original, input) in &inputs {
-                            let value = input.get_untracked();
-                            if value == *original {
-                                continue;
-                            }
-                            match agent.set_option(&content, id, &value) {
-                                Ok(next) => content = next,
-                                Err(err) => {
-                                    session
-                                        .status
-                                        .set(format!("{}: {err}", t!(&format!("option.{id}"))));
-                                    return;
-                                }
-                            }
-                        }
-                        if file.target.is_some() || content != file.content {
-                            files.push((
-                                file.path.clone(),
-                                file.original.clone(),
-                                content.into_bytes(),
-                            ));
-                            if let Err(err) = agents::save_all(&files) {
-                                session.status.set(err.to_string());
-                                return;
-                            }
-                        }
-                        session.draft.set(None);
-                        session.status.set(t!("form.saved"));
-                    },
-                )),
-        )
-        .into_element()
-}
-fn choice_label(id: &str, value: &str) -> String {
-    if id == "advisor_wait" && value == "1" {
-        return value.to_owned();
-    }
-    match value {
-        "0" | "off" => t!("choice.off"),
-        "1" | "on" => t!("choice.on"),
-        "low" | "medium" | "high" | "xhigh" | "max" | "none" | "minimal" | "auto" | "default"
-        | "read-only" | "workspace-write" | "danger-full-access" | "untrusted" | "on-request"
-        | "never" | "acceptEdits" | "plan" | "dontAsk" | "bypassPermissions" => {
-            t!(&format!("choice.{value}"))
-        }
-        _ => value.to_owned(),
-    }
 }
 pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
     let Ok(plugins) = agents::all() else {
@@ -943,6 +771,7 @@ fn model_list(
                                 } else {
                                     nsh_longbridge::ButtonVariant::Outline
                                 })
+                                .selected(selected == id)
                                 .accessibility_label(agent.title)
                                 .child(
                                     view()

@@ -126,9 +126,23 @@ impl Source {
                 | "replace-skill"
                 | "delete-local-skill"
         ) {
-            return self.manage_skill(root, agent, id, kind);
+            let link = matches!(kind, "skill" | "update-skill" | "replace-skill")
+                && crate::Preferences::load(root)?.link_skills
+                && crate::symlinks_available(root);
+            return self.manage_skill(root, agent, id, kind, link);
         }
         agents::save_all(&self.changes(root, agent, kind, id)?)
+    }
+
+    pub(crate) fn apply_skill(
+        &self,
+        root: &Path,
+        agent: &str,
+        id: &str,
+        kind: &str,
+        link: bool,
+    ) -> Result<String> {
+        self.manage_skill(root, agent, id, kind, link)
     }
     pub fn changes(
         &self,

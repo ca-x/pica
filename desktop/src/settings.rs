@@ -17,11 +17,11 @@ pub(super) enum Startup {
 }
 
 #[cfg(not(test))]
-fn startup_state(desired: Option<bool>) -> Result<bool> {
+fn startup_state(desired: Option<bool>, invalid_path: &str) -> Result<bool> {
     let path = std::env::current_exe()?;
     let entry = auto_launch::AutoLaunchBuilder::new()
         .set_app_name("Pica")
-        .set_app_path(path.to_str().context("路径无效")?)
+        .set_app_path(path.to_str().context(invalid_path.to_owned())?)
         .build()?;
     if let Some(enabled) = desired
         && entry.is_enabled()? != enabled
@@ -36,7 +36,7 @@ fn startup_state(desired: Option<bool>) -> Result<bool> {
 }
 
 #[cfg(test)]
-fn startup_state(desired: Option<bool>) -> Result<bool> {
+fn startup_state(desired: Option<bool>, _invalid_path: &str) -> Result<bool> {
     let path = home()?.join("mock-startup");
     match desired {
         Some(true) => std::fs::write(&path, [])?,
@@ -112,8 +112,9 @@ impl Session {
             return;
         }
         self.startup.set(Startup::Loading);
+        let invalid_path = t!("prefs.invalidPath");
         self.task(async move {
-            let result = blocking(move || startup_state(desired)).await;
+            let result = blocking(move || startup_state(desired, &invalid_path)).await;
             let state = match result {
                 Ok(Ok(enabled)) => Startup::Ready(enabled),
                 _ => Startup::Unknown,
@@ -122,11 +123,11 @@ impl Session {
             if let Some(enabled) = desired
                 && self.section.get_untracked() == "settings"
             {
-                self.status.set(if state == Startup::Ready(enabled) {
-                    String::new()
+                if state == Startup::Ready(enabled) {
+                    self.clear_status();
                 } else {
-                    t!("prefs.launchFailed")
-                });
+                    self.fail(t!("prefs.launchFailed"));
+                }
             }
         });
     }
@@ -161,7 +162,7 @@ impl Session {
                         let choice = match result {
                             Ok(result) => result.action,
                             Err(err) => {
-                                self.status.set(err);
+                                self.fail(err);
                                 return;
                             }
                         };
@@ -186,12 +187,12 @@ impl Session {
     }
     fn change(self, prefs: Preferences) {
         if let Err(err) = home().and_then(|root| prefs.save(&root)) {
-            self.status.set(err.to_string());
+            self.fail(err.to_string());
             return;
         }
         appearance(prefs);
         self.prefs.set(prefs);
-        self.status.set(nsh_core::i18n::translate(
+        self.note(nsh_core::i18n::translate(
             "prefs.saved",
             Some(if prefs.english { "en" } else { "zh-CN" }),
             &[],
@@ -230,15 +231,15 @@ impl Session {
         match (action.as_deref(), prompt) {
             (Some("skip"), Some(update)) => update.skip(),
             (Some("get"), Some(update)) if install => {
-                self.status.set(t!("update.progress"));
+                self.note(t!("update.progress"));
                 if update.download(|_, _| {}).await.is_err()
                     || update.install_and_restart().await.is_err()
                 {
-                    self.status.set(t!("update.error"));
+                    self.fail(t!("update.error"));
                 }
             }
             (Some("get"), None) if standalone => {
-                self.status.set(t!("update.progress"));
+                self.note(t!("update.progress"));
                 let result = blocking(move || -> Result<()> {
                     let exe = std::env::current_exe()?;
                     release.install(&updates::Settings::load(&home()?)?)?;
@@ -249,7 +250,7 @@ impl Session {
                 if matches!(result, Ok(Ok(()))) {
                     quit();
                 } else {
-                    self.status.set(t!("update.error"));
+                    self.fail(t!("update.error"));
                 }
             }
             (Some("get"), update) => {
@@ -260,7 +261,7 @@ impl Session {
                     }
                 };
                 if !opened {
-                    self.status.set(t!("update.error"));
+                    self.fail(t!("update.error"));
                 }
             }
             _ => {}
@@ -274,7 +275,7 @@ impl Session {
             return;
         };
         let Ok(settings) = home().and_then(|root| updates::Settings::load(&root)) else {
-            self.status.set(t!("update.failed"));
+            self.fail(t!("update.failed"));
             return;
         };
         if quiet && !settings.automatic {
@@ -289,7 +290,7 @@ impl Session {
         });
         self.checking.set(true);
         if !quiet {
-            self.status.set(t!("update.checking"));
+            self.note(t!("update.checking"));
         }
         self.task(async move {
             let result = blocking(move || -> Result<_> {
@@ -314,26 +315,26 @@ impl Session {
                     } else {
                         "update.manager"
                     };
-                    self.status.set(t!(
+                    self.note(t!(
                         key,
                         version = release.version().to_owned(),
                         package = package
                     ))
                 }
-                Ok(Ok(None)) if !quiet => self.status.set(t!("prefs.latest")),
+                Ok(Ok(None)) if !quiet => self.note(t!("prefs.latest")),
                 Ok(Ok(Some((None, false, release)))) if auto_install => {
                     let result =
                         blocking(move || release.install(&updates::Settings::load(&home()?)?))
                             .await;
-                    self.status.set(if matches!(result, Ok(Ok(()))) {
-                        t!("update.staged")
+                    if matches!(result, Ok(Ok(()))) {
+                        self.note(t!("update.staged"));
                     } else {
-                        t!("update.error")
-                    });
+                        self.fail(t!("update.error"));
+                    }
                 }
                 Ok(Ok(Some((None, false, release)))) => {
                     if !quiet {
-                        self.status.set(String::new());
+                        self.clear_status();
                     }
                     self.offer_update(release, None, true).await;
                 }
@@ -352,25 +353,23 @@ impl Session {
                     prompt_for_update(UpdatePromptOptions::default().locale(locale).quiet(true))
                         .await;
                     if !quiet {
-                        self.status.set(String::new());
+                        self.clear_status();
                     }
                     let prompt = pending.take();
                     if auto_install && let Some(update) = prompt.as_ref().filter(|p| p.can_install)
                     {
-                        self.status.set(
-                            if update.download(|_, _| {}).await.is_ok()
-                                && update.install_on_quit().await.is_ok()
-                            {
-                                t!("update.staged")
-                            } else {
-                                t!("update.error")
-                            },
-                        );
+                        if update.download(|_, _| {}).await.is_ok()
+                            && update.install_on_quit().await.is_ok()
+                        {
+                            self.note(t!("update.staged"));
+                        } else {
+                            self.fail(t!("update.error"));
+                        }
                     } else if prompt.is_some() || !quiet {
                         self.offer_update(release, prompt, false).await;
                     }
                 }
-                Err(_) | Ok(Err(_)) if !quiet => self.status.set(t!("update.failed")),
+                Err(_) | Ok(Err(_)) if !quiet => self.fail(t!("update.failed")),
                 _ => {}
             }
             self.checking.set(false);
@@ -400,7 +399,7 @@ pub fn page(session: Session) -> AnyElement {
         (CloseAction::Tray, t!("app.hide")),
         (CloseAction::Quit, t!("app.quit")),
     ] {
-        closing = closing.child(action(
+        closing = closing.child(choice(
             label,
             prefs.close_action == close_action,
             move || {
@@ -417,7 +416,7 @@ pub fn page(session: Session) -> AnyElement {
         (Theme::Light, t!("prefs.light")),
         (Theme::Dark, t!("prefs.dark")),
     ] {
-        modes = modes.child(action(label, prefs.theme == theme, move || {
+        modes = modes.child(choice(label, prefs.theme == theme, move || {
             session.change(Preferences { theme, ..prefs })
         }))
     }
@@ -441,7 +440,7 @@ pub fn page(session: Session) -> AnyElement {
     ));
     let mut intervals = toolbar();
     for sync_minutes in [1, 5, 15, 30, 60] {
-        intervals = intervals.child(action(
+        intervals = intervals.child(choice(
             t!("prefs.minutes", count = sync_minutes),
             prefs.sync_minutes == sync_minutes,
             move || {
@@ -466,13 +465,13 @@ pub fn page(session: Session) -> AnyElement {
                     section(t!("prefs.interface"))
                         .child(
                             preference(t!("prefs.language"))
-                                .child(action("简体中文", !prefs.english, move || {
+                                .child(choice("简体中文", !prefs.english, move || {
                                     session.change(Preferences {
                                         english: false,
                                         ..prefs
                                     })
                                 }))
-                                .child(action("English", prefs.english, move || {
+                                .child(choice("English", prefs.english, move || {
                                     session.change(Preferences {
                                         english: true,
                                         ..prefs
@@ -500,14 +499,19 @@ pub fn page(session: Session) -> AnyElement {
                             },
                         )))
                         .child(dynamic(move || {
-                            if prefs.link_skills {
-                                text(t!("skills.modeHint"))
-                                    .text_sm()
-                                    .text_color(|| theme().muted_foreground)
-                                    .into_element()
-                            } else {
-                                view().into_element()
+                            if !prefs.link_skills {
+                                return view().into_element();
                             }
+                            let message =
+                                if home().is_ok_and(|root| pica::symlinks_available(&root)) {
+                                    t!("skills.modeHint")
+                                } else {
+                                    t!("skills.linkUnavailable")
+                                };
+                            text(message)
+                                .text_sm()
+                                .text_color(|| theme().muted_foreground)
+                                .into_element()
                         })),
                 ),
         )
@@ -533,7 +537,7 @@ pub fn about(session: Session, logo: ImageSrc) -> AnyElement {
         links = links.child(action(label, false, move || {
             session.task(async move {
                 if !open_url(url).await && session.section.get_untracked() == "about" {
-                    session.status.set(t!("about.failed"));
+                    session.fail(t!("about.failed"));
                 }
             });
         }));
@@ -589,13 +593,11 @@ pub fn about(session: Session, logo: ImageSrc) -> AnyElement {
                                 install: automatic.get() && install.get(),
                                 proxy: proxy.get().trim().to_owned(),
                             };
-                            session.status.set(
-                                if home().and_then(|root| settings.save(&root)).is_ok() {
-                                    t!("prefs.saved")
-                                } else {
-                                    t!("update.invalid")
-                                },
-                            );
+                            if home().and_then(|root| settings.save(&root)).is_ok() {
+                                session.note(t!("prefs.saved"));
+                            } else {
+                                session.fail(t!("update.invalid"));
+                            }
                         }))),
                 )
                 .child(section(t!("about.links")).child(links)),
