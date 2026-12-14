@@ -2614,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-pica"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -3407,7 +3407,7 @@ dependencies = [
 
 [[package]]
 name = "pica"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "aimux-provider",
  "aimux-provider-utils",
@@ -3432,6 +3432,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml_edit 0.25.21+spec-1.1.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

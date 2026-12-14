@@ -16,7 +16,7 @@
   "choice.on":"开启", "choice.off":"关闭", "choice.none":"无", "choice.minimal":"最低", "choice.low":"低", "choice.medium":"中", "choice.high":"高", "choice.xhigh":"极高", "choice.max":"最高", "choice.default":"默认", "choice.auto":"自动", "choice.read-only":"只读", "choice.workspace-write":"允许写入工作区", "choice.danger-full-access":"完全访问，不限制文件读写", "choice.untrusted":"仅信任安全命令", "choice.on-request":"按需审批", "choice.never":"从不请求审批", "choice.acceptEdits":"自动接受编辑", "choice.plan":"计划模式", "choice.dontAsk":"不询问，拒绝未授权操作", "choice.bypassPermissions":"跳过权限检查",
   "select.search":"搜索", "search.label":"搜索", "select.empty":"没有匹配项", "select.clear":"清除选择",
   "update.settings":"自动更新",
-  "update.silent":"自动下载并安装，下次启动生效", "update.staged":"更新已就绪，下次启动生效。",
+  "update.silent":"自动下载、安装并重启", "update.staged":"更新已就绪，下次启动生效。",
   "update.auto":"启动时自动检查更新",
   "update.proxy":"更新代理（留空使用系统设置）",
   "update.hint":"支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H，例如 http://127.0.0.1:7890。已登录 gh 时自动使用 GitHub 身份检查更新。",

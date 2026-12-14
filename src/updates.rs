@@ -241,6 +241,54 @@ pub fn check(settings: &Settings, edition: Edition) -> Result<Option<Release>> {
     }))
 }
 
+/// Starts the installed executable again after an in-place update.
+///
+/// On Windows the updated build requests administrator rights; a process
+/// launched by an older, non-elevated build must go through `ShellExecuteW`
+/// (`runas`) or CreateProcess fails with ERROR_ELEVATION_REQUIRED (740).
+pub fn restart(exe: &Path) -> Result<()> {
+    let mut command = Command::new(exe);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    match command.spawn() {
+        Ok(_) => Ok(()),
+        #[cfg(windows)]
+        Err(err) if err.raw_os_error() == Some(740) => shell_execute_runas(exe),
+        Err(err) => Err(err.into()),
+    }
+}
+
+#[cfg(windows)]
+fn shell_execute_runas(exe: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+    let file: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: both UTF-16 buffers are NUL-terminated and outlive the call.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    ensure!(
+        result as isize > 32,
+        "Could not start the updated program (elevation declined)"
+    );
+    Ok(())
+}
+
 impl Release {
     pub fn version(&self) -> &str {
         &self.version

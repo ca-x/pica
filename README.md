@@ -33,7 +33,7 @@ Extract the archive and open `pica-desktop`. For the CLI, run `./pica` in the ex
 
 ## Update Pica
 
-The desktop app and interactive terminal check at startup and ask before installing by default. In **About → Automatic updates**, disable checks or opt into automatic installation for the next launch. NSH handles packaged apps. Standalone builds verify the platform archive against SHA-256 before replacing the executable. Update package-managed installations using their original package manager.
+The desktop app and interactive terminal check at startup and ask before installing by default. In **About → Automatic updates**, disable checks or opt into automatic download, installation and restart. NSH handles packaged apps. Standalone builds verify the platform archive against SHA-256 before replacing the executable. Update package-managed installations using their original package manager.
 
 Both apps share update preferences. Use an HTTP, HTTPS, SOCKS5 or SOCKS5H proxy or leave it blank for system defaults. When GitHub CLI is signed in, Pica uses its github.com token only for GitHub API checks. Pica does not store the token or send it to download hosts.
 

@@ -106,6 +106,22 @@ pub fn appearance(prefs: Preferences) {
         Theme::Dark => Appearance::Dark,
     });
 }
+async fn install_standalone(release: updates::Release) -> Result<()> {
+    let result = blocking(move || -> Result<std::path::PathBuf> {
+        let exe = std::env::current_exe()?;
+        let settings = updates::Settings::load(&home()?)?;
+        release.install(&settings)?;
+        Ok(exe)
+    })
+    .await;
+    let exe = match result {
+        Ok(Ok(exe)) => exe,
+        Ok(Err(err)) => return Err(err),
+        Err(err) => return Err(anyhow::anyhow!("{err}")),
+    };
+    updates::restart(&exe)
+}
+
 impl Session {
     pub(super) fn refresh_startup(self, desired: Option<bool>) {
         if self.startup.get_untracked() == Startup::Loading {
@@ -240,14 +256,7 @@ impl Session {
             }
             (Some("get"), None) if standalone => {
                 self.note(t!("update.progress"));
-                let result = blocking(move || -> Result<()> {
-                    let exe = std::env::current_exe()?;
-                    release.install(&updates::Settings::load(&home()?)?)?;
-                    std::process::Command::new(exe).spawn()?;
-                    Ok(())
-                })
-                .await;
-                if matches!(result, Ok(Ok(()))) {
+                if install_standalone(release).await.is_ok() {
                     quit();
                 } else {
                     self.fail(t!("update.error"));
@@ -323,11 +332,9 @@ impl Session {
                 }
                 Ok(Ok(None)) if !quiet => self.note(t!("prefs.latest")),
                 Ok(Ok(Some((None, false, release)))) if auto_install => {
-                    let result =
-                        blocking(move || release.install(&updates::Settings::load(&home()?)?))
-                            .await;
-                    if matches!(result, Ok(Ok(()))) {
-                        self.note(t!("update.staged"));
+                    self.note(t!("update.progress"));
+                    if install_standalone(release).await.is_ok() {
+                        quit();
                     } else {
                         self.fail(t!("update.error"));
                     }
@@ -358,11 +365,10 @@ impl Session {
                     let prompt = pending.take();
                     if auto_install && let Some(update) = prompt.as_ref().filter(|p| p.can_install)
                     {
-                        if update.download(|_, _| {}).await.is_ok()
-                            && update.install_on_quit().await.is_ok()
+                        self.note(t!("update.progress"));
+                        if update.download(|_, _| {}).await.is_err()
+                            || update.install_and_restart().await.is_err()
                         {
-                            self.note(t!("update.staged"));
-                        } else {
                             self.fail(t!("update.error"));
                         }
                     } else if prompt.is_some() || !quiet {

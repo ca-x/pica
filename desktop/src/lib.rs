@@ -1144,7 +1144,7 @@ fn browse() -> Result<(), String> {
     assert!(!app.shows("检查更新"));
     app.press("关于")?;
     app.wait_for("关于 Pica")?;
-    app.press("自动下载并安装，下次启动生效")?;
+    app.press("自动下载、安装并重启")?;
     app.type_text("更新代理（留空使用系统设置）", "http://127.0.0.1:7890")?;
     app.press("保存更新设置")?;
     let update_settings = pica::updates::Settings::load(temp.path()).unwrap();

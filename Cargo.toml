@@ -1,6 +1,6 @@
 [package]
 name = "pica"
-version = "0.2.10"
+version = "0.2.11"
 edition = "2024"
 
 [features]
@@ -37,3 +37,6 @@ serde_yaml = "0.9"
 sha2 = "0.10"
 semver = "1"
 self-replace = "1.5"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

@@ -16,7 +16,7 @@
   "choice.on":"On", "choice.off":"Off", "choice.none":"None", "choice.minimal":"Minimal", "choice.low":"Low", "choice.medium":"Medium", "choice.high":"High", "choice.xhigh":"Extra high", "choice.max":"Maximum", "choice.default":"Default", "choice.auto":"Automatic", "choice.read-only":"Read only", "choice.workspace-write":"Write to workspace", "choice.danger-full-access":"Unrestricted access", "choice.untrusted":"Trust safe commands only", "choice.on-request":"On request", "choice.never":"Never request approval", "choice.acceptEdits":"Accept edits", "choice.plan":"Plan mode", "choice.dontAsk":"Deny without asking", "choice.bypassPermissions":"Bypass permissions",
   "select.search":"Search", "search.label":"Search", "select.empty":"No matches", "select.clear":"Clear selection",
   "update.settings":"Automatic updates",
-  "update.silent":"Download and install automatically for the next launch", "update.staged":"Update ready. Restart Pica to use it.",
+  "update.silent":"Download, install and restart automatically", "update.staged":"Update ready. Restart Pica to use it.",
   "update.auto":"Check for updates at startup",
   "update.proxy":"Update proxy (blank for system defaults)",
   "update.hint":"HTTP, HTTPS, SOCKS5 and SOCKS5H are supported, e.g. http://127.0.0.1:7890. Update checks use GitHub CLI authentication when available.",
