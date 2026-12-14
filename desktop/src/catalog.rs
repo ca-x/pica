@@ -243,6 +243,7 @@ fn profile(
     let model = signal(model);
     let mut form = view()
         .gap_4()
+        .max_w(px(760.))
         .child(heading(agent.title))
         .child(profile_fields(session, agent, provider, model));
     if agent.model_action() == ModelAction::Export
@@ -765,39 +766,54 @@ fn model_list(
         }
         files
     });
+    let compact_tabs = signal(false);
     let mut page = view().flex_1().gap_3();
     if configure {
         page = page
             .child(dynamic(move || {
-                let mut tabs = toolbar();
                 let selected = session.agent.get();
+                let compact = compact_tabs.get();
+                let mut tabs = lb::toggle_group()
+                    .variant(lb::ToggleVariant::Outline)
+                    .role(Some(AccessibilityRole::Radiogroup))
+                    .accessibility_label(t!("nav.agents"))
+                    .value(move || Some(vec![SharedString::from(session.agent.get())]))
+                    .on_change(move |values: &Vec<SharedString>| {
+                        if let Some(first) = values.first()
+                            && let Ok(agent) = agents::get(first.as_str())
+                        {
+                            session.agent.set(agent.id);
+                        }
+                    });
                 for id in PINNED
                     .into_iter()
                     .chain((!PINNED.contains(&selected)).then_some(selected))
                 {
                     if let Ok(agent) = agents::get(id) {
+                        let mut item = view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(agent_icon(id));
+                        if compact && id != selected {
+                            item = item.tooltip(lb::tooltip().child(text(agent.title)));
+                        } else {
+                            item = item.child(text(agent.title));
+                        }
                         tabs = tabs.child(
-                            nsh_longbridge::button()
-                                .variant(if selected == id {
-                                    nsh_longbridge::ButtonVariant::Default
-                                } else {
-                                    nsh_longbridge::ButtonVariant::Outline
-                                })
-                                .selected(selected == id)
+                            lb::toggle_group_item()
+                                .value(id)
                                 .accessibility_label(agent.title)
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(agent_icon(id))
-                                        .child(text(agent.title)),
-                                )
-                                .on_press(move |_: &_| session.agent.set(id)),
+                                .child(item),
                         );
                     }
                 }
-                tabs.child(choose_agent(session, "model"))
+                toolbar()
+                    .on_layout(move |bounds: &nsh_core::Bounds<nsh_core::Points>| {
+                        compact_tabs.set(bounds.size.width < px(640.))
+                    })
+                    .child(tabs)
+                    .child(choose_agent(session, "model"))
             }))
             .child(options)
             .child(

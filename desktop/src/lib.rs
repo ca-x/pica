@@ -1020,7 +1020,7 @@ fn browse() -> Result<(), String> {
     assert!(temp.path().join(".claude/skills/review/SKILL.md").exists());
     app.press_key("Escape")?;
     assert!(!app.shows("✓"));
-    app.press("Claude Code · 已分配 · 关闭")?;
+    app.press("Claude Code · 已分配 · 停用")?;
     app.answer_dialog(nsh_testing::DialogAnswer::Press("移除分配".into()))?;
     app.wait_for("已移除 1 · 已保留 0 · 失败 0")?;
     let local = temp.path().join(".claude/skills/review");
@@ -1032,7 +1032,7 @@ fn browse() -> Result<(), String> {
     app.press("Claude Code · 本地同名，已保留")?;
     app.wait_for("接管并保留本地内容")?;
     app.wait_for("替换为来源版本")?;
-    app.press("删除本地技能")?;
+    app.press("备份并移除本地技能")?;
     app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
     assert_eq!(
         std::fs::read_to_string(local.join("SKILL.md")).unwrap(),
@@ -1055,9 +1055,11 @@ fn browse() -> Result<(), String> {
     app.wait_for("已选 0 个")?;
     app.press("全部")?;
     app.wait_for("已选 2 个")?;
-    app.press("删除本地技能")?;
-    app.answer_dialog(nsh_testing::DialogAnswer::Press("删除本地技能".into()))?;
-    app.wait_for("已删除 2 个本地技能")?;
+    app.press("备份并移除本地技能")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press(
+        "备份并移除本地技能".into(),
+    ))?;
+    app.wait_for("已移除 2 个本地技能")?;
     assert!(batch.iter().all(|dir| !dir.exists()));
     app.press("返回 Agent 配置")?;
     app.press("Codex")?;
@@ -1102,7 +1104,7 @@ fn browse() -> Result<(), String> {
         assert!(!app.shows("✓"));
         let target = temp.path().join(".claude/skills/review");
         assert!(target.is_symlink());
-        app.press("Claude Code · 已分配 · 关闭")?;
+        app.press("Claude Code · 已分配 · 停用")?;
         app.answer_dialog(nsh_testing::DialogAnswer::Press("移除分配".into()))?;
         app.wait_for("已移除 1 · 已保留 0 · 失败 0")?;
         assert!(!target.is_symlink());
@@ -1158,7 +1160,7 @@ fn browse() -> Result<(), String> {
     app.press("添加提供商")?;
     app.wait_for("保存提供商")?;
     app.press("提供商")?;
-    app.press("编辑来源")?;
+    app.press("编辑提供商")?;
     app.wait_for("API 密钥（地址不变时可留空沿用）")?;
     app.type_text("API 密钥（地址不变时可留空沿用）", "new")?;
     app.wait_for("自动同步可用的 MCP、技能和提示词")?;
@@ -1271,9 +1273,20 @@ fn browse() -> Result<(), String> {
     app.wait_for("立即同步")?;
     app.press("Agent 配置")?;
     app.wait_for("2 个模型")?;
-    app.press("按来源分组")?;
+    app.set_viewport(nsh_core::Size::new(px(390.), px(844.)))?;
+    let compact = app
+        .screen()
+        .layout("label:Gemini CLI")?
+        .ok_or("agent tab missing on the narrow layout")?;
+    assert!(
+        compact.bounds.size.width.0 <= 64.0,
+        "agent tab stays {}px wide on a narrow window",
+        compact.bounds.size.width.0
+    );
+    app.set_viewport(nsh_core::Size::new(px(960.), px(720.)))?;
+    app.press("按提供商分组")?;
     app.wait_for("second")?;
-    app.press("按来源分组")?;
+    app.press("按提供商分组")?;
     for agent in pica::agents::all().map_err(|err| err.to_string())? {
         use pica::agents::ModelAction;
         if !app.shows(agent.title) {

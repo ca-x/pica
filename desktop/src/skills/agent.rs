@@ -93,19 +93,25 @@ pub fn agent_page(session: Session) -> AnyElement {
                 }
             }
             let tabs = toolbar()
-                .child(choice(
-                    t!("skills.installed", count = installed.len()),
-                    !available.get(),
+                .child(choices(
+                    t!("skills.tabs"),
                     move || {
-                        available.set(false);
-                        marked.set(Default::default());
+                        (if available.get() {
+                            "available"
+                        } else {
+                            "installed"
+                        })
+                        .to_owned()
                     },
-                ))
-                .child(choice(
-                    t!("skills.available", count = count),
-                    available.get(),
-                    move || {
-                        available.set(true);
+                    vec![
+                        (
+                            "installed".into(),
+                            t!("skills.installed", count = installed.len()),
+                        ),
+                        ("available".into(), t!("skills.available", count = count)),
+                    ],
+                    move |value| {
+                        available.set(value == "available");
                         marked.set(Default::default());
                     },
                 ))

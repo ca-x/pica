@@ -131,9 +131,9 @@ fn confirm_local_delete(session: Session, agent: &'static str, skills: BTreeSet<
                     }
                 }
                 let report = if english {
-                    format!("Deleted {deleted} local skills")
+                    format!("Removed {deleted} local skills")
                 } else {
-                    format!("已删除 {deleted} 个本地技能")
+                    format!("已移除 {deleted} 个本地技能")
                 };
                 if failures.is_empty() {
                     Ok(report)
@@ -291,10 +291,14 @@ fn discover(session: Session) -> AnyElement {
                     },
                 ))
                 .child(dynamic(move || {
-                    choice(t!("skills.local"), local.get(), move || {
-                        local.set(!local.get());
-                        results.set(None);
-                    })
+                    lb::toggle()
+                        .variant(lb::ToggleVariant::Outline)
+                        .pressed(move || local.get())
+                        .on_change(move |pressed: &bool| {
+                            local.set(*pressed);
+                            results.set(None);
+                        })
+                        .child(t!("skills.local"))
                 })),
         )
         .child(dynamic(move || {
@@ -476,12 +480,20 @@ pub fn page(session: Session) -> AnyElement {
         }))
         .child(dynamic(move || {
             let mut bar = toolbar();
-            for (value, label) in [t!("skills.sort"), "A → Z".into(), "Z → A".into()]
-                .into_iter()
-                .enumerate()
-            {
-                bar = bar.child(choice(label, sort.get() == value, move || sort.set(value)));
-            }
+            bar = bar.child(choices(
+                t!("skills.sortBy"),
+                move || sort.get().to_string(),
+                vec![
+                    ("0".into(), t!("skills.sort")),
+                    ("1".into(), "A → Z".into()),
+                    ("2".into(), "Z → A".into()),
+                ],
+                move |value| {
+                    if let Ok(value) = value.parse::<usize>() {
+                        sort.set(value);
+                    }
+                },
+            ));
             bar.child(icon_action(
                 if selecting.get() {
                     Lucide::Check

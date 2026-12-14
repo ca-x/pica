@@ -398,95 +398,166 @@ fn preference(label: String) -> nsh_core::element::View {
 }
 
 pub fn page(session: Session) -> AnyElement {
-    let prefs = session.prefs.get();
-    let mut closing = preference(t!("prefs.close"));
-    for (close_action, label) in [
-        (CloseAction::Ask, t!("prefs.ask")),
-        (CloseAction::Tray, t!("app.hide")),
-        (CloseAction::Quit, t!("app.quit")),
-    ] {
-        closing = closing.child(choice(
-            label,
-            prefs.close_action == close_action,
-            move || {
-                session.change(Preferences {
-                    close_action,
-                    ..prefs
-                })
-            },
-        ));
-    }
-    let mut modes = preference(t!("prefs.theme"));
-    for (theme, label) in [
-        (Theme::System, t!("prefs.system")),
-        (Theme::Light, t!("prefs.light")),
-        (Theme::Dark, t!("prefs.dark")),
-    ] {
-        modes = modes.child(choice(label, prefs.theme == theme, move || {
-            session.change(Preferences { theme, ..prefs })
-        }))
-    }
-    let mut syncs = section(t!("prefs.sync")).child(checkbox(
-        t!("prefs.syncEnable"),
-        move || prefs.sync_minutes != 0,
-        move |enabled| {
+    let _ = session.prefs.get();
+    let closing = preference(t!("prefs.close")).child(choices(
+        t!("prefs.close"),
+        move || {
+            match session.prefs.get().close_action {
+                CloseAction::Ask => "ask",
+                CloseAction::Tray => "tray",
+                CloseAction::Quit => "quit",
+            }
+            .to_owned()
+        },
+        vec![
+            ("ask".into(), t!("prefs.ask")),
+            ("tray".into(), t!("app.hide")),
+            ("quit".into(), t!("app.quit")),
+        ],
+        move |value| {
+            let close_action = match value.as_str() {
+                "tray" => CloseAction::Tray,
+                "quit" => CloseAction::Quit,
+                _ => CloseAction::Ask,
+            };
             session.change(Preferences {
-                sync_minutes: if enabled {
-                    if prefs.sync_minutes == 0 {
+                close_action,
+                ..session.prefs.get_untracked()
+            });
+        },
+    ));
+    let modes = preference(t!("prefs.theme")).child(choices(
+        t!("prefs.theme"),
+        move || {
+            match session.prefs.get().theme {
+                Theme::System => "system",
+                Theme::Light => "light",
+                Theme::Dark => "dark",
+            }
+            .to_owned()
+        },
+        vec![
+            ("system".into(), t!("prefs.system")),
+            ("light".into(), t!("prefs.light")),
+            ("dark".into(), t!("prefs.dark")),
+        ],
+        move |value| {
+            let theme = match value.as_str() {
+                "light" => Theme::Light,
+                "dark" => Theme::Dark,
+                _ => Theme::System,
+            };
+            session.change(Preferences {
+                theme,
+                ..session.prefs.get_untracked()
+            });
+        },
+    ));
+    let languages = preference(t!("prefs.language")).child(choices(
+        t!("prefs.language"),
+        move || {
+            (if session.prefs.get().english {
+                "en"
+            } else {
+                "zh"
+            })
+            .to_owned()
+        },
+        vec![
+            ("zh".into(), "简体中文".into()),
+            ("en".into(), "English".into()),
+        ],
+        move |value| {
+            let english = value == "en";
+            let current = session.prefs.get_untracked();
+            if current.english != english {
+                session.change(Preferences { english, ..current });
+            }
+        },
+    ));
+    let sync_toggle = lb::switch()
+        .checked(move || session.prefs.get().sync_minutes != 0)
+        .on_change(move |enabled: &bool| {
+            let current = session.prefs.get_untracked();
+            session.change(Preferences {
+                sync_minutes: if *enabled {
+                    if current.sync_minutes == 0 {
                         5
                     } else {
-                        prefs.sync_minutes
+                        current.sync_minutes
                     }
                 } else {
                     0
                 },
-                ..prefs
+                ..current
+            });
+        })
+        .child(text(t!("prefs.syncEnable")));
+    let intervals = choices(
+        t!("prefs.sync"),
+        move || {
+            let minutes = session.prefs.get().sync_minutes;
+            if minutes == 0 {
+                "off".to_owned()
+            } else {
+                minutes.to_string()
+            }
+        },
+        [1u16, 5, 15, 30, 60]
+            .into_iter()
+            .map(|minutes| (minutes.to_string(), t!("prefs.minutes", count = minutes)))
+            .collect(),
+        move |value| {
+            let Ok(minutes) = value.parse::<u16>() else {
+                return;
+            };
+            session.change(Preferences {
+                sync_minutes: minutes,
+                ..session.prefs.get_untracked()
+            });
+        },
+    );
+    let syncs = section(t!("prefs.sync"))
+        .child(sync_toggle)
+        .child(intervals)
+        .child(
+            text(t!("prefs.syncHint"))
+                .text_sm()
+                .text_color(|| theme().muted_foreground),
+        );
+    let mode = preference(t!("skills.mode")).child(choices(
+        t!("skills.mode"),
+        move || {
+            (if session.prefs.get().link_skills {
+                "link"
+            } else {
+                "copy"
             })
+            .to_owned()
+        },
+        vec![
+            ("copy".into(), t!("skills.copy")),
+            ("link".into(), t!("skills.link")),
+        ],
+        move |value| {
+            let link_skills = value == "link";
+            let current = session.prefs.get_untracked();
+            if current.link_skills != link_skills {
+                session.change(Preferences {
+                    link_skills,
+                    ..current
+                });
+            }
         },
     ));
-    let mut intervals = toolbar();
-    for sync_minutes in [1, 5, 15, 30, 60] {
-        intervals = intervals.child(choice(
-            t!("prefs.minutes", count = sync_minutes),
-            prefs.sync_minutes == sync_minutes,
-            move || {
-                session.change(Preferences {
-                    sync_minutes,
-                    ..prefs
-                });
-            },
-        ));
-    }
-    syncs = syncs.child(intervals).child(
-        text(t!("prefs.syncHint"))
-            .text_sm()
-            .text_color(|| theme().muted_foreground),
-    );
     scroll()
         .flex_1()
         .child(
             view()
+                .w_full()
                 .gap_6()
                 .max_w(px(760.))
-                .child(
-                    section(t!("prefs.interface"))
-                        .child(
-                            preference(t!("prefs.language"))
-                                .child(choice("简体中文", !prefs.english, move || {
-                                    session.change(Preferences {
-                                        english: false,
-                                        ..prefs
-                                    })
-                                }))
-                                .child(choice("English", prefs.english, move || {
-                                    session.change(Preferences {
-                                        english: true,
-                                        ..prefs
-                                    })
-                                })),
-                        )
-                        .child(modes),
-                )
+                .child(section(t!("prefs.interface")).child(languages).child(modes))
                 .child(
                     section(t!("prefs.window"))
                         .child(startup_row(session))
@@ -495,50 +566,18 @@ pub fn page(session: Session) -> AnyElement {
                 .child(syncs)
                 .child(
                     section(t!("prefs.skills"))
-                        .child(
-                            preference(t!("skills.mode")).child(
-                                lb::toggle_group()
-                                    .variant(lb::ToggleVariant::Outline)
-                                    .role(Some(AccessibilityRole::Radiogroup))
-                                    .accessibility_label(t!("skills.mode"))
-                                    .value(move || {
-                                        Some(vec![SharedString::from(if prefs.link_skills {
-                                            "link"
-                                        } else {
-                                            "copy"
-                                        })])
-                                    })
-                                    .on_change(move |value: &Vec<SharedString>| {
-                                        let link = value.iter().any(|item| item.as_ref() == "link");
-                                        if link != prefs.link_skills {
-                                            session.change(Preferences {
-                                                link_skills: link,
-                                                ..prefs
-                                            });
-                                        }
-                                    })
-                                    .child(
-                                        lb::toggle_group_item()
-                                            .value("copy")
-                                            .child(t!("skills.copy")),
-                                    )
-                                    .child(
-                                        lb::toggle_group_item()
-                                            .value("link")
-                                            .child(t!("skills.link")),
-                                    ),
-                            ),
-                        )
+                        .child(mode)
                         .child(dynamic(move || {
-                            if !prefs.link_skills {
-                                return view().into_element();
-                            }
-                            let message =
+                            let prefs = session.prefs.get();
+                            let message = if prefs.link_skills {
                                 if home().is_ok_and(|root| pica::symlinks_available(&root)) {
                                     t!("skills.modeHint")
                                 } else {
                                     t!("skills.linkUnavailable")
-                                };
+                                }
+                            } else {
+                                t!("skills.copyHint")
+                            };
                             text(message)
                                 .text_sm()
                                 .text_color(|| theme().muted_foreground)

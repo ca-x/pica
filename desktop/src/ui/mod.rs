@@ -291,20 +291,27 @@ pub fn action(label: impl Into<String>, primary: bool, run: impl Fn() + 'static)
         .into_element()
 }
 
-/// A button in a single-choice group that exposes its selected state.
-pub fn choice(label: impl Into<String>, selected: bool, run: impl Fn() + 'static) -> AnyElement {
-    let label = label.into();
-    lb::button()
-        .variant(if selected {
-            lb::ButtonVariant::Default
-        } else {
-            lb::ButtonVariant::Outline
-        })
-        .selected(selected)
-        .accessibility_label(label.clone())
-        .on_press(move |_: &_| run())
-        .child(label)
-        .into_element()
+/// A connected single-choice segmented control that exposes radio-group semantics.
+pub fn choices(
+    label: impl Into<String>,
+    value: impl Fn() -> String + 'static,
+    options: Vec<(String, String)>,
+    change: impl Fn(String) + 'static,
+) -> AnyElement {
+    let mut group = lb::toggle_group()
+        .variant(lb::ToggleVariant::Outline)
+        .role(Some(AccessibilityRole::Radiogroup))
+        .accessibility_label(label.into())
+        .value(move || Some(vec![SharedString::from(value())]))
+        .on_change(move |values: &Vec<SharedString>| {
+            if let Some(first) = values.first() {
+                change(first.to_string());
+            }
+        });
+    for (id, text) in options {
+        group = group.child(lb::toggle_group_item().value(id).child(text));
+    }
+    group.into_element()
 }
 
 /// An icon-only action button with a tooltip and an accessible name.
