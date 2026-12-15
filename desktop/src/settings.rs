@@ -83,6 +83,16 @@ fn startup_row(session: Session) -> AnyElement {
 
 pub fn appearance(prefs: Preferences) {
     use nsh_longbridge::labels::Label;
+    // The app's selection blue, light and dark: a selected option, tab or
+    // navigation row has to read at a glance, on the default neutral theme.
+    let selection = nsh_core::element::AdaptiveColor::rgb(0xDBEAFE, 0x1E3A8A);
+    let selection_foreground = nsh_core::element::AdaptiveColor::rgb(0x1E40AF, 0xDBEAFE);
+    let mut tokens = nsh_core::element::Tokens::default();
+    tokens.set_color("toggle-pressed", selection);
+    tokens.set_color("toggle-pressed-foreground", selection_foreground);
+    tokens.set_color("button-secondary", selection);
+    tokens.set_color("button-secondary-foreground", selection_foreground);
+    set_tokens(tokens);
     nsh_longbridge::set_translator(|label| {
         Some(
             match label {

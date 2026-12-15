@@ -34,7 +34,11 @@ pub fn nav_button(
             });
     }
     let button = lb::button()
-        .variant(lb::ButtonVariant::Ghost)
+        .variant(if selected {
+            lb::ButtonVariant::Secondary
+        } else {
+            lb::ButtonVariant::Ghost
+        })
         .selected(selected)
         .accessibility_label(label.clone())
         .on_press(move |_: &_| run());
