@@ -759,6 +759,7 @@ pub fn page(session: Session) -> AnyElement {
                 let hit = online::Hit {
                     source: name.clone(),
                     id: id.clone(),
+                    description: String::new(),
                 };
                 menu = menu
                     .child(action(t!("skills.refresh"), false, move || {

@@ -12,6 +12,9 @@ pub struct Hit {
     pub source: String,
     #[serde(rename = "skillId")]
     pub id: String,
+    /// The skill's description, when the search result or repository has one.
+    #[serde(default)]
+    pub description: String,
 }
 
 impl Store {
@@ -215,11 +218,19 @@ pub fn find(input: &str) -> Result<Vec<Hit>> {
     ensure!(!input.is_empty(), "Enter a keyword / 请输入关键词");
     if input.contains('/') {
         let (source, url) = repository(input)?;
-        return Ok(archive(client()?.get(url).send()?.error_for_status()?)?
-            .into_keys()
-            .map(|id| Hit {
-                source: source.clone(),
-                id,
+        let skills = archive(client()?.get(url).send()?.error_for_status()?)?;
+        return Ok(skills
+            .into_iter()
+            .map(|(id, files)| {
+                let description = files
+                    .get("SKILL.md")
+                    .map(|value| metadata(value, "description"))
+                    .unwrap_or_default();
+                Hit {
+                    source: source.clone(),
+                    id,
+                    description,
+                }
             })
             .collect());
     }

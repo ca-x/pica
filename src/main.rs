@@ -530,13 +530,22 @@ fn main() -> Result<()> {
         }
         Action::FindSkills { query } => {
             for hit in pica::online::find(&query)? {
-                println!("{}  {}", hit.source, hit.id);
+                if hit.description.is_empty() {
+                    println!("{}  {}", hit.source, hit.id);
+                } else {
+                    println!("{}  {}  {}", hit.source, hit.id, hit.description);
+                }
             }
             return Ok(());
         }
-        Action::InstallSkill { source, id } => {
-            pica::online::install(&root, &pica::online::Hit { source, id })?
-        }
+        Action::InstallSkill { source, id } => pica::online::install(
+            &root,
+            &pica::online::Hit {
+                source,
+                id,
+                description: String::new(),
+            },
+        )?,
         Action::Sync => Store::change(&root, Store::sync)?,
         Action::Status { agent } => {
             let plugin = pica::agents::get(&agent)?;
@@ -576,11 +585,16 @@ fn main() -> Result<()> {
             let store = Store::load(&root)?;
             for (name, source) in store.sources.into_iter().chain(store.library) {
                 println!("{name}  {}", source.url);
-                for (id, vendor) in source.models {
+                for (id, vendor) in &source.models {
                     println!("  model {id:?}  {vendor:?}")
                 }
                 for id in source.skills.keys() {
-                    println!("  skill {id:?}")
+                    let description = pica::online::description(&source, id);
+                    if description.is_empty() {
+                        println!("  skill {id:?}")
+                    } else {
+                        println!("  skill {id:?}  {description}")
+                    }
                 }
                 for id in source.mcp.keys() {
                     println!("  mcp   {id:?}")
