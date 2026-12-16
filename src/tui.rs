@@ -112,35 +112,140 @@ fn preview_changes(files: &[agents::Change]) -> String {
 }
 
 impl App<'_> {
-    fn hint(&self) -> &'static str {
+    fn page_keys(&self) -> Vec<(&'static str, &'static str)> {
+        let tr = |zh, en| self.tr(zh, en);
         match PAGES[self.page] {
-            "agent" if self.picker.is_some() => self.tr("搜索 /  Enter 选择目标  Esc 返回", "/ Search  Enter Choose target  Esc Back"),
-            "agent" => self.tr(
-                "● 当前  Enter 设为目标  i 详情  e 编辑  m 多目标技能",
-                "● Current  Enter Target  i Info  e Edit  m Multi-agent skills",
-            ),
-            "provider" => self.tr(
-                "n 添加提供商    s 刷新    d 移除    Enter 地址",
-                "n Add provider    s Refresh    d Remove    Enter Endpoint",
-            ),
-            "model" => self.tr(
-                "Enter 配置  @ 快速应用  a 目标  Space 多选  A 全选  I 反选  f 收藏  F 只看收藏",
-                "Enter Apply  @ Quick apply  a Agent  Space Mark  A All  I Invert  f Star  F Starred",
-            ),
-            "skill" => self.tr(
-                "a 目标  m 多目标  Space 勾选  A 全选  I 反选  b 预览应用  x 撤销\nEnter 操作  d 待移除  @ 快速应用  i 详情",
-                "a Agent  m Multi  Space Toggle  A All  I Invert  b Review  x Reset\nEnter Action  d Stage removal  @ Quick apply  i Info",
-            ),
-            "mcp" => self.tr(
-                "Enter 分配    d 移除    a 选择智能体",
-                "Enter Assign    d Remove    a Choose agent",
-            ),
-            _ => self.tr(
-                "Enter 追加到指令文件    a 选择智能体",
-                "Enter Append to instructions    a Choose agent",
-            ),
+            "agent" if self.picker.is_some() => vec![
+                ("Enter", tr("选目标", "Choose")),
+                ("Esc", tr("返回", "Back")),
+            ],
+            "agent" if self.selection.multi() => vec![
+                ("Space", tr("勾选", "Mark")),
+                ("b", tr("预览", "Review")),
+                ("Esc", tr("返回", "Back")),
+                ("A", tr("全选", "Select all")),
+                ("I", tr("反选", "Invert")),
+                ("x", tr("清除选择", "Clear selection")),
+            ],
+            "agent" => vec![
+                ("Enter", tr("设为目标", "Target")),
+                ("i", tr("详情", "Info")),
+                ("e", tr("编辑", "Edit")),
+                ("m", tr("多目标技能", "Multi-agent skills")),
+            ],
+            "provider" => vec![
+                ("n", tr("添加", "Add")),
+                ("s", tr("刷新", "Refresh")),
+                ("d", tr("移除", "Remove")),
+                ("Enter", tr("地址", "Endpoint")),
+            ],
+            "model" => vec![
+                ("Enter", tr("配置", "Apply")),
+                ("@", tr("快速应用", "Quick apply")),
+                ("a", tr("目标", "Agent")),
+                ("f", tr("收藏", "Star")),
+                ("F", tr("只看收藏", "Starred only")),
+                ("Space", tr("勾选", "Mark")),
+                ("A", tr("全选", "Select all")),
+                ("I", tr("反选", "Invert")),
+                ("x", tr("清除选择", "Clear selection")),
+            ],
+            "skill" => vec![
+                ("Space", tr("勾选", "Mark")),
+                (
+                    "b",
+                    if self.selection.multi() {
+                        tr("选目标", "Choose agents")
+                    } else {
+                        tr("预览", "Review")
+                    },
+                ),
+                ("a", tr("目标", "Agent")),
+                ("i", tr("详情", "Info")),
+                ("m", tr("切换多目标", "Toggle multi-agent")),
+                ("Enter", tr("操作", "Action")),
+                ("d", tr("暂存移除", "Stage removal")),
+                ("@", tr("快速应用", "Quick apply")),
+                ("A", tr("全选", "Select all")),
+                ("I", tr("反选", "Invert")),
+                ("x", tr("清除选择或改动", "Clear selection or changes")),
+            ],
+            "mcp" => vec![
+                ("Enter", tr("分配", "Assign")),
+                ("d", tr("移除", "Remove")),
+                ("a", tr("目标", "Agent")),
+                ("i", tr("详情", "Info")),
+            ],
+            _ => vec![
+                ("Enter", tr("追加", "Append")),
+                ("a", tr("目标", "Agent")),
+                ("i", tr("详情", "Info")),
+            ],
         }
     }
+
+    fn search_keys(&self) -> [(&'static str, &'static str); 3] {
+        [
+            (
+                "Enter",
+                if self.picker.is_some() {
+                    self.tr("选目标", "Choose")
+                } else {
+                    self.tr("保留筛选", "Keep filter")
+                },
+            ),
+            ("Ctrl+U", self.tr("清空", "Clear")),
+            ("Ctrl+W", self.tr("删词", "Delete word")),
+        ]
+    }
+
+    fn help_lines(&self) -> Text<'static> {
+        let global = [
+            ("↑↓ / j k", self.tr("移动", "Move")),
+            ("Tab / 1–6", self.tr("切换页面", "Switch page")),
+            ("/", self.tr("搜索", "Search")),
+            (
+                "Esc",
+                self.tr("关闭、返回或清空搜索", "Close, go back or clear search"),
+            ),
+            ("PgUp / PgDn", self.tr("翻页", "Page up or down")),
+            ("Home / End", self.tr("跳首尾", "Jump to start or end")),
+            ("r", self.tr("重载", "Reload")),
+            ("l", self.tr("切换语言", "Switch language")),
+            ("q", self.tr("退出", "Quit")),
+        ];
+        let mut lines = vec![Line::from(self.tr("全局", "Global")).bold()];
+        for (key, label) in global {
+            lines.push(Line::from(vec![
+                format!("{key:<13}").cyan(),
+                Span::raw(label),
+            ]));
+        }
+        lines.push(Line::default());
+        lines.push(Line::from(self.tr("本页", "This page")).bold());
+        for (key, label) in self.page_keys() {
+            lines.push(Line::from(vec![
+                format!("{key:<13}").cyan(),
+                Span::raw(label),
+            ]));
+        }
+        Text::from(lines)
+    }
+
+    fn shortcut_line(
+        keys: impl IntoIterator<Item = (&'static str, &'static str)>,
+    ) -> Line<'static> {
+        let mut parts = Vec::new();
+        for (key, label) in keys {
+            parts.extend([
+                Span::raw("  "),
+                Span::styled(key, Style::new().cyan().bold()),
+                Span::raw(format!(" {label}")),
+            ]);
+        }
+        Line::from(parts)
+    }
+
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         if too_small(area) {
@@ -362,74 +467,64 @@ impl App<'_> {
                 inside,
             );
         }
-        let actions = if self.typing {
-            if self.picker.is_some() {
-                self.tr(
-                    "搜索 Agent · Enter 确认目标 · Esc 返回",
-                    "Find agent · Enter Choose · Esc Back",
-                )
-            } else {
-                self.tr(
-                    "Enter 保留筛选   Ctrl+U 清空   Ctrl+W 删除词",
-                    "Enter Keep filter   Ctrl+U Clear   Ctrl+W Delete word",
-                )
+        let page_keys = self.page_keys();
+        let (main, more) = page_keys.split_at(page_keys.len().min(if compact { 2 } else { 4 }));
+        if self.typing {
+            frame.render_widget(
+                Paragraph::new(Self::shortcut_line(
+                    self.search_keys()
+                        .into_iter()
+                        .take(if compact { 2 } else { 3 }),
+                )),
+                hint,
+            );
+        } else {
+            let mut shortcuts = vec![Self::shortcut_line(main.iter().copied())];
+            if compact && !more.is_empty() {
+                shortcuts.push(Self::shortcut_line(more.iter().copied().take(2)));
             }
-        } else if self.selection.multi() && kind == "skill" {
-            self.tr(
-                "Space 选择  A 全选  I 反选  x 清空\nb 选择目标  m 单目标",
-                "Space Mark  A All  I Invert  x Clear\nb Choose agents  m Single",
-            )
-        } else if self.selection.multi() && kind == "agent" {
-            self.tr(
-                "Space 选择  A 全选  I 反选  x 清空\nb 预览应用  Esc 返回选技能",
-                "Space Mark  A All  I Invert  x Clear\nb Review  Esc Back to skills",
-            )
-        } else if compact && kind == "model" {
-            self.tr(
-                "Enter 配置 @ 快速应用 a 目标\nSpace 勾选 f 收藏 F 只看收藏",
-                "Enter Apply @ Quick apply a Agent\nSpace Mark f Star F Starred",
-            )
-        } else if compact && kind == "skill" {
-            self.tr(
-                "a 目标 m 多目标 Space 勾选\nA 全选 I 反选 b 预览 x 撤销 i 详情",
-                "a Agent m Multi Space Toggle\nA All I Invert b Review x Reset i Info",
-            )
-        } else {
-            self.hint()
-        };
-        frame.render_widget(
-            Paragraph::new(format!("  {actions}"))
-                .cyan()
-                .wrap(Wrap { trim: false }),
-            hint,
-        );
-        let shortcuts = if self.typing {
-            self.tr("  ↑↓ 进入结果列表", "  ↑↓ Browse results")
-        } else if compact {
-            self.tr(
-                " ↑↓移动 Tab切页 /搜索 l语言 ?帮助 q退出",
-                " ↑↓ Move Tab / Find l Lang ? Help q Quit",
-            )
-        } else {
-            self.tr(
-                "  ↑↓ 选择    Tab 切换    / 搜索    Esc 返回    l 语言    ? 快捷键    q 退出",
-                "  ↑↓ Move  Tab Switch  / Search  Esc Back  l Language  ? Help  q Quit",
-            )
-        };
-        let shortcuts = self
+            frame.render_widget(Paragraph::new(shortcuts), hint);
+        }
+        let help_label = self.tr("全部", "Help");
+        let [controls, help_area] =
+            Layout::horizontal([Constraint::Fill(1), Constraint::Length(9)]).areas(footer);
+        let line = if let Some(message) = self
             .notice
             .as_ref()
             .filter(|(_, until)| Instant::now() < *until)
             .and_then(|(message, _)| message.lines().next())
-            .unwrap_or(shortcuts);
-        frame.render_widget(Paragraph::new(shortcuts).bold(), footer);
+        {
+            Line::from(message)
+        } else {
+            let mut keys = vec![
+                ("↑↓", self.tr("移动", "Move")),
+                ("Tab", self.tr("切页", "Tabs")),
+                ("/", self.tr("搜索", "Find")),
+            ];
+            if self.picker.is_some() || self.typing || !self.query.is_empty() {
+                keys.push((
+                    "Esc",
+                    if self.picker.is_some() {
+                        self.tr("返回", "Back")
+                    } else {
+                        self.tr("清空", "Clear")
+                    },
+                ));
+            }
+            Self::shortcut_line(keys)
+        };
+        frame.render_widget(Paragraph::new(line), controls);
+        frame.render_widget(
+            Paragraph::new(Self::shortcut_line([("?", help_label)]).right_aligned()),
+            help_area,
+        );
         if let Some(form) = &self.form {
             form.draw(self, frame);
         }
         let foreground_worker = self.worker.as_ref().filter(|worker| !worker.background);
         if self.help || !self.message.is_empty() || foreground_worker.is_some() {
             let message = if self.help {
-                format!("{}\n\n{}\n\n{}",self.hint(),self.tr("l 切换语言 · 1–6 切换页面 · j/k 上下 · PgUp/PgDn 翻页 · Home/End 首尾\n/ 输入关键词，Enter 保留筛选，Esc 清空 · r 重载 · n 添加提供商","l Language · 1–6 Tabs · j/k Move · PgUp/PgDn Page · Home/End Jump\n/ Search · Enter Keep filter · Esc Clear · r Reload · n Add provider"),self.tr("模型、技能、智能体：Space 多选，A 全选筛选结果，I 反选，x 清空。f 批量切换收藏，b 分配技能。@ 选择 Agent 快速应用当前模型或所选技能。搜索时 Ctrl+U 清空，Ctrl+W 删除词，Ctrl+N/P 移动。\n单目标：a 切换，+ 新增，- 移除，b 预览，y 应用。多目标：m 进入，选技能，b 选目标，b 预览，y 只补装。","Space Mark · A Select filtered · I Invert filtered · x Clear · f Toggle stars · b Assign skills · @ Apply current model or marked skills to an agent. Search: Ctrl+U clear, Ctrl+W delete word, Ctrl+N/P move.\nSingle: a Target, + Add, - Remove, b Review, y Apply. Multi: m, mark skills, b, mark agents, b Review, y Install missing."))
+                self.help_lines()
             } else if let Some(worker) = foreground_worker {
                 let phase = if self.exit_after_write {
                     self.tr("正在写入，完成后退出", "Writing changes before exit")
@@ -443,8 +538,9 @@ impl App<'_> {
                     worker.name,
                     worker.started.elapsed().as_secs()
                 )
+                .into()
             } else {
-                self.message.clone()
+                self.message.clone().into()
             };
             let bottom = if foreground_worker.is_some() {
                 if self.exit_after_write {
@@ -722,7 +818,7 @@ fn all_tabs_keep_navigation_visible_at_small_sizes() -> Result<()> {
                     .iter()
                     .map(|cell| cell.symbol())
                     .collect::<String>();
-                assert!(footer.contains('q'), "page {page} width {width}: {footer}");
+                assert!(footer.contains('?'), "page {page} width {width}: {footer}");
             }
         }
     }
@@ -745,7 +841,7 @@ fn compact_navigation_and_dialog_focus() -> Result<()> {
             .map(|cell| cell.symbol())
             .collect::<String>()
     };
-    assert!(screen().contains("6 Prompts") && screen().contains("q Quit"));
+    assert!(screen().contains("6 Prompts") && screen().contains("? Help"));
     app.key(Char('/'), 2)?;
     app.query = "长搜索词".repeat(20);
     terminal.draw(|frame| app.draw(frame))?;
@@ -762,6 +858,14 @@ fn compact_navigation_and_dialog_focus() -> Result<()> {
     app.key(Esc, 2)?;
     app.key(Char('?'), 2)?;
     terminal.draw(|frame| app.draw(frame))?;
+    let help = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(help.contains("Global") && !help.contains("Quick apply"));
     app.key(PageDown, 2)?;
     assert!(app.help && app.scroll == 2);
     app.key(PageUp, 2)?;
