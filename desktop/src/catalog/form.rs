@@ -147,6 +147,7 @@ pub(super) fn settings_form(session: Session, agent: agents::Agent, file: Rc<Dra
             );
         }
     }
+    let cancel_inputs = inputs.clone();
     view()
         .flex_1()
         .gap_3()
@@ -174,8 +175,18 @@ pub(super) fn settings_form(session: Session, agent: agents::Agent, file: Rc<Dra
                     }),
                     false,
                     move || {
-                        session.clear_status();
-                        session.draft.set(None)
+                        let close = move || {
+                            session.clear_status();
+                            session.draft.set(None);
+                        };
+                        if cancel_inputs
+                            .iter()
+                            .any(|(_, original, input)| *original != input.get_untracked())
+                        {
+                            confirm_discard(session, close);
+                        } else {
+                            close();
+                        }
                     },
                 ))
                 .child(action(

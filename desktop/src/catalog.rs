@@ -455,6 +455,23 @@ impl Session {
         })
     }
 }
+fn confirm_discard(session: Session, done: impl FnOnce() + 'static) {
+    let answer = nsh_base::alert_dialog()
+        .title(t!("editor.unsaved"))
+        .description(t!("editor.discardHint"))
+        .action("discard", t!("editor.discard"))
+        .cancel("keep", t!("editor.keepEditing"))
+        .close_on_escape(true)
+        .show();
+    session.task(async move {
+        if let Ok(result) = answer.await
+            && result.action.as_deref() == Some("discard")
+        {
+            done();
+        }
+    });
+}
+
 pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
     if file.form
         && let Ok(agent) = agents::get(file.agent)
@@ -470,21 +487,7 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
         _ => "json",
     };
     let backup = file.path.with_added_extension("pica.bak");
-    let mut buttons = toolbar().child(action(t!("editor.cancel"), false, move || {
-        session.draft.set(None);
-        session.clear_status();
-    }));
-    if backup.is_file() && !backup.is_symlink() {
-        buttons =
-            buttons.child(action(
-                t!("editor.backup"),
-                false,
-                move || match std::fs::read_to_string(&backup) {
-                    Ok(value) => draft.set(value.into()),
-                    Err(err) => session.fail(err.to_string()),
-                },
-            ))
-    }
+    let previous_draft = signal(None::<SharedString>);
     let panel = view()
         .flex_1()
         .gap_3()
@@ -506,13 +509,83 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
             .child(code(content, syntax));
         companions.push(content);
     }
+    let companions = Rc::new(companions);
+    let edited = {
+        let companions = companions.clone();
+        let file = file.clone();
+        move || {
+            draft.get_untracked().as_ref() != file.content
+                || companions
+                    .iter()
+                    .zip(&file.companions)
+                    .any(|(signal, (_, _, original))| signal.get_untracked().as_bytes() != original)
+        }
+    };
+    let mut buttons = toolbar().child(action(t!("editor.cancel"), false, {
+        let edited = edited.clone();
+        move || {
+            let close = move || {
+                session.draft.set(None);
+                session.clear_status();
+            };
+            if edited() {
+                confirm_discard(session, close);
+            } else {
+                close();
+            }
+        }
+    }));
+    if backup.is_file() && !backup.is_symlink() {
+        buttons = buttons.child(dynamic(move || {
+            if previous_draft.get().is_some() {
+                return action(t!("editor.restoreDraft"), false, move || {
+                    if let Some(previous) = previous_draft.get_untracked() {
+                        draft.set(previous);
+                        previous_draft.set(None);
+                    }
+                });
+            }
+            let backup = backup.clone();
+            let edited = edited.clone();
+            action(t!("editor.backup"), false, move || {
+                let load = {
+                    let backup = backup.clone();
+                    move || match std::fs::read_to_string(&backup) {
+                        Ok(value) => {
+                            previous_draft.set(Some(draft.get_untracked()));
+                            draft.set(value.into());
+                        }
+                        Err(error) => session.fail(error.to_string()),
+                    }
+                };
+                if edited() {
+                    let answer = nsh_base::alert_dialog()
+                        .title(t!("editor.unsaved"))
+                        .description(t!("editor.backupHint"))
+                        .action("preview", t!("editor.backup"))
+                        .cancel("keep", t!("editor.keepEditing"))
+                        .close_on_escape(true)
+                        .show();
+                    session.task(async move {
+                        if let Ok(result) = answer.await
+                            && result.action.as_deref() == Some("preview")
+                        {
+                            load();
+                        }
+                    });
+                } else {
+                    load();
+                }
+            })
+        }));
+    }
     buttons = buttons.child(action(t!("editor.save"), true, move || {
         let mut changes = vec![(
             file.path.clone(),
             file.original.clone(),
             draft.get().as_bytes().to_vec(),
         )];
-        for ((path, original, _), content) in file.companions.iter().zip(&companions) {
+        for ((path, original, _), content) in file.companions.iter().zip(companions.iter()) {
             changes.push((
                 path.clone(),
                 original.clone(),
@@ -528,7 +601,17 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
             Err(err) => session.fail(err.to_string()),
         }
     }));
-    panel.child(editors).child(buttons).into_element()
+    panel
+        .child(dynamic(move || {
+            if previous_draft.get().is_some() {
+                text(t!("editor.viewingBackup")).into_element()
+            } else {
+                view().into_element()
+            }
+        }))
+        .child(editors)
+        .child(buttons)
+        .into_element()
 }
 pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
     let Ok(plugins) = agents::all() else {

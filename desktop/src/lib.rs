@@ -69,6 +69,7 @@ struct Session {
     queued: Stored<std::collections::VecDeque<Box<dyn FnOnce()>>>,
     syncing: Signal<bool>,
     checking: Signal<bool>,
+    new_provider: Signal<Option<ProviderDraft>>,
     section: Signal<&'static str>,
     agent: Signal<&'static str>,
 }
@@ -234,29 +235,69 @@ impl Session {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct ProviderDraft {
+    template: &'static str,
+    name: Signal<String>,
+    address: Signal<String>,
+    key: Signal<String>,
+    model: Signal<String>,
+    auto: Signal<bool>,
+}
+
 fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -> AnyElement {
     let replace = existing.is_some();
-    let name = signal(existing.map_or(page.id, |(name, _)| name).to_owned());
-    let address = signal(
-        existing
-            .map_or(page.url, |(_, source)| &source.url)
-            .to_owned(),
-    );
-    let key = signal(String::new());
-    let model = signal(existing.map_or_else(
-        || page.model.to_owned(),
-        |(_, source)| {
-            if page.form.fields.contains(&Field::Model)
-                && !source.discovered
-                && source.models.len() == 1
-            {
-                source.models.keys().next().cloned().unwrap_or_default()
-            } else {
-                String::new()
-            }
-        },
-    ));
-    let auto = signal(existing.is_none_or(|(_, source)| source.sync_enabled()));
+    let make_draft = || {
+        let name = signal(existing.map_or(page.id, |(name, _)| name).to_owned());
+        let address = signal(
+            existing
+                .map_or(page.url, |(_, source)| &source.url)
+                .to_owned(),
+        );
+        let key = signal(String::new());
+        let model = signal(existing.map_or_else(
+            || page.model.to_owned(),
+            |(_, source)| {
+                if page.form.fields.contains(&Field::Model)
+                    && !source.discovered
+                    && source.models.len() == 1
+                {
+                    source.models.keys().next().cloned().unwrap_or_default()
+                } else {
+                    String::new()
+                }
+            },
+        ));
+        let auto = signal(existing.is_none_or(|(_, source)| source.sync_enabled()));
+        ProviderDraft {
+            template: page.id,
+            name,
+            address,
+            key,
+            model,
+            auto,
+        }
+    };
+    let ProviderDraft {
+        name,
+        address,
+        key,
+        model,
+        auto,
+        ..
+    } = if replace {
+        make_draft()
+    } else if let Some(draft) = session
+        .new_provider
+        .get_untracked()
+        .filter(|draft| draft.template == page.id)
+    {
+        draft
+    } else {
+        let draft = session.owner.run(make_draft);
+        session.new_provider.set(Some(draft));
+        draft
+    };
     let mut form = view()
         .gap_3()
         .max_w(px(640.))
@@ -308,6 +349,9 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
                             })
                         },
                         move || {
+                            if !replace {
+                                session.new_provider.set(None);
+                            }
                             session.initialize_source(page, saved.clone());
                             if session.section.get_untracked() == origin
                                 && session.draft.get_untracked().is_none()
@@ -482,6 +526,7 @@ pub fn App() -> impl IntoElement {
                 queued: stored(Default::default()),
                 syncing: signal(false),
                 checking: signal(false),
+                new_provider: signal(None),
                 section: signal("sources"),
                 agent: signal("codex"),
             };
@@ -960,6 +1005,10 @@ fn browse() -> Result<(), String> {
     app.press("编辑 config.toml")?;
     app.wait_for("预览上次备份")?;
     app.press("预览上次备份")?;
+    app.wait_for("正在查看备份，尚未写入。")?;
+    app.press("恢复编辑内容")?;
+    app.wait_for_gone("正在查看备份，尚未写入。", Duration::from_secs(2))?;
+    app.press("预览上次备份")?;
     app.press("校验并保存")?;
     assert_eq!(
         std::fs::read_to_string(&config).unwrap(),
@@ -969,6 +1018,11 @@ fn browse() -> Result<(), String> {
     app.wait_for("推理强度")?;
     app.type_text("上下文窗口", "12345")?;
     app.press("取消")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("继续编辑".into()))?;
+    assert_eq!(app.screen().input_field_text("上下文窗口")?, Some("12345"));
+    app.press("取消")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("放弃改动".into()))?;
+
     assert_eq!(
         std::fs::read_to_string(&config).unwrap(),
         "model = 'before'\n"
@@ -1054,6 +1108,16 @@ fn browse() -> Result<(), String> {
     app.wait_for("自动同步可用的 MCP、技能和提示词")?;
     assert!(!app.shows("检测同步能力"));
     assert!(!app.shows("获取网站图标"));
+    app.clear("提供商名称")?;
+    app.type_text("提供商名称", "saved-draft")?;
+    app.press("模型")?;
+    app.press("提供商")?;
+    app.press("添加提供商")?;
+    assert_eq!(
+        app.screen().input_field_text("提供商名称")?,
+        Some("saved-draft")
+    );
+
     app.press("技能")?;
     app.wait_for("review")?;
     app.press("选择")?;
@@ -1358,6 +1422,8 @@ fn browse() -> Result<(), String> {
             .contains(&("work".into(), "timed".into()))
     );
     server.join().unwrap();
+    std::fs::write(&config, "model = 'before'\n").map_err(|error| error.to_string())?;
+
     drop(app);
     let mut config_ui = EngineConfig::new(root());
     config_ui.viewport = nsh_core::Size::new(px(960.), px(720.));
