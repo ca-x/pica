@@ -6,6 +6,7 @@
   "profile.changed":"配置已被其他程序修改。请返回模型列表，重新打开配置。",
   "option.session_turns":"会话轮数上限（-1 不限）", "option.checkpoints":"启用会话恢复点", "option.memory_usage":"显示内存占用",
   "option.context_tokens":"上下文 Token 数", "option.concurrency":"最大并发数", "option.timeout_seconds":"超时时间（秒）", "option.output_tokens":"最大输出 Token 数", "option.tool_iterations":"工具调用轮数上限",
+  "form.editConfig":"编辑配置",
   "form.session":"会话与显示", "form.turns":"正整数或 -1，留空使用默认值",
   "profile.noCurrent":"未识别到当前模型，请在列表中选择。",
   "profile.switch":"保存前会备份已有配置。已有会话可能需要重启才能使用新模型。", "profile.add":"添加后，请在客户端内选择该模型。", "profile.manual":"此客户端需手动接入。复制模型 ID 和对应协议的地址，在客户端中填写提供商的 API 密钥。", "profile.model":"主模型", "profile.back":"返回模型列表", "profile.choose":"请从所选来源中选择模型", "profile.saveSwitch":"保存并切换", "profile.edit":"配置",

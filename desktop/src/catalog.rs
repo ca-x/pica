@@ -787,7 +787,6 @@ fn model_list(
             .ok()?
             .configured_model(&home().ok()?, &session.data.get())
     });
-    let advanced = signal(false);
     let grouped = signal(configure);
     let by_source = computed(move || grouped.get() && query.get().trim().is_empty());
     let folded = session.folded_paths;
@@ -819,80 +818,93 @@ fn model_list(
         }
     };
     let options = dynamic(move || {
-        let mut files = toolbar();
-        if let Ok(agent) = agents::get(session.agent.get()) {
-            if let Some((Some(source), model)) = current.get() {
-                files = files.child(icon_action(
-                    Lucide::SquarePen,
-                    t!("profile.current"),
-                    lb::ButtonVariant::Outline,
-                    move || {
-                        edit_model(agent, source.clone(), model.clone());
-                    },
-                ));
-            }
-            let open = move |index, form| {
-                session.open(form, "editor.save", None, move || {
-                    let path = agent.path(&home()?, index)?;
-                    let bytes = pica::read(&path)?;
-                    Ok(vec![(path, bytes.clone(), bytes)])
-                })
-            };
-            if !agent.options().is_empty() {
-                files = files.child(icon_action(
-                    Lucide::Settings,
-                    t!("form.settings"),
-                    lb::ButtonVariant::Outline,
-                    move || open(agent.option_file(), true),
-                ));
-            }
-            if !agent.files.is_empty() {
-                files = files.child(icon_action(
-                    Lucide::SlidersHorizontal,
-                    t!("form.advanced"),
-                    if advanced.get() {
-                        lb::ButtonVariant::Secondary
-                    } else {
-                        lb::ButtonVariant::Outline
-                    },
-                    move || advanced.set(!advanced.get_untracked()),
-                ));
-            }
-            if agent.skills {
-                session.config_revision.get();
-                match home().and_then(|root| pica::local(&root, agent.id)) {
-                    Ok(ids) => {
-                        files = files.child(action(
-                            t!("skills.installed", count = ids.len()),
-                            false,
-                            move || session.navigate("agent-skills"),
-                        ))
-                    }
-                    Err(error) => files = files.child(text(error.to_string()).text_sm()),
+        let Ok(agent) = agents::get(session.agent.get()) else {
+            return view().into_element();
+        };
+        let active = current.get();
+        let current_label = if let Some((source, model)) = &active {
+            source
+                .as_ref()
+                .map_or_else(|| model.clone(), |source| format!("{source} / {model}"))
+        } else {
+            t!(match agent.model_action() {
+                ModelAction::Manual => "models.inApp",
+                ModelAction::Export => "models.import",
+                ModelAction::Add => "profile.add",
+                ModelAction::Switch => "profile.noCurrent",
+            })
+        };
+        let open = move |index, form| {
+            session.open(form, "editor.save", None, move || {
+                let path = agent.path(&home()?, index)?;
+                let bytes = pica::read(&path)?;
+                Ok(vec![(path, bytes.clone(), bytes)])
+            })
+        };
+        let mut controls = toolbar();
+        if !agent.files.is_empty() {
+            controls = controls.child(action(t!("form.editConfig"), false, move || open(0, false)));
+        }
+        if !agent.options().is_empty() {
+            controls = controls.child(action(t!("form.settings"), false, move || {
+                open(agent.option_file(), true)
+            }));
+        }
+        if agent.skills {
+            session.config_revision.get();
+            match home().and_then(|root| pica::local(&root, agent.id)) {
+                Ok(ids) => {
+                    controls = controls.child(action(
+                        t!("skills.installed", count = ids.len()),
+                        false,
+                        move || session.navigate("agent-skills"),
+                    ))
                 }
-            }
-            for (index, name) in agent.files.iter().enumerate().filter(|_| advanced.get()) {
-                files = files.child(action(t!("editor.open", name = name), false, move || {
-                    open(index, false)
-                }))
-            }
-            if let Some((source, model)) = current.get() {
-                let name = source.map_or(model.clone(), |source| format!("{source} / {model}"));
-                files = files.child(text(t!("form.current", name = name)).truncate());
-            } else {
-                files = files.child(
-                    text(t!(match agent.model_action() {
-                        ModelAction::Manual => "models.inApp",
-                        ModelAction::Export => "models.import",
-                        ModelAction::Add => "profile.add",
-                        ModelAction::Switch => "profile.noCurrent",
-                    }))
-                    .text_sm()
-                    .text_color(|| theme().muted_foreground),
-                );
+                Err(error) => controls = controls.child(text(error.to_string()).text_sm()),
             }
         }
-        files
+        if !agent.files.is_empty() || active.as_ref().is_some_and(|(source, _)| source.is_some()) {
+            let mut menu =
+                view()
+                    .gap_2()
+                    .child(action(t!("profile.addSource"), false, move || {
+                        session.navigate("providers")
+                    }));
+
+            for (index, name) in agent.files.iter().enumerate() {
+                menu = menu.child(action(t!("editor.open", name = name), false, move || {
+                    open(index, false)
+                }));
+            }
+            if let Some((Some(source), model)) = active {
+                let pair = (source, model);
+                let edit = pair.clone();
+                menu = menu
+                    .child(action(t!("profile.current"), false, move || {
+                        edit_model(agent, edit.0.clone(), edit.1.clone());
+                    }))
+                    .child(action(t!("models.preview"), false, move || {
+                        session.preview(pair.0.clone(), "model", pair.1.clone());
+                    }));
+            }
+            controls = controls.child(
+                lb::popover()
+                    .trigger(icon_trigger(Lucide::Ellipsis, t!("form.advanced")))
+                    .child(menu),
+            );
+        }
+        view()
+            .gap_2()
+            .p_4()
+            .rounded(|| theme().radius)
+            .bg(|| theme().muted)
+            .child(
+                text(t!("form.current", name = current_label))
+                    .text_size(px(18.))
+                    .truncate(),
+            )
+            .child(controls)
+            .into_element()
     });
     let compact_tabs = signal(false);
     let mut page = view().flex_1().gap_3();
@@ -943,17 +955,7 @@ fn model_list(
                     .child(tabs)
                     .child(choose_agent(session, "model"))
             }))
-            .child(options)
-            .child(
-                toolbar()
-                    .child(toggle(t!("profile.group"), grouped))
-                    .child(icon_action(
-                        Lucide::Plus,
-                        t!("profile.addSource"),
-                        lb::ButtonVariant::Outline,
-                        move || session.navigate("providers"),
-                    )),
-            );
+            .child(options);
     }
     let controls = toolbar()
         .child(
@@ -988,7 +990,7 @@ fn model_list(
             },
         ));
     let controls = if configure {
-        controls
+        controls.child(toggle(t!("profile.group"), grouped))
     } else {
         controls.child(dynamic(move || {
             let paths: BTreeSet<_> = hits
@@ -1308,14 +1310,6 @@ fn model_list(
                             edit_model(agent, pair.0.clone(), pair.1.clone());
                         },
                     ));
-                    if advanced.get() {
-                        buttons = buttons.child(icon_action(
-                            Lucide::Eye,
-                            t!("models.preview"),
-                            lb::ButtonVariant::Outline,
-                            move || session.preview(name.clone(), "model", id.clone()),
-                        ));
-                    }
                     buttons.into_element()
                 }))
                 .into_element()

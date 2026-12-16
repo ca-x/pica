@@ -6,6 +6,7 @@
   "profile.changed":"Configuration changed externally. Return to the model list and reopen the form.",
   "option.session_turns":"Turn limit (-1: unlimited)", "option.checkpoints":"Session checkpoints", "option.memory_usage":"Show memory usage",
   "option.context_tokens":"Context tokens", "option.concurrency":"Max concurrent runs", "option.timeout_seconds":"Timeout (seconds)", "option.output_tokens":"Max output tokens", "option.tool_iterations":"Tool iteration limit",
+  "form.editConfig":"Edit configuration",
   "form.session":"Session and display", "form.turns":"Positive integer or -1, blank for default",
   "profile.noCurrent":"Current model not detected. Choose a model below.",
   "profile.switch":"Pica backs up existing settings before saving. Restart active sessions if necessary.", "profile.add":"Select the new model in the client after adding it.", "profile.manual":"Copy the model ID and the endpoint for the client’s protocol. Enter the provider API key in the client.", "profile.model":"Main model", "profile.back":"Back to models", "profile.choose":"Choose a model from this source", "profile.saveSwitch":"Save and switch", "profile.edit":"Configure",

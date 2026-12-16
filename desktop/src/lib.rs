@@ -1096,8 +1096,7 @@ fn browse() -> Result<(), String> {
     );
     app.press("切换")?;
     app.wait_for("使用中")?;
-    app.press("高级配置")?;
-    app.press("编辑 config.toml")?;
+    app.press("编辑配置")?;
     app.wait_for("预览上次备份")?;
     app.press("预览上次备份")?;
     app.wait_for("正在查看备份，尚未写入。")?;
@@ -1154,6 +1153,7 @@ fn browse() -> Result<(), String> {
     assert!(
         saved.contains("demo-1399") && saved.contains("model_auto_compact_token_limit = 10000")
     );
+    app.press("高级配置")?;
     app.press("编辑当前配置")?;
     app.wait_for("保存并切换")?;
     let external = format!("{saved}\n# external\n");
