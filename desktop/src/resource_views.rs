@@ -304,7 +304,6 @@ pub(crate) fn local_skills(session: Session) -> AnyElement {
     });
     view()
         .gap_2()
-        .child(catalog::choose_agent(session, "skill"))
         .child(dynamic(move || {
             session.data.get();
             let names = home()
@@ -319,12 +318,12 @@ pub(crate) fn local_skills(session: Session) -> AnyElement {
         }))
         .child(
             toolbar()
-                .child(picker(t!("resource.from"), origin, move || {
+                .child(labeled_picker(t!("resource.from"), origin, move || {
                     pica::agents::all()
                         .unwrap_or_default()
                         .iter()
                         .filter(|plugin| plugin.skills && plugin.id != session.agent.get())
-                        .map(|plugin| plugin.id.into())
+                        .map(|plugin| (plugin.id.into(), plugin.title.into()))
                         .collect()
                 }))
                 .child(picker(t!("resource.skill"), selected, move || {

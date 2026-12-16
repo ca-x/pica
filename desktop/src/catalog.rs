@@ -349,17 +349,20 @@ impl Session {
             model = model.clone()
         );
         let missing_source = t!("source.missing");
-        self.run_then(
+        self.run_result(
             move || {
                 let root = home()?;
-                Store::load(&root)?
+                let store = Store::load(&root)?;
+                let files = store
                     .sources
                     .get(&name)
                     .context(missing_source)?
-                    .apply(&root, agent.id, "model", &model)?;
-                Ok(message)
+                    .changes(&root, agent.id, "model", &model)?;
+                let undo = agents::ModelUndo::save(files)?;
+                Ok((message, undo))
             },
-            move || {
+            move |undo| {
+                self.model_undo.set(Some(Rc::new(undo)));
                 self.config_revision.update(|revision| *revision += 1);
                 done();
             },

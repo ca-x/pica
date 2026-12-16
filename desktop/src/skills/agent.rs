@@ -5,6 +5,7 @@ pub fn agent_page(session: Session) -> AnyElement {
     let query = signal(String::new());
     let available = signal(false);
     let selecting = signal(false);
+    let copy_open = signal(false);
     let marked = signal(BTreeSet::<Key>::new());
     let back = icon_action(
         Lucide::ArrowLeft,
@@ -34,6 +35,18 @@ pub fn agent_page(session: Session) -> AnyElement {
                 .text_sm(),
             ),
         )
+        .child(
+            toolbar().child(action(t!("skills.copyOther"), false, move || {
+                copy_open.update(|open| *open = !*open)
+            })),
+        )
+        .child(dynamic(move || {
+            if copy_open.get() {
+                local_skills(session)
+            } else {
+                view().into_element()
+            }
+        }))
         .child(search_box(t!("skills.searchAgent"), query))
         .child(dynamic(move || {
             session.config_revision.get();

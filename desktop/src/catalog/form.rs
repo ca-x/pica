@@ -233,7 +233,13 @@ pub(super) fn settings_form(session: Session, agent: agents::Agent, file: Rc<Dra
                 file.original.clone(),
                 content.into_bytes(),
             ));
-            if let Err(err) = agents::save_all(&files) {
+            let saved = if file.target.is_some() {
+                agents::ModelUndo::save(files)
+                    .map(|undo| session.model_undo.set(Some(Rc::new(undo))))
+            } else {
+                agents::save_all(&files).map(|_| ())
+            };
+            if let Err(err) = saved {
                 let message = err.to_string();
                 session.fail(message.clone());
                 form_error.set(message);

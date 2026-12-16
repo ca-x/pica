@@ -283,7 +283,6 @@ fn discover(session: Session) -> AnyElement {
     let query = signal(String::new());
     let results = signal(None::<Vec<online::Hit>>);
     let pending = signal(false);
-    let local = signal(false);
     let search = move || {
         if pending.get_untracked() {
             return;
@@ -291,7 +290,6 @@ fn discover(session: Session) -> AnyElement {
         let input = query.get();
         pending.set(true);
         results.set(None);
-        local.set(false);
         session.clear_status();
         spawn(async move {
             let response = blocking(move || online::find(&input)).await;
@@ -318,22 +316,9 @@ fn discover(session: Session) -> AnyElement {
                     t!("skills.find"),
                     lb::ButtonVariant::Default,
                     search,
-                ))
-                .child(dynamic(move || {
-                    lb::toggle()
-                        .variant(lb::ToggleVariant::Outline)
-                        .pressed(move || local.get())
-                        .on_change(move |pressed: &bool| {
-                            local.set(*pressed);
-                            results.set(None);
-                        })
-                        .child(t!("skills.local"))
-                })),
+                )),
         )
         .child(dynamic(move || {
-            if local.get() {
-                return local_skills(session);
-            }
             if pending.get() {
                 return text(t!("app.busy")).into_element();
             }
@@ -375,7 +360,11 @@ fn discover(session: Session) -> AnyElement {
             }
             view()
                 .gap_2()
-                .child(scroll().h(px(160.)).child(list))
+                .child(
+                    scroll()
+                        .h(move || px((session.viewport_height.get() * 0.30).clamp(88., 360.)))
+                        .child(list),
+                )
                 .child(toolbar().child(icon_action(
                     Lucide::X,
                     t!("skills.close"),

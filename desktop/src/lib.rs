@@ -74,6 +74,8 @@ struct Session {
     busy: Signal<bool>,
     queued: Stored<std::collections::VecDeque<Box<dyn FnOnce()>>>,
     syncing: Signal<bool>,
+    model_undo: Signal<Option<Rc<pica::agents::ModelUndo>>>,
+    viewport_height: Signal<f32>,
     checking: Signal<bool>,
     new_provider: Signal<Option<ProviderDraft>>,
     section: Signal<&'static str>,
@@ -544,6 +546,8 @@ pub fn App() -> impl IntoElement {
                 busy: signal(false),
                 queued: stored(Default::default()),
                 syncing: signal(false),
+                model_undo: signal(None),
+                viewport_height: signal(720.),
                 checking: signal(false),
                 new_provider: signal(None),
                 section: signal("sources"),
@@ -724,6 +728,7 @@ pub fn App() -> impl IntoElement {
                 .text_color(|| theme().foreground)
                 .on_layout(move |bounds: &nsh_core::Bounds<nsh_core::Points>| {
                     narrow.set(bounds.size.width < px(800.));
+                    session.viewport_height.set(bounds.size.height.0);
                 })
                 .child(nav)
                 .child(
@@ -861,6 +866,12 @@ pub fn App() -> impl IntoElement {
                                 let mut form = view().gap_3().max_w(px(640.)).child(
                                     toolbar().child(mark(template.get(), &[])).child(select),
                                 );
+                                form = form.child(icon_action(
+                                    Lucide::ArrowLeft,
+                                    t!("source.back"),
+                                    lb::ButtonVariant::Outline,
+                                    move || session.navigate("sources"),
+                                ));
                                 if let Some(page) =
                                     templates.into_iter().find(|page| page.id == template.get())
                                 {
@@ -872,14 +883,39 @@ pub fn App() -> impl IntoElement {
                         }))
                         .child(dynamic(move || {
                             let message = session.status.get();
-                            if message.is_empty() {
+                            let undo = session.model_undo.get();
+                            if message.is_empty() && undo.is_none() {
                                 return view().into_element();
                             }
-                            text(message)
-                                .text_sm()
-                                .number_of_lines(2)
-                                .accessibility_live_region(|| LiveRegion::Polite)
-                                .into_element()
+                            let mut footer = toolbar();
+                            if !message.is_empty() {
+                                footer = footer.child(
+                                    text(message)
+                                        .text_sm()
+                                        .number_of_lines(2)
+                                        .accessibility_live_region(|| LiveRegion::Polite),
+                                );
+                            }
+                            if let Some(undo) = undo {
+                                footer =
+                                    footer.child(action(t!("models.undo"), false, move || {
+                                        let undo = (*undo).clone();
+                                        let message = t!("models.undone");
+                                        session.run_then(
+                                            move || {
+                                                undo.restore()?;
+                                                Ok(message)
+                                            },
+                                            move || {
+                                                session.model_undo.set(None);
+                                                session
+                                                    .config_revision
+                                                    .update(|revision| *revision += 1);
+                                            },
+                                        );
+                                    }));
+                            }
+                            footer.into_element()
                         })),
                 )
         })
@@ -1014,6 +1050,10 @@ fn browse() -> Result<(), String> {
     app.wait_for("当前模型：before")?;
     app.press("已安装技能 · 0")?;
     app.wait_for("Codex 的技能")?;
+    app.press("从其他 Agent 复制")?;
+    app.wait_for("来源 Agent")?;
+    app.press("从其他 Agent 复制")?;
+
     app.press("可安装 · 1")?;
     app.wait_for("Review Rust changes")?;
     app.press("选择")?;
@@ -1048,6 +1088,14 @@ fn browse() -> Result<(), String> {
             .unwrap()
             .contains("demo-1399")
     );
+    app.press("撤销模型切换")?;
+    app.wait_for("已撤销模型切换")?;
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        "model = 'before'\n"
+    );
+    app.press("切换")?;
+    app.wait_for("使用中")?;
     app.press("高级配置")?;
     app.press("编辑 config.toml")?;
     app.wait_for("预览上次备份")?;

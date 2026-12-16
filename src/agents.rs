@@ -397,3 +397,91 @@ pub fn save_all(files: &[Change]) -> Result<String> {
             .join("、")
     ))
 }
+
+/// Carries the exact files touched by a model switch so undo can reject later edits.
+#[derive(Clone, PartialEq)]
+pub struct ModelUndo {
+    files: Vec<(Change, bool)>,
+}
+impl ModelUndo {
+    /// Save the complete model configuration and record the files eligible for undo.
+    pub fn save(files: Vec<Change>) -> Result<Self> {
+        let existed = files
+            .iter()
+            .map(|(path, _, _)| path.try_exists())
+            .collect::<std::io::Result<Vec<_>>>()?;
+        save_all(&files)?;
+        Ok(Self {
+            files: files
+                .into_iter()
+                .zip(existed)
+                .filter(|((_, before, after), _)| before != after)
+                .collect(),
+        })
+    }
+
+    /// Restore the previous backups if both the files and backups still match this switch.
+    pub fn restore(&self) -> Result<()> {
+        for ((path, before, after), _) in &self.files {
+            ensure!(
+                !path.is_symlink() && read(path)? == *after,
+                "File changed after switching models: {}",
+                path.display()
+            );
+            if !before.is_empty() {
+                let backup = path.with_added_extension("pica.bak");
+                ensure!(
+                    !backup.is_symlink() && read(&backup)? == *before,
+                    "Backup changed after switching models: {}",
+                    backup.display()
+                );
+            }
+        }
+        for (index, ((path, before, _), existed)) in self.files.iter().enumerate() {
+            let result = if *existed {
+                write(path, before)
+            } else {
+                fs::remove_file(path).map_err(Into::into)
+            };
+            if let Err(error) = result {
+                for ((path, before, after), _) in self.files[..index].iter().rev() {
+                    ensure!(
+                        read(path)? == *before,
+                        "Undo could not roll back a later edit: {}",
+                        path.display()
+                    );
+                    write(path, after)?;
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod undo_tests {
+    use super::*;
+
+    #[test]
+    fn model_undo_restores_existing_files_and_respects_later_edits() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let config = temp.path().join("config.toml");
+        let added = temp.path().join("added.toml");
+        let before = b"model = 'original'\n".to_vec();
+        let after = b"model = 'switched'\n".to_vec();
+        write(&config, &before)?;
+        let undo = ModelUndo::save(vec![
+            (config.clone(), before.clone(), after.clone()),
+            (added.clone(), Vec::new(), after.clone()),
+        ])?;
+        write(&added, b"model = 'external'\n")?;
+        assert!(undo.restore().is_err());
+        assert_eq!(read(&config)?, after);
+        write(&added, &after)?;
+        undo.restore()?;
+        assert_eq!(read(&config)?, before);
+        assert!(!added.exists());
+        Ok(())
+    }
+}
