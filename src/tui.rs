@@ -2,7 +2,7 @@ mod inventory;
 mod provider;
 mod selection;
 use anyhow::{Context, Result, ensure};
-use crossterm::event::{self, Event, KeyCode::*, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers};
 use pica::{Assignment, SkillBatch, Store, agents, search, updates};
 use ratatui::{
     prelude::*,
@@ -14,6 +14,20 @@ const PAGES: [&str; 6] = ["model", "agent", "provider", "skill", "mcp", "prompt"
 
 fn too_small(area: Rect) -> bool {
     area.width < 40 || area.height < 10
+}
+
+fn command_modifiers(key: KeyEvent) -> bool {
+    key.modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+}
+
+fn delete_word(value: &mut String) {
+    let trimmed = value.trim_end();
+    value.truncate(
+        trimmed
+            .rfind(char::is_whitespace)
+            .map_or(0, |index| index + 1),
+    );
 }
 
 impl App<'_> {
@@ -454,7 +468,7 @@ impl App<'_> {
 
             // Do not dispatch edits or confirmations while their controls are hidden.
             if too_small(area) {
-                if key.code == Char('q') {
+                if key.code == Char('q') && !command_modifiers(key) {
                     break;
                 }
                 continue;
@@ -466,6 +480,7 @@ impl App<'_> {
                 && self.form.is_none()
                 && self.page == 1
                 && key.code == Char('e')
+                && !command_modifiers(key)
             {
                 ratatui::try_restore()?;
                 let result = self.edit_agent();
@@ -479,29 +494,7 @@ impl App<'_> {
                 };
                 continue;
             }
-            if self.typing && key.modifiers.contains(KeyModifiers::CONTROL) {
-                match key.code {
-                    Char('u') => self.query.clear(),
-                    Char('w') => {
-                        let trimmed = self.query.trim_end();
-                        self.query
-                            .truncate(trimmed.rfind(char::is_whitespace).unwrap_or(0));
-                    }
-                    Char('n') => {
-                        self.index = (self.index + 1).min(self.rows.len().saturating_sub(1));
-                        continue;
-                    }
-                    Char('p') => {
-                        self.index = self.index.saturating_sub(1);
-                        continue;
-                    }
-                    _ => continue,
-                }
-                self.index = 0;
-                self.filter();
-                continue;
-            }
-            match self.key(key.code, height.into()) {
+            match self.handle_key(key, height.into()) {
                 Ok(false) => break,
                 Ok(true) => (),
                 Err(error) => self.message = error.to_string(),
@@ -1008,6 +1001,46 @@ impl<'home> App<'home> {
         };
         self.reload()
     }
+    fn handle_key(&mut self, key: KeyEvent, height: usize) -> Result<bool> {
+        let text_input = self.pending.is_none()
+            && !self.help
+            && self.message.is_empty()
+            && (self.typing || self.form.is_some());
+        if command_modifiers(key) {
+            let alt_gr = key
+                .modifiers
+                .contains(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            if text_input && alt_gr && matches!(key.code, Char(_)) {
+                return self.key(key.code, height);
+            }
+            if text_input && key.modifiers.contains(KeyModifiers::CONTROL) && !alt_gr {
+                if let Some(form) = &mut self.form {
+                    form.control(key.code);
+                } else {
+                    match key.code {
+                        Char('u') => self.query.clear(),
+                        Char('w') => delete_word(&mut self.query),
+                        Char('n') => {
+                            self.index = (self.index + 1).min(self.rows.len().saturating_sub(1));
+                            return Ok(true);
+                        }
+                        Char('p') => {
+                            self.index = self.index.saturating_sub(1);
+                            return Ok(true);
+                        }
+                        _ => return Ok(true),
+                    }
+                    self.index = 0;
+                    self.filter();
+                }
+            }
+            if matches!(key.code, Char(_)) {
+                return Ok(true);
+            }
+        }
+        self.key(key.code, height)
+    }
+
     fn key(&mut self, key: event::KeyCode, height: usize) -> Result<bool> {
         if self.help || !self.message.is_empty() {
             let limit = self.max_scroll;
@@ -1412,3 +1445,32 @@ fn filtered_marks_and_quick_target_preserve_search() -> Result<()> {
 
 #[cfg(test)]
 mod skill_tests;
+
+#[test]
+fn modified_keys_keep_commands_and_text_separate() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut app = App::new(home.path(), true)?;
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24))?;
+    for ch in ['d', 'n', 'y', 'q'] {
+        assert!(app.handle_key(KeyEvent::new(Char(ch), KeyModifiers::CONTROL), 12)?);
+        assert!(app.form.is_none() && app.pending.is_none());
+    }
+    app.key(Char('n'), 12)?;
+    for (ch, modifiers) in [
+        ('u', KeyModifiers::NONE),
+        ('u', KeyModifiers::CONTROL),
+        ('€', KeyModifiers::CONTROL | KeyModifiers::ALT),
+    ] {
+        app.handle_key(KeyEvent::new(Char(ch), modifiers), 12)?;
+    }
+    terminal.draw(|frame| app.draw(frame))?;
+    let screen = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(screen.contains("€▏") && !screen.contains("u€"));
+    Ok(())
+}

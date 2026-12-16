@@ -11,6 +11,22 @@ pub(super) struct Form {
 }
 
 impl Form {
+    pub(super) fn control(&mut self, key: event::KeyCode) {
+        let value = if self.step == 0 {
+            &mut self.query
+        } else {
+            &mut self.values[self.step - 1]
+        };
+        match key {
+            Char('u') => value.clear(),
+            Char('w') => delete_word(value),
+            _ => return,
+        }
+        if self.step == 0 {
+            self.cursor = 0;
+        }
+    }
+
     pub(super) fn new() -> Result<Self> {
         let mut pages = plugins::pages()?;
         pages.sort_by_key(|page| !page.url.is_empty());
