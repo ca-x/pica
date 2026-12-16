@@ -1046,7 +1046,7 @@ fn browse() -> Result<(), String> {
     app.press("收起侧栏")?;
     app.press("展开侧栏")?;
     app.wait_for("匹配 1 / 1400 个模型")?;
-    app.press("配置 Agent")?;
+    app.press("demo-1399")?;
     app.wait_for("当前模型：before")?;
     app.press("已安装技能 · 0")?;
     app.wait_for("Codex 的技能")?;

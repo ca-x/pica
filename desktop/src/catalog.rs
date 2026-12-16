@@ -684,6 +684,12 @@ pub fn choose_agent(session: Session, kind: &'static str) -> AnyElement {
         select.into_element()
     }
 }
+// Lucide star path, filled for the selected favorite state.
+const FILLED_STAR: Icon = Icon::new(
+    "star-filled",
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='currentColor' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a.53.53 0 0 0 .398.29l5.164.751a.53.53 0 0 1 .294.904l-3.736 3.642a.53.53 0 0 0-.152.47l.881 5.143a.53.53 0 0 1-.77.559l-4.619-2.429a.53.53 0 0 0-.494 0l-4.619 2.429a.53.53 0 0 1-.77-.559l.882-5.143a.53.53 0 0 0-.153-.47L3.355 8.919a.53.53 0 0 1 .294-.904l5.164-.75a.53.53 0 0 0 .398-.291z'/%3E%3C/svg%3E",
+);
+
 pub fn models(session: Session, configure: bool) -> AnyElement {
     let editing = signal(None::<(String, String)>);
     dynamic(move || {
@@ -1062,22 +1068,15 @@ fn model_list(
                 let Some(source) = data.sources.get(&row.source) else {
                     return view().into_element();
                 };
-                let mut line = view()
-                    .flex_row()
-                    .gap_3()
-                    .py_2()
-                    .items_center()
-                    .child(mark(&row.icon, &source.favicon))
+                let mut line = toolbar().gap_3().py_2();
+                let mut info = view()
+                    .min_w(px(100.))
+                    .child(text(row.id.clone()).truncate())
                     .child(
-                        view()
-                            .flex_1()
-                            .child(text(row.id.clone()).truncate())
-                            .child(
-                                text(format!("{}  /  {}   {}", row.source, row.vendor, row.label))
-                                    .text_sm()
-                                    .text_color(|| theme().muted_foreground)
-                                    .truncate(),
-                            ),
+                        text(format!("{}  /  {}   {}", row.source, row.vendor, row.label))
+                            .text_sm()
+                            .text_color(|| theme().muted_foreground)
+                            .truncate(),
                     );
                 let (name, id) = (row.source.clone(), row.id.clone());
                 let test_key = (name.clone(), id.clone());
@@ -1086,7 +1085,7 @@ fn model_list(
                         ModelTest::Running => (t!("models.testing"), true),
                         ModelTest::Complete { text, passed } => (text.clone(), *passed),
                     };
-                    line = line.child(
+                    info = info.child(
                         text(message)
                             .text_sm()
                             .number_of_lines(2)
@@ -1105,11 +1104,57 @@ fn model_list(
                     let starred = row.favorite;
                     let pair = (name.clone(), id.clone());
                     let target = pair.clone();
+                    let configure_model = move || {
+                        let current = agents::get(session.agent.get_untracked());
+                        if !current.is_ok_and(|agent| agent.accepts(&protocol))
+                            && let Ok(plugins) = agents::all()
+                            && let Some(agent) =
+                                plugins.iter().find(|agent| agent.accepts(&protocol))
+                        {
+                            session.agent.set(agent.id);
+                        }
+                        session.agent_provider.set(name.clone());
+                        session.agent_query.set(id.clone());
+                        session.agent_vendor.set(String::new());
+                        session.agent_favorites.set(false);
+                        session.navigate("agents");
+                    };
                     line = line
+                        .child(icon_action(
+                            if starred { FILLED_STAR } else { Lucide::Star },
+                            t!(if starred {
+                                "models.unstar"
+                            } else {
+                                "models.star"
+                            }),
+                            lb::ButtonVariant::Ghost,
+                            move || {
+                                let (source, model) = pair.clone();
+                                session.run(move || {
+                                    Store::change(&home()?, |store| {
+                                        store.favorite(&source, &model, !starred)
+                                    })
+                                });
+                            },
+                        ))
+                        .child(
+                            lb::button()
+                                .variant(lb::ButtonVariant::Ghost)
+                                .flex_1()
+                                .min_w(px(100.))
+                                .h(px(50.))
+                                .justify_start()
+                                .on_press({
+                                    let configure_model = configure_model.clone();
+                                    move |_: &_| configure_model()
+                                })
+                                .child(mark(&row.icon, &source.favicon))
+                                .child(info.flex_1()),
+                        )
                         .child(icon_action(
                             Lucide::FlaskConical,
                             t!("models.test"),
-                            lb::ButtonVariant::Outline,
+                            lb::ButtonVariant::Ghost,
                             move || {
                                 let (name, id) = target.clone();
                                 let data = session.data.get_untracked();
@@ -1185,53 +1230,16 @@ fn model_list(
                                 });
                             },
                         ))
-                        .child(icon_action(
-                            if starred {
-                                Lucide::StarOff
-                            } else {
-                                Lucide::Star
-                            },
-                            t!(if starred {
-                                "models.unstar"
-                            } else {
-                                "models.star"
-                            }),
-                            if starred {
-                                lb::ButtonVariant::Secondary
-                            } else {
-                                lb::ButtonVariant::Outline
-                            },
-                            move || {
-                                let (source, model) = pair.clone();
-                                session.run(move || {
-                                    Store::change(&home()?, |store| {
-                                        store.favorite(&source, &model, !starred)
-                                    })
-                                });
-                            },
-                        ))
-                        .child(icon_action(
-                            Lucide::Settings,
+                        .child(primary_icon_action(
+                            Lucide::ArrowRightLeft,
                             t!("models.configure"),
-                            lb::ButtonVariant::Outline,
-                            move || {
-                                let current = agents::get(session.agent.get_untracked());
-                                if !current.is_ok_and(|agent| agent.accepts(&protocol))
-                                    && let Ok(plugins) = agents::all()
-                                    && let Some(agent) =
-                                        plugins.iter().find(|agent| agent.accepts(&protocol))
-                                {
-                                    session.agent.set(agent.id);
-                                }
-                                session.agent_provider.set(name.clone());
-                                session.agent_query.set(id.clone());
-                                session.agent_vendor.set(String::new());
-                                session.agent_favorites.set(false);
-                                session.navigate("agents")
-                            },
+                            configure_model,
                         ));
                     return line.into_element();
                 }
+                line = line
+                    .child(mark(&row.icon, &source.favicon))
+                    .child(info.flex_1());
                 let Ok(agent) = agents::get(session.agent.get()) else {
                     return text(t!("profile.registryError")).into_element();
                 };
