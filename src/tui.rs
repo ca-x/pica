@@ -34,6 +34,83 @@ fn delete_word(value: &mut String) {
     );
 }
 
+// Preview only known model fields and sanitized URLs. Arbitrary environment
+// values, headers and command arguments can carry credentials.
+fn preview_line(line: &str) -> String {
+    let line = line.trim();
+    let Some((name, value)) = line.split_once(['=', ':']) else {
+        return if line
+            .chars()
+            .all(|ch| matches!(ch, '{' | '}' | '[' | ']' | ','))
+        {
+            line.to_owned()
+        } else {
+            "••••".into()
+        };
+    };
+    let name = name.trim().trim_matches(['"', '\'']);
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+    {
+        return "••••".into();
+    }
+    let value = value.trim().trim_end_matches(',').trim_matches(['"', '\'']);
+    if matches!(
+        name,
+        "base_url" | "baseURL" | "url" | "apiBase" | "GOOGLE_GEMINI_BASE_URL"
+    ) && let Ok(mut url) = reqwest::Url::parse(value)
+        && matches!(url.scheme(), "http" | "https")
+    {
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+        url.set_query(None);
+        url.set_fragment(None);
+        return format!("{name}: {url}");
+    }
+    if matches!(name, "model" | "model_provider" | "GEMINI_MODEL")
+        && value
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | '/' | '.' | ':'))
+    {
+        return format!("{name}: {value}");
+    }
+    if matches!(value, "{" | "[" | "}" | "]") {
+        return format!("{name}: {value}");
+    }
+    format!("{name}: ••••")
+}
+
+fn preview_changes(files: &[agents::Change]) -> String {
+    use std::fmt::Write as _;
+    let mut diff = String::new();
+    for (path, before, after) in files {
+        let _ = writeln!(diff, "\n{}", path.display());
+        let before = String::from_utf8_lossy(before);
+        let after = String::from_utf8_lossy(after);
+        let before: Vec<_> = before.lines().collect();
+        let after: Vec<_> = after.lines().collect();
+        let prefix = before
+            .iter()
+            .zip(&after)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = before[prefix..]
+            .iter()
+            .rev()
+            .zip(after[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        for (lines, prefix_marker) in [(&before, '-'), (&after, '+')] {
+            for line in &lines[prefix..lines.len() - suffix] {
+                let _ = writeln!(diff, "{prefix_marker} {}", preview_line(line));
+            }
+        }
+    }
+    diff
+}
+
 impl App<'_> {
     fn hint(&self) -> &'static str {
         match PAGES[self.page] {
@@ -376,7 +453,15 @@ impl App<'_> {
                     self.tr(" Esc 后台 · Ctrl+C 退出 ", " Esc Background · Ctrl+C Quit ")
                 }
             } else if self.pending.is_some() {
-                self.tr(" y 确认 · n 取消 ", " y Confirm · n Cancel ")
+                if matches!(self.pending, Some(Pending::Files(_))) && self.scroll < self.max_scroll
+                {
+                    self.tr(
+                        " 滚动到底部后确认 · n 取消 ",
+                        " Scroll to end to confirm · n Cancel ",
+                    )
+                } else {
+                    self.tr(" y 确认 · n 取消 ", " y Confirm · n Cancel ")
+                }
             } else {
                 " Esc "
             };
@@ -1035,7 +1120,14 @@ impl<'home> App<'home> {
                     self.message = format!("{} · {}", provider.url, provider.kind);
                     return Ok(());
                 }
-                self.message = format!("{} {source}?", self.tr("移除提供商", "Remove provider"));
+                self.message = format!(
+                    "{} {source}?\n\n{}",
+                    self.tr("移除提供商", "Remove provider"),
+                    self.tr(
+                        "Agent 配置会保留，已写入的密钥仍可使用。",
+                        "Agent configuration is kept and existing keys still work."
+                    )
+                );
                 self.pending = Some(Pending::Remove);
                 return Ok(());
             }
@@ -1059,11 +1151,14 @@ impl<'home> App<'home> {
                     kind = "remove-mcp";
                 }
                 let files = provider.changes(self.root, self.agent, kind, &id)?;
-                if kind == "model" {
-                    detail = agents::get(self.agent)?.model_endpoint(provider)?;
-                }
-                for (path, _, _) in &files {
-                    detail.push_str(&format!("\n{}", path.display()));
+                if kind == "prompt" {
+                    detail = format!(
+                        "{}\n\n{}",
+                        files[0].0.display(),
+                        provider.prompts[&id].trim()
+                    );
+                } else {
+                    detail = preview_changes(&files);
                 }
                 Pending::Files(files)
             }
@@ -1185,6 +1280,12 @@ impl<'home> App<'home> {
 
     fn key(&mut self, key: event::KeyCode, height: usize) -> Result<bool> {
         self.notice = None;
+        if key == Char('y')
+            && matches!(self.pending, Some(Pending::Files(_)))
+            && self.scroll < self.max_scroll
+        {
+            return Ok(true);
+        }
         if self.help || !self.message.is_empty() {
             let limit = self.max_scroll;
             let offset = self.scroll.min(limit);
@@ -1717,5 +1818,27 @@ fn lightweight_notice_leaves_the_next_command_available() -> Result<()> {
     app.key(Char('4'), 16)?;
     assert_eq!(app.page, 3);
     assert!(app.notice.is_none());
+    Ok(())
+}
+
+#[test]
+fn long_config_preview_requires_scrolling_and_masks_credentials() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(temp.path(), true)?;
+    let path = temp.path().join("preview.toml");
+    let mut bytes = b"model = 'after'\nkey = 'private-token'\n".to_vec();
+    bytes.extend(b"# comment\n".repeat(32));
+    let changes = vec![(path.clone(), Vec::new(), bytes)];
+    app.message = preview_changes(&changes);
+    assert!(app.message.contains("+ model: after") && !app.message.contains("private-token"));
+    app.pending = Some(Pending::Files(changes));
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 12))?;
+    terminal.draw(|frame| app.draw(frame))?;
+    assert!(app.max_scroll > 0);
+    app.key(Char('y'), 4)?;
+    assert!(!path.exists());
+    app.key(End, 4)?;
+    app.key(Char('y'), 4)?;
+    assert!(path.is_file());
     Ok(())
 }
