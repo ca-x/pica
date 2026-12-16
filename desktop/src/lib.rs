@@ -66,6 +66,8 @@ struct Session {
     status: Signal<String>,
     status_error: Signal<bool>,
     busy: Signal<bool>,
+    queued: Stored<std::collections::VecDeque<Box<dyn FnOnce()>>>,
+    syncing: Signal<bool>,
     checking: Signal<bool>,
     section: Signal<&'static str>,
     agent: Signal<&'static str>,
@@ -107,30 +109,38 @@ impl Session {
             spawn(future);
         });
     }
-    fn run(self, job: impl FnOnce() -> Result<String> + Send + 'static) {
-        self.run_then(job, || {});
+    fn run(self, job: impl FnOnce() -> Result<String> + Send + 'static) -> bool {
+        self.run_then(job, || {})
     }
     fn run_then(
         self,
         job: impl FnOnce() -> Result<String> + Send + 'static,
         done: impl FnOnce() + 'static,
-    ) {
+    ) -> bool {
+        self.run_result(move || job().map(|message| (message, ())), move |()| done())
+    }
+    fn run_result<T: Send + 'static>(
+        self,
+        job: impl FnOnce() -> Result<(String, T)> + Send + 'static,
+        done: impl FnOnce(T) + 'static,
+    ) -> bool {
         if self.busy.get_untracked() {
-            return;
+            self.queued.with(|queue| {
+                queue.push_back(Box::new(move || {
+                    self.run_result(job, done);
+                }));
+            });
+            return true;
         }
         self.busy.set(true);
         self.note(t!("app.busy"));
         self.task(async move {
-            let result = blocking(move || -> Result<_> {
-                let message = job()?;
-                Ok((message, Store::load(&home()?)?))
-            })
-            .await;
+            let result = blocking(job).await;
             match result {
-                Ok(Ok((message, data))) => {
-                    self.data.set(Rc::new(data));
+                Ok(Ok((message, value))) => {
+                    self.reload_store();
                     self.note(message);
-                    done();
+                    done(value);
                 }
                 Ok(Err(err)) => self.fail(format!("{err:#}")),
                 Err(err) => self.fail(err.to_string()),
@@ -138,8 +148,21 @@ impl Session {
             if matches!(self.section.get_untracked(), "skill" | "agent-skills") {
                 self.config_revision.update(|revision| *revision += 1);
             }
-            self.busy.set(false);
+            self.finish_operation();
         });
+        true
+    }
+    fn finish_operation(self) {
+        self.busy.set(false);
+        if let Some(next) = self.queued.with(|queue| queue.pop_front()) {
+            next();
+        }
+    }
+    fn reload_store(self) {
+        match home().and_then(|root| Store::load(&root)) {
+            Ok(store) => self.data.set(Rc::new(store)),
+            Err(error) => self.fail(format!("{error:#}")),
+        }
     }
     fn initialize_source(self, page: Page, name: String) {
         let Some(expected) = self.data.get_untracked().sources.get(&name).cloned() else {
@@ -162,12 +185,12 @@ impl Session {
                     }
                     Ok(String::new())
                 })?;
-                Ok((Store::load(&root)?, applied, outcome))
+                Ok((applied, outcome))
             })
             .await;
             match result {
-                Ok(Ok((data, true, outcome))) => {
-                    self.data.set(Rc::new(data));
+                Ok(Ok((true, outcome))) => {
+                    self.reload_store();
                     if !self.busy.get_untracked() {
                         match outcome {
                             Ok(()) => self.note(t!("source.ready")),
@@ -182,15 +205,32 @@ impl Session {
         });
     }
     fn sync(self) {
-        if self
-            .data
-            .get_untracked()
-            .sources
-            .values()
-            .any(Source::can_sync)
+        if self.syncing.get_untracked()
+            || !self
+                .data
+                .get_untracked()
+                .sources
+                .values()
+                .any(Source::can_sync)
         {
-            self.run(|| Store::change(&home()?, Store::sync))
+            return;
         }
+        self.syncing.set(true);
+        let english = self.prefs.get_untracked().english;
+        self.task(async move {
+            let result = blocking(move || Store::sync_at(&home()?, None, english, || Ok(()))).await;
+            self.syncing.set(false);
+            match result {
+                Ok(Ok(message)) => {
+                    self.reload_store();
+                    if !self.busy.get_untracked() {
+                        self.note(message);
+                    }
+                }
+                Ok(Err(error)) => self.fail(format!("{error:#}")),
+                Err(error) => self.fail(error.to_string()),
+            }
+        });
     }
 }
 
@@ -355,7 +395,7 @@ fn sources(session: Session, pages: Signal<Vec<Page>>) -> AnyElement {
                             let name = selected.clone();
                             pending.set(String::new());
                             session
-                                .run(move || Store::change(&home()?, |store| store.remove(&name)))
+                                .run(move || Store::change(&home()?, |store| store.remove(&name)));
                         }));
                 } else {
                     let refresh = name.clone();
@@ -375,9 +415,12 @@ fn sources(session: Session, pages: Signal<Vec<Page>>) -> AnyElement {
                             lb::ButtonVariant::Outline,
                             move || {
                                 let name = refresh.clone();
+                                let session_language = session.prefs.get_untracked().english;
                                 session.run(move || {
-                                    Store::change(&home()?, |store| store.refresh_source(&name))
-                                })
+                                    Store::sync_at(&home()?, Some(&name), session_language, || {
+                                        Ok(())
+                                    })
+                                });
                             },
                         ))
                         .child(icon_action(
@@ -436,6 +479,8 @@ pub fn App() -> impl IntoElement {
                 status: signal(t!("app.loading")),
                 status_error: signal(false),
                 busy: signal(false),
+                queued: stored(Default::default()),
+                syncing: signal(false),
                 checking: signal(false),
                 section: signal("sources"),
                 agent: signal("codex"),
@@ -674,7 +719,7 @@ pub fn App() -> impl IntoElement {
                                 .gap_3()
                                 .child(heading(title))
                                 .child(status_view);
-                            if session.busy.get() {
+                            if session.busy.get() || session.syncing.get() {
                                 header.child(lb::spinner().size(lb::Size::Sm))
                             } else if session.draft.get().is_none()
                                 && session.section.get() != "about"
@@ -1258,16 +1303,25 @@ fn browse() -> Result<(), String> {
         std::io::ErrorKind::WouldBlock
     );
     listener.set_nonblocking(false).unwrap();
+    let (start, started) = std::sync::mpsc::channel();
+    let (resume, paused) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
         use std::io::{BufRead, BufReader, Write};
-        for body in [
+        for (index, body) in [
             r#"{"data":[{"id":"timed"}]}"#,
-            r#"{"data":[{"id":"first"},{"id":"second"}]}"#,
-        ] {
+            r#"{"data":[{"id":"timed"},{"id":"second"}]}"#,
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let (mut stream, _) = listener.accept().unwrap();
             let mut lines = BufReader::new(&stream).lines().map(Result::unwrap);
             assert!(lines.next().unwrap().starts_with("GET /v1/models "));
             lines.take_while(|line| !line.is_empty()).for_each(drop);
+            if index == 1 {
+                start.send(()).unwrap();
+                paused.recv_timeout(Duration::from_secs(20)).unwrap();
+            }
             write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1283,7 +1337,26 @@ fn browse() -> Result<(), String> {
     app.fast_forward(Duration::from_secs(121))?;
     app.wait_for("偏好已保存")?;
     app.press("立即同步")?;
+    started
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|error| error.to_string())?;
+    app.press("模型")?;
+    app.type_text("搜索模型、别名或提供商", "timed")?;
+    app.press("收藏")?;
+    app.wait_for("取消收藏")?;
+    app.press("Agent 配置")?;
+    app.press("切换")?;
+    app.wait_for("使用中")?;
+    assert!(std::fs::read_to_string(&config).unwrap().contains("timed"));
+    resume.send(()).unwrap();
+
     app.wait_for("work：已同步 2 个模型、0 个技能、0 个 MCP、0 组提示词")?;
+    assert!(
+        Store::load(temp.path())
+            .unwrap()
+            .favorites
+            .contains(&("work".into(), "timed".into()))
+    );
     server.join().unwrap();
     drop(app);
     let mut config_ui = EngineConfig::new(root());

@@ -160,7 +160,7 @@ impl Store {
         let dir = root.join(".pica");
         fs::create_dir_all(&dir)?;
         let lock = fs::File::create(dir.join("sync.lock"))?;
-        lock.try_lock().context("另一个 Pica 正在同步")?;
+        lock.lock().context("无法获取提供商配置写锁")?;
         let mut store = Self::load(root)?;
         let message = operation(&mut store)?;
         write(&state(root), &serde_json::to_vec(&store)?)?;

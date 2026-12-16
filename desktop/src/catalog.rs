@@ -273,8 +273,9 @@ fn profile(
             let target = (name.clone(), id.clone());
             toolbar()
                 .child(action(t!(operation(agent).0), true, move || {
-                    session.apply_model(agent, target.0.clone(), target.1.clone());
-                    close.set(None);
+                    session.apply_model(agent, target.0.clone(), target.1.clone(), move || {
+                        close.set(None)
+                    });
                 }))
                 .into_element()
         }));
@@ -334,7 +335,7 @@ impl Draft {
 }
 
 impl Session {
-    fn apply_model(self, agent: Agent, name: String, model: String) {
+    fn apply_model(self, agent: Agent, name: String, model: String, done: impl FnOnce() + 'static) {
         let message = t!(
             operation(agent).1,
             agent = agent.title,
@@ -351,7 +352,10 @@ impl Session {
                     .apply(&root, agent.id, "model", &model)?;
                 Ok(message)
             },
-            move || self.config_revision.update(|revision| *revision += 1),
+            move || {
+                self.config_revision.update(|revision| *revision += 1);
+                done();
+            },
         );
     }
     fn model_files(
@@ -397,6 +401,18 @@ impl Session {
         load: impl FnOnce() -> Result<Vec<agents::Change>> + Send + 'static,
     ) {
         if self.busy.get_untracked() {
+            let original = (self.section.get_untracked(), self.agent.get_untracked());
+            self.queued.with(|queue| {
+                queue.push_back(Box::new(move || {
+                    let current = (self.section.get_untracked(), self.agent.get_untracked());
+                    if original == current && self.draft.get_untracked().is_none() {
+                        self.open(form, target, load);
+                    } else {
+                        self.fail(t!("editor.pending"));
+                        self.finish_operation();
+                    }
+                }));
+            });
             return;
         }
         self.busy.set(true);
@@ -423,7 +439,7 @@ impl Session {
                 Ok(Err(err)) => self.fail(format!("{err:#}")),
                 Err(err) => self.fail(err.to_string()),
             }
-            self.busy.set(false);
+            self.finish_operation();
         });
     }
     pub fn preview(self, name: String, kind: &'static str, id: String) {
@@ -1003,7 +1019,7 @@ fn model_list(
                                                 .get(&name)
                                                 .context(missing_source)?
                                                 .test_model(&id, &protocol)
-                                        })
+                                        });
                                     }
                                 });
                             },
@@ -1030,7 +1046,7 @@ fn model_list(
                                     Store::change(&home()?, |store| {
                                         store.favorite(&source, &model, !starred)
                                     })
-                                })
+                                });
                             },
                         ))
                         .child(icon_action(
@@ -1111,7 +1127,7 @@ fn model_list(
                     } else {
                         let pair = (name.clone(), id.clone());
                         buttons = buttons.child(action(t!(operation(agent).0), true, move || {
-                            session.apply_model(agent, pair.0.clone(), pair.1.clone());
+                            session.apply_model(agent, pair.0.clone(), pair.1.clone(), || {});
                         }));
                     }
                     let pair = (name.clone(), id.clone());
