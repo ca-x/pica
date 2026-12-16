@@ -211,7 +211,7 @@ impl App<'_> {
             ("PgUp / PgDn", self.tr("翻页", "Page up or down")),
             ("Home / End", self.tr("跳首尾", "Jump to start or end")),
             ("r", self.tr("重载", "Reload")),
-            ("l", self.tr("切换语言", "Switch language")),
+            ("L", self.tr("切换语言", "Switch language")),
             ("q", self.tr("退出", "Quit")),
         ];
         let mut lines = vec![Line::from(self.tr("全局", "Global")).bold()];
@@ -270,7 +270,22 @@ impl App<'_> {
             "  Pica  ".black().on_cyan().bold(),
             format!("   {}  {}", self.tr("智能体", "Agent"), self.agent).bold(),
         ];
-        if self.page == 0 && !self.marked_models.is_empty() {
+        if self.picker.is_some() {
+            let page = match PAGES[self.return_page] {
+                "model" => self.tr("模型", "Models"),
+                "provider" => self.tr("提供商", "Providers"),
+                "skill" => self.tr("技能", "Skills"),
+                "mcp" => "MCP",
+                _ => self.tr("提示词", "Prompts"),
+            };
+            let prompt = if self.english {
+                format!("Choose Agent for {page} · Esc Back")
+            } else {
+                format!("为{page}选择 Agent · Esc 返回")
+            };
+            header.truncate(1);
+            header.push(prompt.bold());
+        } else if self.page == 0 && !self.marked_models.is_empty() {
             header.push(
                 format!(
                     "   +{}   f {}   x {}",
@@ -786,7 +801,16 @@ fn keyboard_search_cancel_confirm_and_resize() -> Result<()> {
     }
     assert!(app.selection.batch.targets.is_empty());
     assert!(!root.join(".codex").exists());
-    for key in [Char('2'), Char(' '), Down, Char(' '), Char('b'), Char('y')] {
+    for key in [
+        Char('m'),
+        Char(' '),
+        Char('b'),
+        Char(' '),
+        Down,
+        Char(' '),
+        Char('b'),
+        Char('y'),
+    ] {
         app.key(key, 12)?;
     }
     for agent in ["codex", "claude"] {
@@ -963,7 +987,7 @@ struct App<'home> {
     typing: bool,
     stars: bool,
     marked_models: std::collections::BTreeSet<(String, String)>,
-    picker: Option<(String, Row, bool)>,
+    picker: Option<(String, Option<Row>, bool)>,
     rows: Vec<Row>,
     index: usize,
     selection: selection::Selection,
@@ -1144,10 +1168,12 @@ impl<'home> App<'home> {
         if let Some((query, row, quick)) = picker {
             self.query = query;
             self.filter();
-            if let Some(pos) = self.rows.iter().position(|r| r.0 == row.0 && r.1 == row.1) {
+            if let Some(row) = row
+                && let Some(pos) = self.rows.iter().position(|r| r.0 == row.0 && r.1 == row.1)
+            {
                 self.index = pos;
-                return quick;
             }
+            return quick;
         }
         false
     }
@@ -1479,7 +1505,7 @@ impl<'home> App<'home> {
         }
         match key {
             Char('n') => self.form = Some(provider::Form::new()?),
-            Char('l') => {
+            Char('L') => {
                 let mut prefs = pica::Preferences::load(self.root)?;
                 prefs.english = !self.english;
                 prefs.save(self.root)?;
@@ -1523,16 +1549,13 @@ impl<'home> App<'home> {
                 }
             }
             Char('@') if matches!(kind, "skill" | "model") => {
-                self.picker = Some((self.query.clone(), self.selected()?, true));
+                self.picker = Some((self.query.clone(), Some(self.selected()?), true));
                 self.switch(1);
                 self.typing = true;
             }
             Char('a') => {
                 if kind != "agent" {
-                    self.picker = self
-                        .selected()
-                        .ok()
-                        .map(|row| (self.query.clone(), row, false));
+                    self.picker = Some((self.query.clone(), self.selected().ok(), false));
                     self.switch(1);
                 }
             }
@@ -1719,13 +1742,13 @@ fn language_switch_refreshes_rows_and_preserves_preferences() -> Result<()> {
     app.switch(1);
     let original = app.rows.clone();
     assert!(!original.is_empty());
-    app.key(Char('l'), 10)?;
+    app.key(Char('L'), 10)?;
     assert!(app.english);
     assert_ne!(original, app.rows);
     let prefs = pica::Preferences::load(root)?;
     assert!(prefs.english);
     assert_eq!(prefs.sync_minutes, 30);
-    app.key(Char('l'), 10)?;
+    app.key(Char('L'), 10)?;
     assert_eq!(app.rows, original);
     assert!(!pica::Preferences::load(root)?.english);
     app.key(Char('/'), 10)?;
@@ -1944,5 +1967,30 @@ fn long_config_preview_requires_scrolling_and_masks_credentials() -> Result<()> 
     app.key(End, 4)?;
     app.key(Char('y'), 4)?;
     assert!(path.is_file());
+    Ok(())
+}
+
+#[test]
+fn target_picker_has_a_return_path_without_rows() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(temp.path(), true)?;
+    app.switch(4);
+    app.key(Char('a'), 16)?;
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24))?;
+    terminal.draw(|frame| app.draw(frame))?;
+    let output = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(output.contains("Choose Agent for MCP") && output.contains("Esc Back"));
+    app.key(Esc, 16)?;
+    assert_eq!(app.page, 4);
+    app.switch(3);
+    app.key(Char('2'), 16)?;
+    assert_eq!(app.page, 1);
+    assert!(!app.selection.multi());
     Ok(())
 }

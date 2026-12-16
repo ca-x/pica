@@ -376,16 +376,6 @@ impl App<'_> {
             return Ok(true);
         }
         if !self.selection.multi() {
-            // Keep the previous Skills → 2 shortcut for additive selections.
-            if self.page == 3
-                && key == Char('2')
-                && let Some(draft) = self.draft().filter(|d| d.remove.is_empty())
-            {
-                self.selection.batch.skills = draft.add.clone();
-                self.selection.step = Step::Skills;
-                self.multi_targets()?;
-                return Ok(true);
-            }
             if key == Char('@') && self.page == 3 {
                 ensure!(
                     self.draft().is_none_or(|draft| draft.remove.is_empty()),
@@ -398,7 +388,7 @@ impl App<'_> {
             return Ok(false);
         }
         match (self.page, key) {
-            (3, Char('b' | 'a' | '@' | '2') | Enter) => self.multi_targets()?,
+            (3, Char('b' | 'a' | '@') | Enter) => self.multi_targets()?,
             (3, Char('x')) => self.selection.batch.skills.clear(),
             (3, Char('d')) => {
                 self.note(self.tr(
