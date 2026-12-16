@@ -884,6 +884,10 @@ fn browse() -> Result<(), String> {
             )]
             .into(),
         );
+        source.prompts.insert(
+            "review-notes".into(),
+            "Inspect the changes.\nRecord the evidence.\nList the fixes.".into(),
+        );
         store.sources.insert("test".into(), source);
         Ok(String::new())
     })
@@ -1138,6 +1142,13 @@ fn browse() -> Result<(), String> {
         Some("saved-draft")
     );
 
+    app.press("提示词")?;
+    app.wait_for("review-notes")?;
+    app.press("展开提示词")?;
+    app.wait_for("收起提示词")?;
+    app.press("预览 codex 配置")?;
+    app.press("校验并保存")?;
+    app.wait_for("已追加")?;
     app.press("技能")?;
     app.wait_for("review")?;
     app.press("选择")?;

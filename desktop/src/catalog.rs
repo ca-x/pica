@@ -602,6 +602,7 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
         match result {
             Ok(message) => {
                 session.draft.set(None);
+                session.config_revision.update(|revision| *revision += 1);
                 session.note(message)
             }
             Err(err) => session.fail(err.to_string()),

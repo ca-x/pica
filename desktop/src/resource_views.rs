@@ -149,9 +149,19 @@ pub(crate) fn library(session: Session, kind: &'static str) -> AnyElement {
         session.agent.set("codex")
     }
     let agents = catalog::choose_agent(session, kind);
+    let expanded = signal(std::collections::BTreeSet::<(String, String)>::new());
     let rows = dynamic(move || {
+        session.config_revision.get();
         let data = session.data.get();
         let agent = session.agent.get();
+        let instructions = (kind == "prompt")
+            .then(|| {
+                let root = home().ok()?;
+                let plugin = pica::agents::get(agent).ok()?;
+                let path = root.join(plugin.dir).join(plugin.instructions()?);
+                std::fs::read_to_string(path).ok()
+            })
+            .flatten();
         let filter = query.get().trim().to_lowercase();
         let mut items = vec![];
         for (name, source) in &data.sources {
@@ -175,7 +185,67 @@ pub(crate) fn library(session: Session, kind: &'static str) -> AnyElement {
         }
         for (name, id, label) in items.into_iter().skip(start).take(20) {
             if kind == "prompt" {
-                list = list.child(text(data.sources[&name].prompts[&id].clone()));
+                let body = data.sources[&name].prompts[&id].trim().to_owned();
+                let appended = !body.is_empty()
+                    && instructions.as_deref().is_some_and(|content| {
+                        content.trim() == body
+                            || content.match_indices(&body).any(|(start, _)| {
+                                (start == 0 || content[..start].ends_with("\n\n"))
+                                    && (content[start + body.len()..].trim().is_empty()
+                                        || content[start + body.len()..].starts_with("\n\n"))
+                            })
+                    });
+                let key = (name.clone(), id.clone());
+                let open = expanded.get().contains(&key);
+                let mut card_header = toolbar().child(
+                    view().flex_1().child(text(id.clone())).child(
+                        text(name.clone())
+                            .text_sm()
+                            .text_color(|| theme().muted_foreground),
+                    ),
+                );
+                if appended {
+                    card_header = card_header.child(text(t!("resource.appended")).text_sm());
+                } else {
+                    card_header = card_header.child(action(
+                        t!("resource.preview", agent = agent),
+                        false,
+                        move || {
+                            session.preview(name.clone(), kind, id.clone());
+                        },
+                    ));
+                }
+                card_header = card_header.child(icon_action(
+                    if open {
+                        Lucide::ChevronUp
+                    } else {
+                        Lucide::ChevronDown
+                    },
+                    if open {
+                        t!("resource.collapsePrompt")
+                    } else {
+                        t!("resource.expandPrompt")
+                    },
+                    lb::ButtonVariant::Ghost,
+                    move || {
+                        expanded.update(|current| {
+                            if !current.remove(&key) {
+                                current.insert(key.clone());
+                            }
+                        })
+                    },
+                ));
+                let body = text(body).text_sm().text_color(|| theme().muted_foreground);
+                list = list.child(
+                    view()
+                        .gap_2()
+                        .p_2()
+                        .rounded(|| theme().radius)
+                        .bg(|| theme().muted)
+                        .child(card_header)
+                        .child(if open { body } else { body.number_of_lines(2) }),
+                );
+                continue;
             }
             let title = t!("resource.preview", agent = agent);
             let mut row = view()
