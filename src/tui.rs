@@ -8,7 +8,11 @@ use ratatui::{
     prelude::*,
     widgets::{Block, Paragraph, Tabs, Wrap},
 };
-use std::{path::Path, process::Command, time::Duration};
+use std::{
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 const PAGES: [&str; 6] = ["model", "agent", "provider", "skill", "mcp", "prompt"];
 
@@ -335,25 +339,41 @@ impl App<'_> {
                 "  ↑↓ Move  Tab Switch  / Search  Esc Back  l Language  ? Help  q Quit",
             )
         };
+        let shortcuts = if self.worker_note.is_empty() {
+            shortcuts
+        } else {
+            self.worker_note.lines().next().unwrap_or(shortcuts)
+        };
         frame.render_widget(Paragraph::new(shortcuts).bold(), footer);
         if let Some(form) = &self.form {
             form.draw(self, frame);
         }
-        if self.help || !self.message.is_empty() || self.worker.is_some() {
+        let foreground_worker = self.worker.as_ref().filter(|worker| !worker.background);
+        if self.help || !self.message.is_empty() || foreground_worker.is_some() {
             let message = if self.help {
                 format!("{}\n\n{}\n\n{}",self.hint(),self.tr("l 切换语言 · 1–6 切换页面 · j/k 上下 · PgUp/PgDn 翻页 · Home/End 首尾\n/ 输入关键词，Enter 保留筛选，Esc 清空 · r 重载 · n 添加提供商","l Language · 1–6 Tabs · j/k Move · PgUp/PgDn Page · Home/End Jump\n/ Search · Enter Keep filter · Esc Clear · r Reload · n Add provider"),self.tr("模型、技能、智能体：Space 多选，A 全选筛选结果，I 反选，x 清空。f 批量切换收藏，b 分配技能。@ 选择 Agent 快速应用当前模型或所选技能。搜索时 Ctrl+U 清空，Ctrl+W 删除词，Ctrl+N/P 移动。\n单目标：a 切换，+ 新增，- 移除，b 预览，y 应用。多目标：m 进入，选技能，b 选目标，b 预览，y 只补装。","Space Mark · A Select filtered · I Invert filtered · x Clear · f Toggle stars · b Assign skills · @ Apply current model or marked skills to an agent. Search: Ctrl+U clear, Ctrl+W delete word, Ctrl+N/P move.\nSingle: a Target, + Add, - Remove, b Review, y Apply. Multi: m, mark skills, b, mark agents, b Review, y Install missing."))
-            } else if self.worker.is_some() {
-                if self.form.is_some() {
-                    self.tr("连接并保存中…", "Connecting and saving…")
+            } else if let Some(worker) = foreground_worker {
+                let phase = if self.exit_after_write {
+                    self.tr("正在写入，完成后退出", "Writing changes before exit")
+                } else if worker.phase.load(std::sync::atomic::Ordering::Acquire) == WRITING {
+                    self.tr("正在写入", "Writing changes")
                 } else {
-                    self.tr("同步中…", "Syncing…")
-                }
-                .into()
+                    self.tr("正在连接", "Connecting")
+                };
+                format!(
+                    "{} · {phase} · {} s",
+                    worker.name,
+                    worker.started.elapsed().as_secs()
+                )
             } else {
                 self.message.clone()
             };
-            let bottom = if self.worker.is_some() {
-                ""
+            let bottom = if foreground_worker.is_some() {
+                if self.exit_after_write {
+                    ""
+                } else {
+                    self.tr(" Esc 后台 · Ctrl+C 退出 ", " Esc Background · Ctrl+C Quit ")
+                }
             } else if self.pending.is_some() {
                 self.tr(" y 确认 · n 取消 ", " y Confirm · n Cancel ")
             } else {
@@ -381,6 +401,19 @@ impl App<'_> {
             frame.render_widget(body.block(block).scroll((self.scroll, 0)), popup);
         }
     }
+    fn request_exit(&mut self) -> bool {
+        if let Some(worker) = &mut self.worker {
+            if worker.request_exit() {
+                return true;
+            }
+            worker.background = false;
+            self.exit_after_write = true;
+            false
+        } else {
+            true
+        }
+    }
+
     fn edit_agent(&self) -> Result<()> {
         let mut command = Command::new(std::env::current_exe()?);
         command.args(["edit", &self.selected()?.1]);
@@ -393,54 +426,57 @@ impl App<'_> {
     fn events(&mut self, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
         let root = self.root.to_owned();
         let mut check = Some(std::thread::spawn(
-            move || -> Option<Option<updates::Release>> {
+            move || -> Option<(updates::Release, bool)> {
                 let settings = updates::Settings::load(&root).ok()?;
                 if !settings.automatic || updates::owner(&std::env::current_exe().ok()?).is_some() {
                     return None;
                 }
                 let release = updates::check(&settings, updates::Edition::Terminal).ok()??;
-                if settings.install {
-                    release.install(&settings).ok()?;
-                    Some(None)
-                } else {
-                    Some(Some(release))
-                }
+                Some((release, settings.install))
             },
         ));
         loop {
             let area = terminal.draw(|frame| self.draw(frame))?.area;
             let rows = area.height;
             let height = rows.saturating_sub(if rows < 16 { 8 } else { 10 }).max(1);
-            if let Some(worker) = self.worker.as_ref() {
-                if worker.is_finished() {
-                    let result =
-                        self.worker.take().unwrap().join().map_err(|_| {
-                            anyhow::anyhow!(self.tr("同步中断", "Sync interrupted"))
-                        })?;
-                    self.message = match result {
-                        Ok(message) => {
-                            if self.form.take().is_some() {
-                                self.switch(2);
-                            }
-                            self.reload()?;
-                            message
-                        }
-                        Err(error) => error.to_string(),
-                    };
-                } else if event::poll(Duration::from_millis(150))? {
-                    event::read()?;
+            if self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.job.is_finished())
+                && let Some(worker) = self.worker.take()
+            {
+                let result = worker.job.join().unwrap_or_else(|_| {
+                    Err(anyhow::anyhow!(self.tr("任务中断", "Task interrupted")))
+                });
+                if self.exit_after_write {
+                    result?;
+                    return Ok(());
                 }
+                match result {
+                    Ok(message) => {
+                        self.reload()?;
+                        self.worker_note = message;
+                    }
+                    Err(error) => {
+                        if self.form.is_none() {
+                            self.form = worker.provider_form;
+                        }
+                        self.worker_note = error.to_string();
+                    }
+                }
+            }
+            if self.worker.is_some() && !event::poll(Duration::from_millis(150))? {
                 continue;
             }
             if check.is_some() && self.idle() {
                 if check.as_ref().is_some_and(|job| job.is_finished()) {
-                    if let Some(release) = check.take().and_then(|job| job.join().ok()).flatten() {
-                        let Some(release) = release else {
-                            self.message = self
-                                .tr("已更新，请重新启动 Pica", "Updated. Restart Pica")
-                                .into();
+                    if let Some((release, install)) =
+                        check.take().and_then(|job| job.join().ok()).flatten()
+                    {
+                        if install {
+                            self.confirm(Pending::Update(release))?;
                             continue;
-                        };
+                        }
                         self.message = format!(
                             "Pica {} · {}",
                             release.version(),
@@ -462,8 +498,23 @@ impl App<'_> {
             if key.kind == KeyEventKind::Release {
                 continue;
             }
-            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == Char('c') {
-                break;
+            if key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT)
+                && key.code == Char('c')
+            {
+                if self.request_exit() {
+                    break;
+                }
+                continue;
+            }
+            if let Some(worker) = &mut self.worker {
+                if !worker.background && key.code == Esc && !self.exit_after_write {
+                    worker.background = true;
+                    continue;
+                }
+                if !worker.background || self.exit_after_write {
+                    continue;
+                }
             }
 
             // Do not dispatch edits or confirmations while their controls are hidden.
@@ -471,6 +522,7 @@ impl App<'_> {
                 if key.code == Char('q')
                     && !command_modifiers(key)
                     && self.selection.unapplied_count() == 0
+                    && self.request_exit()
                 {
                     break;
                 }
@@ -640,6 +692,66 @@ enum Pending {
     Batch(SkillBatch),
 }
 
+const FETCHING: u8 = 0;
+const WRITING: u8 = 1;
+const EXITING: u8 = 2;
+
+struct Worker {
+    name: String,
+    started: Instant,
+    background: bool,
+    provider_form: Option<provider::Form>,
+    phase: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    job: std::thread::JoinHandle<Result<String>>,
+}
+
+impl Worker {
+    fn start(
+        name: String,
+        job: impl FnOnce(WriteGuard) -> Result<String> + Send + 'static,
+    ) -> Self {
+        let phase = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(FETCHING));
+        let guard = WriteGuard(phase.clone());
+        Self {
+            name,
+            started: Instant::now(),
+            background: false,
+            provider_form: None,
+            phase,
+            job: std::thread::spawn(move || job(guard)),
+        }
+    }
+
+    fn request_exit(&self) -> bool {
+        self.phase
+            .compare_exchange(
+                FETCHING,
+                EXITING,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+    }
+}
+
+struct WriteGuard(std::sync::Arc<std::sync::atomic::AtomicU8>);
+impl WriteGuard {
+    fn begin(self) -> Result<()> {
+        ensure!(
+            self.0
+                .compare_exchange(
+                    FETCHING,
+                    WRITING,
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Acquire
+                )
+                .is_ok(),
+            "Cancelled"
+        );
+        Ok(())
+    }
+}
+
 struct App<'home> {
     root: &'home Path,
     english: bool,
@@ -663,7 +775,9 @@ struct App<'home> {
     form: Option<provider::Form>,
     inventory: inventory::Inventory,
     return_page: usize,
-    worker: Option<std::thread::JoinHandle<Result<String>>>,
+    worker: Option<Worker>,
+    worker_note: String,
+    exit_after_write: bool,
 }
 
 impl<'home> App<'home> {
@@ -693,6 +807,8 @@ impl<'home> App<'home> {
             inventory: Default::default(),
             return_page: 0,
             worker: None,
+            worker_note: String::new(),
+            exit_after_write: false,
         };
         app.reload()?;
         if app.store.sources.is_empty() {
@@ -962,10 +1078,13 @@ impl<'home> App<'home> {
             Pending::Update(release) => {
                 let settings = updates::Settings::load(self.root)?;
                 let done = self.tr("已更新，请重新启动 Pica", "Updated. Restart Pica");
-                self.worker = Some(std::thread::spawn(move || {
-                    release.install(&settings)?;
-                    Ok(done.into())
-                }));
+                self.worker = Some(Worker::start(
+                    format!("Pica {}", release.version()),
+                    move |write| {
+                        release.install_before_write(&settings, || write.begin())?;
+                        Ok(done.into())
+                    },
+                ));
                 return Ok(());
             }
             Pending::Copy(from, id) => {
@@ -1043,7 +1162,9 @@ impl<'home> App<'home> {
                 return Ok(true);
             }
         }
-        self.key(key.code, height)
+        self.worker_note.clear();
+        let keep_running = self.key(key.code, height)?;
+        Ok(keep_running || !self.request_exit())
     }
 
     fn key(&mut self, key: event::KeyCode, height: usize) -> Result<bool> {
@@ -1275,11 +1396,16 @@ impl<'home> App<'home> {
                 } else {
                     None
                 };
-                self.worker = Some(std::thread::spawn(move || {
-                    Store::change(&root, |store| match name {
-                        Some(name) => store.refresh_source_lang(&name, english),
-                        None => store.sync_lang(english),
-                    })
+                ensure!(
+                    self.worker.is_none(),
+                    "{}",
+                    self.tr("已有任务正在运行", "A task is already running")
+                );
+                let target = name
+                    .clone()
+                    .unwrap_or_else(|| self.tr("全部提供商", "All providers").into());
+                self.worker = Some(Worker::start(target, move |write| {
+                    Store::sync_at(&root, name.as_deref(), english, || write.begin())
                 }));
             }
             _ => (),
@@ -1491,5 +1617,69 @@ fn modified_keys_keep_commands_and_text_separate() -> Result<()> {
         .map(|cell| cell.symbol())
         .collect::<String>();
     assert!(screen.contains("€▏") && !screen.contains("u€"));
+    Ok(())
+}
+
+#[test]
+fn slow_worker_can_exit_before_writing_but_finishes_an_active_write() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(temp.path(), true)?;
+    let (resume, paused) = std::sync::mpsc::channel();
+    app.worker = Some(Worker::start("Slow provider".into(), move |write| {
+        paused.recv()?;
+        write.begin()?;
+        Ok("saved".into())
+    }));
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24))?;
+    terminal.draw(|frame| app.draw(frame))?;
+    let screen = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(screen.contains("Slow provider") && screen.contains("Ctrl+C Quit"));
+    assert!(app.request_exit());
+    resume.send(())?;
+    assert!(
+        app.worker
+            .take()
+            .expect("worker")
+            .job
+            .join()
+            .expect("joined")
+            .is_err()
+    );
+
+    let (resume, paused) = std::sync::mpsc::channel();
+    let (started, writing) = std::sync::mpsc::channel();
+    app.worker = Some(Worker::start("Slow provider".into(), move |write| {
+        write.begin()?;
+        started.send(())?;
+        paused.recv()?;
+        Ok("saved".into())
+    }));
+    writing.recv_timeout(Duration::from_secs(2))?;
+    assert!(!app.request_exit());
+    terminal.draw(|frame| app.draw(frame))?;
+    let screen = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(screen.contains("Writing changes before exit"));
+    resume.send(())?;
+    assert!(
+        app.worker
+            .take()
+            .expect("worker")
+            .job
+            .join()
+            .expect("joined")
+            .is_ok()
+    );
     Ok(())
 }

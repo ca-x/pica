@@ -231,7 +231,12 @@ impl App<'_> {
                 );
                 let root = self.root.to_owned();
                 let added = self.tr("已添加提供商", "Provider added");
-                self.worker = Some(std::thread::spawn(move || {
+                ensure!(
+                    self.worker.is_none(),
+                    "{}",
+                    self.tr("已有任务正在运行", "A task is already running")
+                );
+                let mut worker = Worker::start(name.clone(), move |write| {
                     let capabilities = if page.id == "magpie" {
                         Some(page.probe(&Store::default(), "", &address, key.clone())?)
                     } else {
@@ -245,9 +250,18 @@ impl App<'_> {
                         capabilities,
                         ..Default::default()
                     };
-                    Store::change(&root, |store| page.save(store, input, false))?;
+                    Store::change(&root, |store| {
+                        write.begin()?;
+                        ensure!(
+                            !store.sources.contains_key(&name),
+                            "Provider already exists"
+                        );
+                        page.save(store, input, false)
+                    })?;
                     Ok(format!("{added} · {name}"))
-                }));
+                });
+                worker.provider_form = self.form.take();
+                self.worker = Some(worker);
             }
             _ => (),
         }

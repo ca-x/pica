@@ -295,6 +295,15 @@ impl Release {
     }
 
     pub fn install(self, settings: &Settings) -> Result<()> {
+        self.install_before_write(settings, || Ok(()))
+    }
+
+    /// Download and verify the update, then call the guard before replacing the executable.
+    pub fn install_before_write(
+        self,
+        settings: &Settings,
+        before_write: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         let exe = std::env::current_exe()?;
         ensure!(owner(&exe).is_none(), "Managed installation");
         ensure!(stable(&self.version)?.is_some(), "Invalid update");
@@ -329,6 +338,7 @@ impl Release {
             std::env::consts::EXE_SUFFIX
         ));
         unpack(response, &expected, &file)?;
+        before_write()?;
         self_replace::self_replace(file)?;
         Ok(())
     }

@@ -166,6 +166,35 @@ impl Store {
         write(&state(root), &serde_json::to_vec(&store)?)?;
         Ok(message)
     }
+    /// Refresh a snapshot, then merge results only for providers that have not changed.
+    pub fn sync_at(
+        root: &Path,
+        name: Option<&str>,
+        english: bool,
+        before_write: impl FnOnce() -> Result<()>,
+    ) -> Result<String> {
+        let original = Self::load(root)?;
+        let mut updated = Self {
+            sources: original.sources.clone(),
+            ..Self::default()
+        };
+        let message = match name {
+            Some(name) => updated.refresh_source_lang(name, english)?,
+            None => updated.sync_lang(english)?,
+        };
+        Self::change(root, |current| {
+            before_write()?;
+            for (name, provider) in updated.sources {
+                if current.sources.get(&name) == original.sources.get(&name)
+                    && current.sources.contains_key(&name)
+                {
+                    current.sources.insert(name, provider);
+                }
+            }
+            Ok(message)
+        })
+    }
+
     pub fn favorite(&mut self, name: &str, id: &str, enabled: bool) -> Result<String> {
         let pair = (name.to_owned(), id.to_owned());
         if enabled {
