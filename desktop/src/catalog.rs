@@ -334,6 +334,12 @@ impl Draft {
     }
 }
 
+#[derive(Clone, PartialEq)]
+pub(super) enum ModelTest {
+    Running,
+    Complete { passed: bool, text: String },
+}
+
 impl Session {
     fn apply_model(self, agent: Agent, name: String, model: String, done: impl FnOnce() + 'static) {
         let message = t!(
@@ -1057,6 +1063,26 @@ fn model_list(
                             ),
                     );
                 let (name, id) = (row.source.clone(), row.id.clone());
+                let test_key = (name.clone(), id.clone());
+                if let Some(result) = session.model_tests.get().get(&test_key) {
+                    let (message, passed) = match result {
+                        ModelTest::Running => (t!("models.testing"), true),
+                        ModelTest::Complete { text, passed } => (text.clone(), *passed),
+                    };
+                    line = line.child(
+                        text(message)
+                            .text_sm()
+                            .number_of_lines(2)
+                            .text_color(move || {
+                                if passed {
+                                    theme().foreground
+                                } else {
+                                    theme().destructive
+                                }
+                            })
+                            .accessibility_live_region(|| LiveRegion::Polite),
+                    );
+                }
                 if !configure {
                     let protocol = source.kind.clone();
                     let starred = row.favorite;
@@ -1096,12 +1122,47 @@ fn model_list(
                                     {
                                         let protocol = protocol.to_string();
                                         let missing_source = t!("profile.noSource");
-                                        session.run(move || {
+                                        let key = (name.clone(), id.clone());
+                                        if matches!(
+                                            session.model_tests.get_untracked().get(&key),
+                                            Some(ModelTest::Running)
+                                        ) {
+                                            return;
+                                        }
+                                        session.model_tests.update(|tests| {
+                                            tests.insert(key.clone(), ModelTest::Running);
+                                        });
+                                        let started = std::time::Instant::now();
+                                        let result = blocking(move || {
                                             Store::load(&home()?)?
                                                 .sources
                                                 .get(&name)
                                                 .context(missing_source)?
                                                 .test_model(&id, &protocol)
+                                        })
+                                        .await;
+                                        let passed = matches!(&result, Ok(Ok(_)));
+                                        let message = match result {
+                                            Ok(Ok(message)) => message,
+                                            Ok(Err(error)) => format!(
+                                                "{} · {} ms · {error:#}",
+                                                t!("models.testFailed"),
+                                                started.elapsed().as_millis()
+                                            ),
+                                            Err(error) => format!(
+                                                "{} · {} ms · {error}",
+                                                t!("models.testFailed"),
+                                                started.elapsed().as_millis()
+                                            ),
+                                        };
+                                        session.model_tests.update(|tests| {
+                                            tests.insert(
+                                                key,
+                                                ModelTest::Complete {
+                                                    passed,
+                                                    text: message,
+                                                },
+                                            );
                                         });
                                     }
                                 });

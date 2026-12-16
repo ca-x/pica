@@ -64,7 +64,9 @@ struct Session {
     draft: Signal<Option<Rc<catalog::Draft>>>,
     data: Signal<Rc<Store>>,
     status: Signal<String>,
-    status_error: Signal<bool>,
+    status_error: Signal<String>,
+    status_revision: Signal<u64>,
+    model_tests: Signal<std::collections::BTreeMap<(String, String), catalog::ModelTest>>,
     busy: Signal<bool>,
     queued: Stored<std::collections::VecDeque<Box<dyn FnOnce()>>>,
     syncing: Signal<bool>,
@@ -75,15 +77,22 @@ struct Session {
 }
 impl Session {
     fn note(self, message: impl Into<String>) {
-        self.status_error.set(false);
         self.status.set(message.into());
+        self.status_revision.update(|revision| *revision += 1);
+        let revision = self.status_revision.get_untracked();
+        self.owner.run(|| {
+            set_timeout(Duration::from_secs(4), move || {
+                if self.status_revision.get_untracked() == revision {
+                    self.clear_status();
+                }
+            });
+        });
     }
     fn fail(self, message: impl Into<String>) {
-        self.status_error.set(true);
-        self.status.set(message.into());
+        self.status_error.set(message.into());
     }
     fn clear_status(self) {
-        self.note(String::new());
+        self.status.set(String::new());
     }
     fn navigate(self, section: &'static str) {
         if self.draft.get_untracked().is_some() {
@@ -134,7 +143,7 @@ impl Session {
             return true;
         }
         self.busy.set(true);
-        self.note(t!("app.busy"));
+        self.clear_status();
         self.task(async move {
             let result = blocking(job).await;
             match result {
@@ -521,7 +530,9 @@ pub fn App() -> impl IntoElement {
                 draft: signal(None),
                 data: signal(Rc::new(Store::default())),
                 status: signal(t!("app.loading")),
-                status_error: signal(false),
+                status_error: signal(String::new()),
+                status_revision: signal(0),
+                model_tests: signal(Default::default()),
                 busy: signal(false),
                 queued: stored(Default::default()),
                 syncing: signal(false),
@@ -718,52 +729,7 @@ pub fn App() -> impl IntoElement {
                                     _ => "Magpie".into(),
                                 }
                             };
-                            let status = session.status.get();
-                            let failed = session.status_error.get();
-                            let mut status_view = view()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .min_w(px(96.))
-                                .flex_1()
-                                .overflow_hidden();
-                            if failed && !status.is_empty() {
-                                status_view = status_view.child(
-                                    nsh_icon::icon(Lucide::CircleAlert)
-                                        .size(px(14.))
-                                        .text_color(|| theme().destructive),
-                                );
-                            }
-                            status_view = status_view.child(
-                                text(status.clone())
-                                    .text_sm()
-                                    .truncate()
-                                    .text_color(move || {
-                                        if failed {
-                                            theme().destructive
-                                        } else {
-                                            theme().foreground
-                                        }
-                                    })
-                                    .accessibility_live_region(move || {
-                                        if failed {
-                                            LiveRegion::Assertive
-                                        } else {
-                                            LiveRegion::Polite
-                                        }
-                                    }),
-                            );
-                            if !status.is_empty() {
-                                status_view =
-                                    status_view.tooltip(lb::tooltip().child(text(status)));
-                            }
-                            let header = view()
-                                .flex_row()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_3()
-                                .child(heading(title))
-                                .child(status_view);
+                            let header = toolbar().child(view().flex_1().child(heading(title)));
                             if session.busy.get() || session.syncing.get() {
                                 header.child(lb::spinner().size(lb::Size::Sm))
                             } else if session.draft.get().is_none()
@@ -779,6 +745,44 @@ pub fn App() -> impl IntoElement {
                             } else {
                                 header
                             }
+                        }))
+                        .child(dynamic(move || {
+                            let error = session.status_error.get();
+                            if error.is_empty() {
+                                return view().into_element();
+                            }
+                            let details = error.clone();
+                            view()
+                                .gap_2()
+                                .p_2()
+                                .rounded(|| theme().radius)
+                                .bg(|| theme().muted)
+                                .child(
+                                    text(error)
+                                        .text_color(|| theme().destructive)
+                                        .accessibility_live_region(|| LiveRegion::Assertive),
+                                )
+                                .child(
+                                    toolbar()
+                                        .child(action(t!("app.copyDetails"), false, move || {
+                                            let details = details.clone();
+                                            session.task(async move {
+                                                if nsh_core::element::set_clipboard_text(details)
+                                                    .await
+                                                    != nsh_core::element::ClipboardWrite::Failed
+                                                {
+                                                    session.note(t!("app.detailsCopied"));
+                                                }
+                                            });
+                                        }))
+                                        .child(icon_action(
+                                            Lucide::X,
+                                            t!("app.dismissError"),
+                                            lb::ButtonVariant::Ghost,
+                                            move || session.status_error.set(String::new()),
+                                        )),
+                                )
+                                .into_element()
                         }))
                         .child(dynamic(move || {
                             if let Some(file) = session.draft.get() {
@@ -837,6 +841,17 @@ pub fn App() -> impl IntoElement {
                                 return scroll().flex_1().child(form).into_element();
                             }
                             library(session, section)
+                        }))
+                        .child(dynamic(move || {
+                            let message = session.status.get();
+                            if message.is_empty() {
+                                return view().into_element();
+                            }
+                            text(message)
+                                .text_sm()
+                                .number_of_lines(2)
+                                .accessibility_live_region(|| LiveRegion::Polite)
+                                .into_element()
                         })),
                 )
         })
@@ -1086,6 +1101,11 @@ fn browse() -> Result<(), String> {
     app.type_text("超时时间（秒）", "0")?;
     app.press("保存并切换")?;
     app.wait_for("超时时间（秒）: 请填写正整数")?;
+    app.press("复制详情")?;
+    app.wait_for("已复制详情")?;
+    app.press("关闭错误")?;
+    app.wait_for_gone("复制详情", Duration::from_secs(2))?;
+
     let claw = temp.path().join(".openclaw/openclaw.json");
     assert!(!claw.exists());
     app.type_text("超时时间（秒）", "60")?;
@@ -1398,8 +1418,8 @@ fn browse() -> Result<(), String> {
     app.fast_forward(Duration::from_secs(61))?;
     app.wait_for("work：已同步 1 个模型、0 个技能、0 个 MCP、0 组提示词")?;
     app.press("启用自动同步")?;
-    app.fast_forward(Duration::from_secs(121))?;
     app.wait_for("偏好已保存")?;
+    app.fast_forward(Duration::from_secs(121))?;
     app.press("立即同步")?;
     started
         .recv_timeout(Duration::from_secs(5))
