@@ -8,6 +8,8 @@ use std::path::Path;
 pub(super) struct Inventory {
     pub installed_count: usize,
     pub agents: Vec<Row>,
+    pub detected: std::collections::BTreeSet<&'static str>,
+    pub current_model: Option<(Option<String>, String)>,
     pub local: BTreeMap<String, Vec<&'static str>>,
     owners: BTreeMap<String, Vec<&'static str>>,
     pub skills: Vec<Row>,
@@ -30,6 +32,9 @@ impl App<'_> {
                 } else {
                     !agent.dir.is_empty() && self.root.join(agent.dir).is_dir()
                 };
+            if detected {
+                inventory.detected.insert(agent.id);
+            }
             let mut detail = if configured {
                 self.tr("有配置", "Config")
             } else if detected {
@@ -41,6 +46,9 @@ impl App<'_> {
             }
             .to_string();
             if let Some((source, model)) = agent.configured_model(self.root, &self.store) {
+                if agent.id == self.agent {
+                    inventory.current_model = Some((source.clone(), model.clone()));
+                }
                 detail = format!("{} · {model}", self.tr("已配置", "Configured"));
                 if let Some(source) = source {
                     detail.push_str(&format!(" · {source}"));

@@ -132,6 +132,7 @@ impl App<'_> {
                 ("i", tr("详情", "Info")),
                 ("e", tr("编辑", "Edit")),
                 ("m", tr("多目标技能", "Multi-agent skills")),
+                ("F", tr("只看已检测", "Detected only")),
             ],
             "provider" => vec![
                 ("n", tr("添加", "Add")),
@@ -246,6 +247,38 @@ impl App<'_> {
         Line::from(parts)
     }
 
+    fn row_columns(&self, area: Rect) -> [Rect; 3] {
+        let width = area.width;
+        let (source, detail) = match PAGES[self.page] {
+            "agent" | "provider" => (0, (width / 2).min(48)),
+            "model" => (
+                (width / 4).min(22),
+                if width < 60 { 0 } else { (width / 5).min(22) },
+            ),
+            "skill" => (
+                if width < 60 { 0 } else { (width / 6).min(22) },
+                (width / 2).min(66),
+            ),
+            "prompt" => ((width / 3).min(25), 0),
+            _ => ((width / 4).min(25), (width / 4).min(28)),
+        };
+        Layout::horizontal([
+            Constraint::Fill(1),
+            Constraint::Length(source),
+            Constraint::Length(detail),
+        ])
+        .areas(area)
+    }
+
+    fn is_current_model(&self, provider: &str, model: &str) -> bool {
+        self.inventory
+            .current_model
+            .as_ref()
+            .is_some_and(|(source, current)| {
+                current == model && source.as_deref().is_none_or(|source| source == provider)
+            })
+    }
+
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         if too_small(area) {
@@ -323,6 +356,18 @@ impl App<'_> {
                 .yellow(),
             );
         }
+        if self.page == 0
+            && !compact
+            && let Some((source, model)) = &self.inventory.current_model
+        {
+            let label = source
+                .as_ref()
+                .map_or_else(|| model.clone(), |source| format!("{source}/{model}"));
+            header.push(Span::raw(format!(
+                "   {} {label}",
+                self.tr("当前模型", "Current model")
+            )));
+        }
         frame.render_widget(Line::from(header), title);
         let labels = if self.english {
             ["Models", "Agents", "Providers", "Skills", "MCP", "Prompts"]
@@ -354,16 +399,18 @@ impl App<'_> {
             ""
         };
         let counter = format!(
-            "  {star}{} / {}   / ",
+            "{star}{} / {}",
             (self.index + 1).min(self.rows.len()),
             self.rows.len()
         );
-        let [count, search] = Layout::horizontal([
-            Constraint::Length(Line::from(counter.as_str()).width() as u16),
+        let [prefix, search, count] = Layout::horizontal([
+            Constraint::Length(3),
             Constraint::Fill(1),
+            Constraint::Length((Line::from(counter.as_str()).width() + 1) as u16),
         ])
         .areas(filter);
-        frame.render_widget(counter.cyan(), count);
+        frame.render_widget(Paragraph::new(" / ").cyan(), prefix);
+        frame.render_widget(Paragraph::new(counter).right_aligned(), count);
         let entry = Line::from(format!("{query}{}", if self.typing { "▏" } else { "" }));
         let entry = if entry.width() > search.width as usize {
             entry.right_aligned()
@@ -376,8 +423,62 @@ impl App<'_> {
         } else {
             Style::new().dark_gray()
         });
-        let inside = panel.inner(list);
+        let inner = panel.inner(list);
         frame.render_widget(panel, list);
+        let [headings, inside] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(inner);
+        let labels = match PAGES[self.page] {
+            "model" => [
+                self.tr("模型", "Model"),
+                self.tr("提供商", "Provider"),
+                self.tr("厂商", "Vendor"),
+            ],
+            "agent" => [
+                self.tr("Agent", "Agent"),
+                "",
+                if self.detected_only {
+                    self.tr("仅已检测", "Detected only")
+                } else {
+                    self.tr("状态", "Status")
+                },
+            ],
+            "provider" => [
+                self.tr("提供商", "Provider"),
+                "",
+                self.tr("协议 / 模型数", "Protocol / Models"),
+            ],
+            "skill" => [
+                self.tr("技能", "Skill"),
+                self.tr("提供商", "Provider"),
+                self.tr("状态与说明", "Status and description"),
+            ],
+            "mcp" => [
+                "MCP",
+                self.tr("提供商", "Provider"),
+                self.tr("状态", "Status"),
+            ],
+            _ => [
+                self.tr("提示词", "Prompt"),
+                self.tr("提供商", "Provider"),
+                "",
+            ],
+        };
+        for (index, (column, label)) in self
+            .row_columns(headings)
+            .into_iter()
+            .zip(labels)
+            .enumerate()
+        {
+            frame.render_widget(
+                Paragraph::new(if index == 0 {
+                    format!("      {label}")
+                } else {
+                    label.to_owned()
+                })
+                .bold(),
+                column,
+            );
+        }
         let height = inside.height as usize;
         let start = self
             .index
@@ -403,25 +504,11 @@ impl App<'_> {
             };
             let row = Rect::new(inside.x, inside.y + pos as u16, inside.width, 1);
             let style = if active {
-                Style::new().black().on_cyan().bold()
+                Style::new().add_modifier(ratatui::style::Modifier::REVERSED)
             } else {
                 Style::default()
             };
-            let (source_width, detail_width) = match kind {
-                "agent" => (0, 55),
-                "skill" if compact => (0, 49),
-                "skill" => (19, 40),
-                "provider" => (0, 42),
-                "prompt" => (32, 0),
-                "model" if compact => (33, 0),
-                _ => (20, 27),
-            };
-            let [item, provider, extra] = Layout::horizontal([
-                Constraint::Fill(1),
-                Constraint::Percentage(source_width),
-                Constraint::Percentage(detail_width),
-            ])
-            .areas(row);
+            let [item, provider, extra] = self.row_columns(row);
             let meta = if active && kind == "mcp" {
                 match self
                     .store
@@ -445,8 +532,13 @@ impl App<'_> {
                 _ if active => "›",
                 _ => " ",
             };
+            let current = if kind == "model" && self.is_current_model(name, id) {
+                "●"
+            } else {
+                " "
+            };
             frame.render_widget(
-                Paragraph::new(format!("{pointer}{mark}  {id}")).style(style),
+                Paragraph::new(format!("{pointer}{mark}{current} {id}")).style(style),
                 item,
             );
             frame.render_widget(
@@ -457,7 +549,7 @@ impl App<'_> {
                 } else {
                     name
                 })
-                .style(if active { style } else { style.cyan() }),
+                .style(style),
                 provider,
             );
             frame.render_widget(Paragraph::new(meta).style(style), extra);
@@ -597,7 +689,13 @@ impl App<'_> {
             frame.render_widget(ratatui::widgets::Clear, popup);
             frame.render_widget(body.block(block).scroll((self.scroll, 0)), popup);
         }
+        if self.no_color {
+            for cell in &mut frame.buffer_mut().content {
+                cell.set_fg(Color::Reset).set_bg(Color::Reset);
+            }
+        }
     }
+
     fn request_exit(&mut self) -> bool {
         if let Some(worker) = &mut self.worker {
             if worker.request_exit() {
@@ -635,7 +733,7 @@ impl App<'_> {
         loop {
             let area = terminal.draw(|frame| self.draw(frame))?.area;
             let rows = area.height;
-            let height = rows.saturating_sub(if rows < 16 { 8 } else { 10 }).max(1);
+            let height = rows.saturating_sub(if rows < 16 { 9 } else { 11 }).max(1);
             if self
                 .worker
                 .as_ref()
@@ -1016,6 +1114,8 @@ struct App<'home> {
     query: String,
     typing: bool,
     stars: bool,
+    detected_only: bool,
+    no_color: bool,
     marked_models: std::collections::BTreeSet<(String, String)>,
     picker: Option<(String, Option<Row>, bool)>,
     rows: Vec<Row>,
@@ -1047,6 +1147,8 @@ impl<'home> App<'home> {
             query: String::new(),
             typing: false,
             stars: false,
+            detected_only: false,
+            no_color: std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()),
             marked_models: Default::default(),
             picker: None,
             rows: vec![],
@@ -1153,6 +1255,11 @@ impl<'home> App<'home> {
                         .filter(|(_, id, _)| {
                             !skill_targets || agents::get(id).is_ok_and(|agent| agent.skills)
                         })
+                        .filter(|(_, id, _)| {
+                            self.page != 1
+                                || !self.detected_only
+                                || self.inventory.detected.contains(id.as_str())
+                        })
                         .filter(|(name, id, detail)| matches(&format!("{name} {id} {detail}")))
                         .cloned(),
                 );
@@ -1168,7 +1275,11 @@ impl<'home> App<'home> {
                             self.rows.push((
                                 name.clone(),
                                 name.clone(),
-                                format!("{} · {}", source.kind, source.models.len()),
+                                if self.english {
+                                    format!("{} · {} models", source.kind, source.models.len())
+                                } else {
+                                    format!("{} · {} 个模型", source.kind, source.models.len())
+                                },
                             ));
                         }
                         continue;
@@ -1666,6 +1777,11 @@ impl<'home> App<'home> {
             }
             Char('d') if matches!(kind, "provider" | "mcp") => self.plan(true)?,
             Enter => self.plan(false)?,
+            Char('F') if kind == "agent" => {
+                self.detected_only = !self.detected_only;
+                self.index = 0;
+                self.filter();
+            }
             Char('r') => self.reload()?,
             Char('s') => {
                 let english = self.english;
@@ -2046,5 +2162,34 @@ fn target_picker_has_a_return_path_without_rows() -> Result<()> {
     app.key(Char('2'), 16)?;
     assert_eq!(app.page, 1);
     assert!(!app.selection.multi());
+    Ok(())
+}
+
+#[test]
+fn tui_tables_show_current_models_and_keep_focus_without_color() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(temp.path(), true)?;
+    app.switch(0);
+    app.no_color = true;
+    app.rows = vec![("provider".into(), "running-model".into(), "Vendor A".into())];
+    app.inventory.current_model = Some((Some("provider".into()), "running-model".into()));
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 24))?;
+    terminal.draw(|frame| app.draw(frame))?;
+    let cells = terminal.backend().buffer().content();
+    let text = cells.iter().map(|cell| cell.symbol()).collect::<String>();
+    assert!(text.contains("Vendor") && text.contains("● running-model"));
+    assert!(
+        cells
+            .iter()
+            .any(|cell| cell.modifier.contains(ratatui::style::Modifier::REVERSED))
+    );
+    assert!(
+        cells
+            .iter()
+            .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset)
+    );
+    app.switch(1);
+    app.key(Char('F'), 16)?;
+    assert!(app.detected_only && app.rows.is_empty());
     Ok(())
 }
