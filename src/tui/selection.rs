@@ -31,6 +31,15 @@ enum Step {
 }
 
 impl Selection {
+    pub(super) fn unapplied_count(&self) -> usize {
+        self.drafts
+            .values()
+            .map(|draft| draft.add.len() + draft.remove.len())
+            .sum::<usize>()
+            + self.batch.skills.len()
+            + self.batch.targets.len()
+    }
+
     pub(super) fn multi(&self) -> bool {
         !matches!(self.step, Step::Single)
     }
@@ -419,5 +428,40 @@ impl App<'_> {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod quit_tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn quitting_counts_changes_for_other_agents_and_batch_selection() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let mut app = App::new(temp.path(), true)?;
+        app.selection
+            .drafts
+            .entry("claude")
+            .or_default()
+            .add
+            .insert(("provider".into(), "skill".into()));
+        app.selection.batch.targets.insert("codex".into());
+        assert!(app.key(Char('q'), 16)?);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
+        terminal.draw(|frame| app.draw(frame))?;
+        let contents = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(contents.contains("2 unapplied changes"));
+        assert!(app.key(Char('n'), 16)?);
+        assert_eq!(app.selection.unapplied_count(), 2);
+        assert!(app.key(Char('q'), 16)?);
+        assert!(!app.key(Char('y'), 16)?);
+        Ok(())
     }
 }

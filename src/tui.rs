@@ -468,7 +468,10 @@ impl App<'_> {
 
             // Do not dispatch edits or confirmations while their controls are hidden.
             if too_small(area) {
-                if key.code == Char('q') && !command_modifiers(key) {
+                if key.code == Char('q')
+                    && !command_modifiers(key)
+                    && self.selection.unapplied_count() == 0
+                {
                     break;
                 }
                 continue;
@@ -627,6 +630,7 @@ fn compact_navigation_and_dialog_focus() -> Result<()> {
 type Row = (String, String, String);
 
 enum Pending {
+    Quit,
     Update(updates::Release),
     Files(Vec<agents::Change>),
     Skill(&'static str),
@@ -954,6 +958,7 @@ impl<'home> App<'home> {
     fn confirm(&mut self, action: Pending) -> Result<()> {
         let done = self.tr("已保存", "Saved");
         self.message = match action {
+            Pending::Quit => return Ok(()),
             Pending::Update(release) => {
                 let settings = updates::Settings::load(self.root)?;
                 let done = self.tr("已更新，请重新启动 Pica", "Updated. Restart Pica");
@@ -1075,6 +1080,9 @@ impl<'home> App<'home> {
                 if let Some(action) = self.pending.take()
                     && key == Char('y')
                 {
+                    if matches!(action, Pending::Quit) {
+                        return Ok(false);
+                    }
                     self.confirm(action)?;
                 }
             }
@@ -1135,7 +1143,18 @@ impl<'home> App<'home> {
                 self.english = !self.english;
                 self.reload()?;
             }
-            Char('q') => return Ok(false),
+            Char('q') => {
+                let count = self.selection.unapplied_count();
+                if count == 0 {
+                    return Ok(false);
+                }
+                self.message = if self.english {
+                    format!("{count} unapplied changes or selections. Quit?")
+                } else {
+                    format!("还有 {count} 项改动或选择未应用，退出？")
+                };
+                self.pending = Some(Pending::Quit);
+            }
             Char('?') => self.help = true,
             Char('/') => self.typing = true,
             Esc => {
