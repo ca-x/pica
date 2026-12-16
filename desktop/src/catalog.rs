@@ -291,6 +291,7 @@ fn profile(
 #[derive(Clone, PartialEq)]
 pub struct Draft {
     pub form: bool,
+    save_label: &'static str,
     target: Option<(String, String)>,
     agent: &'static str,
     path: PathBuf,
@@ -389,20 +390,26 @@ impl Session {
         let missing_model = t!("profile.choose");
         let missing_source = t!("source.missing");
         let missing_options = t!("editor.missingOptions");
-        self.open(true, Some((name.clone(), model.clone())), move || {
-            Self::model_files(
-                agent,
-                &name,
-                &model,
-                missing_model,
-                missing_source,
-                missing_options,
-            )
-        });
+        self.open(
+            true,
+            "editor.save",
+            Some((name.clone(), model.clone())),
+            move || {
+                Self::model_files(
+                    agent,
+                    &name,
+                    &model,
+                    missing_model,
+                    missing_source,
+                    missing_options,
+                )
+            },
+        );
     }
     fn open(
         self,
         form: bool,
+        save_label: &'static str,
         target: Option<(String, String)>,
         load: impl FnOnce() -> Result<Vec<agents::Change>> + Send + 'static,
     ) {
@@ -412,7 +419,7 @@ impl Session {
                 queue.push_back(Box::new(move || {
                     let current = (self.section.get_untracked(), self.agent.get_untracked());
                     if original == current && self.draft.get_untracked().is_none() {
-                        self.open(form, target, load);
+                        self.open(form, save_label, target, load);
                     } else {
                         self.fail(t!("editor.pending"));
                         self.finish_operation();
@@ -431,6 +438,7 @@ impl Session {
                 let (path, original, bytes) = files.next().context(no_files)?;
                 Ok(Draft {
                     form,
+                    save_label,
                     target,
                     agent,
                     path,
@@ -451,7 +459,7 @@ impl Session {
     pub fn preview(self, name: String, kind: &'static str, id: String) {
         let agent = self.agent.get();
         let missing_source = t!("source.missing");
-        self.open(false, None, move || {
+        self.open(false, "resource.write", None, move || {
             let root = home()?;
             Store::load(&root)?
                 .sources
@@ -585,7 +593,7 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
             })
         }));
     }
-    buttons = buttons.child(action(t!("editor.save"), true, move || {
+    buttons = buttons.child(action(t!(file.save_label), true, move || {
         let mut changes = vec![(
             file.path.clone(),
             file.original.clone(),
@@ -810,7 +818,7 @@ fn model_list(
                 ));
             }
             let open = move |index, form| {
-                session.open(form, None, move || {
+                session.open(form, "editor.save", None, move || {
                     let path = agent.path(&home()?, index)?;
                     let bytes = pica::read(&path)?;
                     Ok(vec![(path, bytes.clone(), bytes)])

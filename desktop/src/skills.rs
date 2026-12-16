@@ -56,15 +56,23 @@ fn confirm(session: Session, batch: SkillBatch, remove: bool) {
         };
         format!("{mode} · {}\n{}", t!("batch.keep"), t!("skills.trust"))
     };
-    let summary = if batch.skills.len() > 6 || batch.targets.len() > 8 {
-        format!(
-            "{}\n{}",
-            t!("skills.count", count = batch.skills.len()),
-            batch.targets.iter().cloned().collect::<Vec<_>>().join(", ")
-        )
+    let target_names = batch
+        .targets
+        .iter()
+        .map(|id| agent_title(id))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let skill_names = if batch.skills.len() > 6 || batch.targets.len() > 8 {
+        t!("skills.count", count = batch.skills.len())
     } else {
-        batch.summary()
+        batch
+            .skills
+            .iter()
+            .map(|(provider, id)| format!("{provider}/{id}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
+    let summary = format!("{skill_names}\n{target_names}");
     let answer = nsh_base::alert_dialog()
         .title(title.clone())
         .description(format!("{summary}\n\n{detail}"))
@@ -487,9 +495,12 @@ pub fn page(session: Session) -> AnyElement {
                 .flex_1()
                 .child(search_box(t!("skills.searchAgent"), query)),
         )
-        .child(picker(t!("skills.agent"), filter, move || {
+        .child(labeled_picker(t!("skills.agent"), filter, move || {
             session.config_revision.get();
-            available().iter().map(|agent| agent.id.into()).collect()
+            available()
+                .iter()
+                .map(|agent| (agent.id.into(), agent.title.into()))
+                .collect()
         }))
         .child(dynamic(move || {
             let mut bar = toolbar();

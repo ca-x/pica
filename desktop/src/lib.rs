@@ -46,6 +46,10 @@ fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
+fn agent_title(id: &str) -> &str {
+    pica::agents::get(id).map_or(id, |agent| agent.title)
+}
+
 #[derive(Clone, Copy)]
 struct Session {
     owner: nsh_core::element::Owner,
@@ -1146,8 +1150,8 @@ fn browse() -> Result<(), String> {
     app.wait_for("review-notes")?;
     app.press("展开提示词")?;
     app.wait_for("收起提示词")?;
-    app.press("预览 codex 配置")?;
-    app.press("校验并保存")?;
+    app.press("分配给 Codex")?;
+    app.press("写入")?;
     app.wait_for("已追加")?;
     app.press("技能")?;
     app.wait_for("review")?;

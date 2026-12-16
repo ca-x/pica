@@ -108,12 +108,24 @@ pub fn picker(
     selected: Signal<String>,
     choices: impl Fn() -> Vec<String> + Copy + 'static,
 ) -> AnyElement {
+    labeled_picker(label, selected, move || {
+        choices()
+            .into_iter()
+            .map(|item| (item.clone(), item))
+            .collect()
+    })
+}
+pub fn labeled_picker(
+    label: String,
+    selected: Signal<String>,
+    choices: impl Fn() -> Vec<(String, String)> + Copy + 'static,
+) -> AnyElement {
     dynamic(move || {
         lb::select()
             .items(
                 choices()
                     .into_iter()
-                    .map(|item| lb::SelectItem::new(item.clone(), item))
+                    .map(|(value, label)| lb::SelectItem::new(value, label))
                     .collect::<Vec<_>>(),
             )
             .placeholder(label.clone())

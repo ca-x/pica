@@ -96,6 +96,7 @@
   "resource.expandPrompt":"Expand prompt",
   "resource.collapsePrompt":"Collapse prompt",
   "resource.range":"%{first} to %{last} of %{total}", "resource.local":"%{count} installed skills. Sync never uploads or replaces local files: %{names}", "resource.none":"No matching resources. Adjust your search or filters.",
+  "resource.write":"Write configuration",
   "resource.assign":"Assign to %{agent}", "resource.preview":"Preview for %{agent}", "resource.next":"Next", "resource.previous":"Previous",
   "editor.title":"Configuration preview", "editor.warning":"May contain keys. Do not share screenshots.", "editor.cancel":"Cancel", "editor.save":"Validate and save", "editor.backup":"Preview last backup", "editor.open":"Edit %{name}", "editor.copied":"Copied", "editor.missingOptions":"Missing option file", "editor.noFiles":"No editable files",
   "models.title":"Models and providers", "models.search":"Search models, aliases or providers", "models.count":"%{hits} of %{total} models", "models.source":"All providers", "models.vendor":"All vendors", "models.clear":"Clear filters", "models.preview":"Preview", "models.readonly":"View only", "models.manual":"Manual editing only", "models.empty":"No matching models. Adjust the filters or clear them."

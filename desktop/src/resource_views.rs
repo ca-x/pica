@@ -60,7 +60,7 @@ pub(crate) fn run_skill_action(
         .title(format!("{label} · {id}"))
         .description(t!(
             hint,
-            agent = format!("{agent} (~/{folder}/skills/{id})"),
+            agent = format!("{} (~/{folder}/skills/{id})", agent_title(agent)),
             source = name.clone()
         ))
         .action("confirm", label.clone())
@@ -208,7 +208,7 @@ pub(crate) fn library(session: Session, kind: &'static str) -> AnyElement {
                     card_header = card_header.child(text(t!("resource.appended")).text_sm());
                 } else {
                     card_header = card_header.child(action(
-                        t!("resource.preview", agent = agent),
+                        t!("resource.assign", agent = agent_title(agent)),
                         false,
                         move || {
                             session.preview(name.clone(), kind, id.clone());
@@ -247,7 +247,7 @@ pub(crate) fn library(session: Session, kind: &'static str) -> AnyElement {
                 );
                 continue;
             }
-            let title = t!("resource.preview", agent = agent);
+            let title = t!("resource.assign", agent = agent_title(agent));
             let mut row = view()
                 .flex_row()
                 .items_center()
