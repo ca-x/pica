@@ -130,6 +130,7 @@ impl App<'_> {
         } else {
             &self.rows
         };
+        let mut protected = false;
         for (name, id, _) in rows {
             let item = (name.clone(), id.clone());
             if self.selection.multi() {
@@ -141,14 +142,7 @@ impl App<'_> {
             }
             let installed = self.inventory.checked.contains(&item);
             if name.is_empty() || !(installed || self.inventory.available.contains(&item)) {
-                if single {
-                    self.message = self
-                        .tr(
-                            "本地副本受保护，按 Enter 查看或复制",
-                            "Local copy protected. Enter to inspect or copy.",
-                        )
-                        .into();
-                }
+                protected |= single;
                 continue;
             }
             let draft = self.selection.drafts.entry(self.agent).or_default();
@@ -163,6 +157,12 @@ impl App<'_> {
                 _ => !selected,
             };
             draft.set(item, installed, next);
+        }
+        if protected {
+            self.note(self.tr(
+                "本地副本受保护，按 Enter 查看或复制",
+                "Local copy protected. Enter to inspect or copy.",
+            ));
         }
         Ok(())
     }
@@ -401,12 +401,10 @@ impl App<'_> {
             (3, Char('b' | 'a' | '@' | '2') | Enter) => self.multi_targets()?,
             (3, Char('x')) => self.selection.batch.skills.clear(),
             (3, Char('d')) => {
-                self.message = self
-                    .tr(
-                        "多目标只补装缺少的技能",
-                        "Multi-agent mode installs missing skills only",
-                    )
-                    .into();
+                self.note(self.tr(
+                    "多目标只补装缺少的技能",
+                    "Multi-agent mode installs missing skills only",
+                ));
             }
             (1, Char(' ')) => {
                 let id = self.selected()?.1;

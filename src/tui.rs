@@ -339,11 +339,12 @@ impl App<'_> {
                 "  ↑↓ Move  Tab Switch  / Search  Esc Back  l Language  ? Help  q Quit",
             )
         };
-        let shortcuts = if self.worker_note.is_empty() {
-            shortcuts
-        } else {
-            self.worker_note.lines().next().unwrap_or(shortcuts)
-        };
+        let shortcuts = self
+            .notice
+            .as_ref()
+            .filter(|(_, until)| Instant::now() < *until)
+            .and_then(|(message, _)| message.lines().next())
+            .unwrap_or(shortcuts);
         frame.render_widget(Paragraph::new(shortcuts).bold(), footer);
         if let Some(form) = &self.form {
             form.draw(self, frame);
@@ -455,13 +456,13 @@ impl App<'_> {
                 match result {
                     Ok(message) => {
                         self.reload()?;
-                        self.worker_note = message;
+                        self.note(message);
                     }
                     Err(error) => {
                         if self.form.is_none() {
                             self.form = worker.provider_form;
                         }
-                        self.worker_note = error.to_string();
+                        self.message = error.to_string();
                     }
                 }
             }
@@ -491,6 +492,16 @@ impl App<'_> {
                 } else if !event::poll(Duration::from_millis(400))? {
                     continue;
                 }
+            }
+            if self.notice.is_some() && !event::poll(Duration::from_millis(150))? {
+                if self
+                    .notice
+                    .as_ref()
+                    .is_some_and(|(_, until)| Instant::now() >= *until)
+                {
+                    self.notice = None;
+                }
+                continue;
             }
             let Event::Key(key) = event::read()? else {
                 continue;
@@ -543,10 +554,10 @@ impl App<'_> {
                 crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen)?;
                 terminal.clear()?;
                 self.reload()?;
-                self.message = match result {
-                    Ok(()) => self.tr("已保存", "Saved").into(),
-                    Err(error) => error.to_string(),
-                };
+                match result {
+                    Ok(()) => self.note(self.tr("已保存", "Saved")),
+                    Err(error) => self.message = error.to_string(),
+                }
                 continue;
             }
             match self.handle_key(key, height.into()) {
@@ -776,7 +787,7 @@ struct App<'home> {
     inventory: inventory::Inventory,
     return_page: usize,
     worker: Option<Worker>,
-    worker_note: String,
+    notice: Option<(String, Instant)>,
     exit_after_write: bool,
 }
 
@@ -807,7 +818,7 @@ impl<'home> App<'home> {
             inventory: Default::default(),
             return_page: 0,
             worker: None,
-            worker_note: String::new(),
+            notice: None,
             exit_after_write: false,
         };
         app.reload()?;
@@ -1073,7 +1084,7 @@ impl<'home> App<'home> {
     }
     fn confirm(&mut self, action: Pending) -> Result<()> {
         let done = self.tr("已保存", "Saved");
-        self.message = match action {
+        let notice: String = match action {
             Pending::Quit => return Ok(()),
             Pending::Update(release) => {
                 let settings = updates::Settings::load(self.root)?;
@@ -1092,7 +1103,8 @@ impl<'home> App<'home> {
                 self.tr("已复制", "Copied").into()
             }
             Pending::Changes(draft) => {
-                self.message = self.apply_draft(draft)?;
+                let message = self.apply_draft(draft)?;
+                self.note(message);
                 return Ok(());
             }
             Pending::Batch(batch) => {
@@ -1102,7 +1114,7 @@ impl<'home> App<'home> {
                     self.back_to_skills();
                 }
                 self.reload()?;
-                self.message = result?;
+                self.note(result?);
                 return Ok(());
             }
             Pending::Files(files) => {
@@ -1123,6 +1135,7 @@ impl<'home> App<'home> {
                 done.into()
             }
         };
+        self.note(notice);
         self.reload()
     }
     fn handle_key(&mut self, key: KeyEvent, height: usize) -> Result<bool> {
@@ -1162,12 +1175,16 @@ impl<'home> App<'home> {
                 return Ok(true);
             }
         }
-        self.worker_note.clear();
         let keep_running = self.key(key.code, height)?;
         Ok(keep_running || !self.request_exit())
     }
 
+    fn note(&mut self, message: impl Into<String>) {
+        self.notice = Some((message.into(), Instant::now() + Duration::from_secs(3)));
+    }
+
     fn key(&mut self, key: event::KeyCode, height: usize) -> Result<bool> {
+        self.notice = None;
         if self.help || !self.message.is_empty() {
             let limit = self.max_scroll;
             let offset = self.scroll.min(limit);
@@ -1374,7 +1391,7 @@ impl<'home> App<'home> {
                 if self.draft().is_some() {
                     self.preview_draft()?;
                 } else {
-                    self.message = self.tr("没有待应用的改动", "No pending changes").into();
+                    self.note(self.tr("没有待应用的改动", "No pending changes"));
                 }
             }
             Enter if kind == "skill" && self.draft().is_some() => self.preview_draft()?,
@@ -1681,5 +1698,24 @@ fn slow_worker_can_exit_before_writing_but_finishes_an_active_write() -> Result<
             .expect("joined")
             .is_ok()
     );
+    Ok(())
+}
+
+#[test]
+fn lightweight_notice_leaves_the_next_command_available() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(temp.path(), true)?;
+    app.note("Saved");
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24))?;
+    terminal.draw(|frame| app.draw(frame))?;
+    let buffer = terminal.backend().buffer();
+    let footer = buffer.content()[80 * 23..]
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(footer.contains("Saved"));
+    app.key(Char('4'), 16)?;
+    assert_eq!(app.page, 3);
+    assert!(app.notice.is_none());
     Ok(())
 }
