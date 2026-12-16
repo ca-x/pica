@@ -311,6 +311,39 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
         session.new_provider.set(Some(draft));
         draft
     };
+    let save = move || {
+        let enabled = auto.get();
+        let input = plugins::Connection {
+            name: name.get(),
+            address: address.get(),
+            key: key.get(),
+            model: model.get(),
+            ..Default::default()
+        };
+        let saved = input.name.clone();
+        let origin = session.section.get_untracked();
+        let status = t!("source.saved");
+        session.run_then(
+            move || {
+                Store::change(&home()?, |store| {
+                    page.save_local(store, input, replace, enabled)?;
+                    Ok(status)
+                })
+            },
+            move || {
+                if !replace {
+                    session.new_provider.set(None);
+                }
+                session.initialize_source(page, saved.clone());
+                if session.section.get_untracked() == origin
+                    && session.draft.get_untracked().is_none()
+                {
+                    session.browse_source(saved);
+                }
+            },
+        );
+    };
+    bind_shortcut("mod+s", save);
     let mut form = view()
         .gap_3()
         .max_w(px(640.))
@@ -320,14 +353,15 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
                 .child(text(name.get_untracked()))
                 .into_element()
         } else {
-            field(t!("source.name"), name, false)
+            field_with_submit(t!("source.name"), name, false, save)
         })
-        .child(field(
+        .child(field_with_submit(
             t!(&format!("source.{}", page.protocol)),
             address,
             false,
+            save,
         ))
-        .child(field(
+        .child(field_with_submit(
             if replace {
                 t!("source.reuse")
             } else {
@@ -335,45 +369,15 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
             },
             key,
             true,
+            save,
         ));
     if page.form.fields.contains(&Field::Model) {
-        form = form.child(field(t!("source.model"), model, false));
+        form = form.child(field_with_submit(t!("source.model"), model, false, save));
     }
     form.child(toggle(t!("source.auto"), auto))
         .child(
             toolbar()
-                .child(action(t!("source.save"), true, move || {
-                    let enabled = auto.get();
-                    let input = plugins::Connection {
-                        name: name.get(),
-                        address: address.get(),
-                        key: key.get(),
-                        model: model.get(),
-                        ..Default::default()
-                    };
-                    let saved = input.name.clone();
-                    let origin = session.section.get_untracked();
-                    let status = t!("source.saved");
-                    session.run_then(
-                        move || {
-                            Store::change(&home()?, |store| {
-                                page.save_local(store, input, replace, enabled)?;
-                                Ok(status)
-                            })
-                        },
-                        move || {
-                            if !replace {
-                                session.new_provider.set(None);
-                            }
-                            session.initialize_source(page, saved.clone());
-                            if session.section.get_untracked() == origin
-                                && session.draft.get_untracked().is_none()
-                            {
-                                session.browse_source(saved);
-                            }
-                        },
-                    );
-                }))
+                .child(action(t!("source.save"), true, save))
                 .child(dynamic(move || {
                     let value = address.get();
                     let value = value.trim();
@@ -619,6 +623,26 @@ pub fn App() -> impl IntoElement {
             let about_icon = icon.clone();
             let narrow = signal(false);
             let narrow_expanded = signal(false);
+            for (index, section) in [
+                "model", "agents", "sources", "skill", "mcp", "prompt", "settings", "about",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                bind_shortcut(&format!("mod+{}", index + 1), move || {
+                    narrow_expanded.set(false);
+                    session.navigate(section);
+                });
+            }
+            bind_shortcut("escape", move || {
+                if session.draft.get_untracked().is_none() {
+                    match session.section.get_untracked() {
+                        "providers" => session.navigate("sources"),
+                        "agent-skills" => session.navigate("agents"),
+                        _ => {}
+                    }
+                }
+            });
             let nav = dynamic(move || {
                 let compact = if narrow.get() {
                     !narrow_expanded.get()
@@ -1053,7 +1077,7 @@ fn browse() -> Result<(), String> {
     app.press("模型设置")?;
     app.wait_for("保存设置")?;
     app.type_text("上下文窗口", "12345")?;
-    app.press("保存设置")?;
+    app.submit("上下文窗口")?;
     app.wait_for("设置已保存")?;
     assert!(
         std::fs::read_to_string(&config)
@@ -1146,12 +1170,13 @@ fn browse() -> Result<(), String> {
         Some("saved-draft")
     );
 
-    app.press("提示词")?;
+    app.press_key("mod+6")?;
     app.wait_for("review-notes")?;
     app.press("展开提示词")?;
     app.wait_for("收起提示词")?;
     app.press("分配给 Codex")?;
-    app.press("写入")?;
+    app.wait_for("写入")?;
+    app.press_key("mod+s")?;
     app.wait_for("已追加")?;
     app.press("技能")?;
     app.wait_for("review")?;

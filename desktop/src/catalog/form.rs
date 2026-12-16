@@ -12,6 +12,7 @@ pub(super) fn settings_form(session: Session, agent: agents::Agent, file: Rc<Dra
         form = form.child(profile_fields(session, agent, provider, model));
     }
     let mut inputs = vec![];
+    let submit = stored(None::<Rc<dyn Fn()>>);
     let group = |id: &str| match id {
         "effort" | "verbosity" | "subagent_effort" => 0,
         "checkpoints" | "memory_usage" => 5,
@@ -118,7 +119,12 @@ pub(super) fn settings_form(session: Session, agent: agents::Agent, file: Rc<Dra
                             })
                             .accessibility_label(label)
                             .value(move || Some(SharedString::from(input.get())))
-                            .on_change(move |value: &String| input.set(value.clone())),
+                            .on_change(move |value: &String| input.set(value.clone()))
+                            .on_submit(move |_: &String| {
+                                if let Some(save) = submit.get() {
+                                    save();
+                                }
+                            }),
                     ),
                 );
             }
@@ -148,6 +154,98 @@ pub(super) fn settings_form(session: Session, agent: agents::Agent, file: Rc<Dra
         }
     }
     let cancel_inputs = inputs.clone();
+    let original_target = file.target.clone();
+    let save_text = t!(if file.target.is_some() {
+        "profile.saveSwitch"
+    } else {
+        "form.save"
+    });
+    let cancel = move || {
+        let close = move || {
+            session.clear_status();
+            session.draft.set(None);
+        };
+        let target_changed = selection.zip(original_target.as_ref()).is_some_and(
+            |((provider, model), (original_provider, original_model))| {
+                provider.get_untracked() != *original_provider
+                    || model.get_untracked() != *original_model
+            },
+        );
+        if target_changed
+            || cancel_inputs
+                .iter()
+                .any(|(_, original, input)| *original != input.get_untracked())
+        {
+            confirm_discard(session, close);
+        } else {
+            close();
+        }
+    };
+    bind_shortcut("escape", cancel.clone());
+    let save = move || {
+        field_errors.update(|errors| errors.clear());
+        form_error.set(String::new());
+        let (mut content, mut files) = match file.selected_files(agent, selection) {
+            Ok(next) => next,
+            Err(err) => {
+                let message = err.to_string();
+                session.fail(message.clone());
+                form_error.set(message);
+                return;
+            }
+        };
+        let changed = |key| {
+            inputs
+                .iter()
+                .any(|(id, original, input)| *id == key && *original != input.get_untracked())
+        };
+        if changed("context") && changed("compact") {
+            match agent.set_option(&content, "compact", "") {
+                Ok(next) => content = next,
+                Err(err) => {
+                    let message = err.to_string();
+                    session.fail(message.clone());
+                    form_error.set(message);
+                    return;
+                }
+            }
+        }
+        for (id, original, input) in &inputs {
+            let value = input.get_untracked();
+            if value == *original {
+                continue;
+            }
+            match agent.set_option(&content, id, &value) {
+                Ok(next) => content = next,
+                Err(err) => {
+                    let message = err.to_string();
+                    field_errors.update(|errors| {
+                        errors.insert(*id, message.clone());
+                    });
+                    session.fail(format!("{}: {err}", t!(&format!("option.{id}"))));
+                    return;
+                }
+            }
+        }
+        if file.target.is_some() || content != file.content {
+            files.push((
+                file.path.clone(),
+                file.original.clone(),
+                content.into_bytes(),
+            ));
+            if let Err(err) = agents::save_all(&files) {
+                let message = err.to_string();
+                session.fail(message.clone());
+                form_error.set(message);
+                return;
+            }
+        }
+        session.draft.set(None);
+        session.note(t!("form.saved"));
+    };
+    bind_shortcut("mod+s", save.clone());
+    submit.replace(Some(Rc::new(save.clone())));
+
     view()
         .flex_1()
         .gap_3()
@@ -174,90 +272,9 @@ pub(super) fn settings_form(session: Session, agent: agents::Agent, file: Rc<Dra
                         "editor.cancel"
                     }),
                     false,
-                    move || {
-                        let close = move || {
-                            session.clear_status();
-                            session.draft.set(None);
-                        };
-                        if cancel_inputs
-                            .iter()
-                            .any(|(_, original, input)| *original != input.get_untracked())
-                        {
-                            confirm_discard(session, close);
-                        } else {
-                            close();
-                        }
-                    },
+                    cancel,
                 ))
-                .child(action(
-                    t!(if file.target.is_some() {
-                        "profile.saveSwitch"
-                    } else {
-                        "form.save"
-                    }),
-                    true,
-                    move || {
-                        field_errors.update(|errors| errors.clear());
-                        form_error.set(String::new());
-                        let (mut content, mut files) = match file.selected_files(agent, selection) {
-                            Ok(next) => next,
-                            Err(err) => {
-                                let message = err.to_string();
-                                session.fail(message.clone());
-                                form_error.set(message);
-                                return;
-                            }
-                        };
-                        let changed = |key| {
-                            inputs.iter().any(|(id, original, input)| {
-                                *id == key && *original != input.get_untracked()
-                            })
-                        };
-                        if changed("context") && changed("compact") {
-                            match agent.set_option(&content, "compact", "") {
-                                Ok(next) => content = next,
-                                Err(err) => {
-                                    let message = err.to_string();
-                                    session.fail(message.clone());
-                                    form_error.set(message);
-                                    return;
-                                }
-                            }
-                        }
-                        for (id, original, input) in &inputs {
-                            let value = input.get_untracked();
-                            if value == *original {
-                                continue;
-                            }
-                            match agent.set_option(&content, id, &value) {
-                                Ok(next) => content = next,
-                                Err(err) => {
-                                    let message = err.to_string();
-                                    field_errors.update(|errors| {
-                                        errors.insert(*id, message.clone());
-                                    });
-                                    session.fail(format!("{}: {err}", t!(&format!("option.{id}"))));
-                                    return;
-                                }
-                            }
-                        }
-                        if file.target.is_some() || content != file.content {
-                            files.push((
-                                file.path.clone(),
-                                file.original.clone(),
-                                content.into_bytes(),
-                            ));
-                            if let Err(err) = agents::save_all(&files) {
-                                let message = err.to_string();
-                                session.fail(message.clone());
-                                form_error.set(message);
-                                return;
-                            }
-                        }
-                        session.draft.set(None);
-                        session.note(t!("form.saved"));
-                    },
-                )),
+                .child(action(save_text, true, save)),
         )
         .into_element()
 }

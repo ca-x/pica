@@ -416,14 +416,58 @@ pub fn icon_trigger(glyph: Icon, label: String) -> impl IntoElement {
         .child(nsh_icon::icon(glyph).size(px(14.)))
 }
 pub fn field(label: String, draft: Signal<String>, masked: bool) -> AnyElement {
+    field_with_submit(label, draft, masked, || {})
+}
+
+pub fn field_with_submit(
+    label: String,
+    draft: Signal<String>,
+    masked: bool,
+    submit: impl Fn() + 'static,
+) -> AnyElement {
     view()
         .gap_1()
         .child(text(label.clone()).text_sm())
-        .child(input(label, draft, masked))
+        .child(
+            lb::input()
+                .masked(masked)
+                .accessibility_label(label)
+                .value(move || Some(SharedString::from(draft.get())))
+                .on_change(move |value: &String| draft.set(value.clone()))
+                .on_submit(move |_: &String| submit()),
+        )
         .into_element()
 }
 /// A labeled search field with a persistent search icon, capped on wide windows.
 pub fn search_box(label: String, draft: Signal<String>) -> AnyElement {
+    search_box_submit(label, draft, true, || {})
+}
+
+pub fn bind_shortcut(keys: &str, action: impl Fn() + 'static) {
+    on_key_with(
+        keys,
+        nsh_core::element::KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            ..Default::default()
+        },
+        move |_| action(),
+    );
+}
+
+pub fn search_box_submit(
+    label: String,
+    draft: Signal<String>,
+    focus_shortcut: bool,
+    submit: impl Fn() + 'static,
+) -> AnyElement {
+    let field = component_ref::<lb::Input>();
+    if focus_shortcut {
+        bind_shortcut("mod+f", move || {
+            if let Some(input) = field.api::<lb::InputApi>() {
+                input.focus();
+            }
+        });
+    }
     view()
         .w_full()
         .max_w(px(SEARCH_WIDTH))
@@ -441,21 +485,14 @@ pub fn search_box(label: String, draft: Signal<String>) -> AnyElement {
                 .child(lb::input_group_addon().child(nsh_icon::icon(Lucide::Search).size(px(14.))))
                 .child(
                     lb::input()
+                        .component_ref(&field)
+                        .on_submit(move |_: &String| submit())
                         .placeholder(label.clone())
                         .accessibility_label(label)
                         .value(move || Some(SharedString::from(draft.get())))
                         .on_change(move |value: &String| draft.set(value.clone())),
                 ),
         )
-        .into_element()
-}
-fn input(label: String, draft: Signal<String>, masked: bool) -> AnyElement {
-    lb::input()
-        .masked(masked)
-        .placeholder(label.clone())
-        .accessibility_label(label)
-        .value(move || Some(SharedString::from(draft.get())))
-        .on_change(move |value: &String| draft.set(value.clone()))
         .into_element()
 }
 pub fn heading(label: impl Into<String>) -> AnyElement {

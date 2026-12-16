@@ -284,34 +284,40 @@ fn discover(session: Session) -> AnyElement {
     let results = signal(None::<Vec<online::Hit>>);
     let pending = signal(false);
     let local = signal(false);
+    let search = move || {
+        if pending.get_untracked() {
+            return;
+        }
+        let input = query.get();
+        pending.set(true);
+        results.set(None);
+        local.set(false);
+        session.clear_status();
+        spawn(async move {
+            let response = blocking(move || online::find(&input)).await;
+            pending.set(false);
+            match response {
+                Ok(Ok(hits)) => results.set(Some(hits)),
+                Ok(Err(err)) => session.fail(format!("{err:#}")),
+                Err(err) => session.fail(err.to_string()),
+            }
+        });
+    };
     view()
         .gap_2()
         .child(
             toolbar()
-                .child(view().flex_1().child(search_box(t!("skills.input"), query)))
+                .child(view().flex_1().child(search_box_submit(
+                    t!("skills.input"),
+                    query,
+                    false,
+                    search,
+                )))
                 .child(icon_action(
                     Lucide::Search,
                     t!("skills.find"),
                     lb::ButtonVariant::Default,
-                    move || {
-                        if pending.get_untracked() {
-                            return;
-                        }
-                        let input = query.get();
-                        pending.set(true);
-                        results.set(None);
-                        local.set(false);
-                        session.clear_status();
-                        spawn(async move {
-                            let response = blocking(move || online::find(&input)).await;
-                            pending.set(false);
-                            match response {
-                                Ok(Ok(hits)) => results.set(Some(hits)),
-                                Ok(Err(err)) => session.fail(format!("{err:#}")),
-                                Err(err) => session.fail(err.to_string()),
-                            }
-                        });
-                    },
+                    search,
                 ))
                 .child(dynamic(move || {
                     lb::toggle()

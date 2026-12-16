@@ -535,7 +535,7 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
                     .any(|(signal, (_, _, original))| signal.get_untracked().as_bytes() != original)
         }
     };
-    let mut buttons = toolbar().child(action(t!("editor.cancel"), false, {
+    let cancel = {
         let edited = edited.clone();
         move || {
             let close = move || {
@@ -548,7 +548,9 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
                 close();
             }
         }
-    }));
+    };
+    bind_shortcut("escape", cancel.clone());
+    let mut buttons = toolbar().child(action(t!("editor.cancel"), false, cancel));
     if backup.is_file() && !backup.is_symlink() {
         buttons = buttons.child(dynamic(move || {
             if previous_draft.get().is_some() {
@@ -593,7 +595,8 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
             })
         }));
     }
-    buttons = buttons.child(action(t!(file.save_label), true, move || {
+    let save_label = t!(file.save_label);
+    let save = move || {
         let mut changes = vec![(
             file.path.clone(),
             file.original.clone(),
@@ -615,7 +618,9 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
             }
             Err(err) => session.fail(err.to_string()),
         }
-    }));
+    };
+    bind_shortcut("mod+s", save.clone());
+    buttons = buttons.child(action(save_label, true, save));
     panel
         .child(dynamic(move || {
             if previous_draft.get().is_some() {
