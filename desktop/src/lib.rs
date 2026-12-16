@@ -1268,6 +1268,13 @@ fn browse() -> Result<(), String> {
         assert!(!app.shows("✓"));
         let target = temp.path().join(".claude/skills/review");
         assert!(target.is_symlink());
+        app.wait_for("全部 Agent")?;
+        assert!(
+            app.screen()
+                .texts()
+                .iter()
+                .any(|text| text.starts_with("已启用 1/"))
+        );
         app.press("Claude Code · 已分配 · 停用")?;
         app.answer_dialog(nsh_testing::DialogAnswer::Press("移除分配".into()))?;
         app.wait_for("已移除 1 · 已保留 0 · 失败 0")?;

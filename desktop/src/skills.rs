@@ -180,6 +180,8 @@ fn targets(session: Session, skills: BTreeSet<Key>) -> AnyElement {
     let query = signal(String::new());
     let disable = skills.clone();
     lb::popover()
+        .placement(nsh_core::overlay::Placement::Top)
+        .align(nsh_core::overlay::Align::End)
         .trigger(trigger(t!("skills.targets")))
         .child(
             view()
@@ -379,13 +381,6 @@ fn discover(session: Session) -> AnyElement {
         .into_element()
 }
 
-fn agent_mark(agent: Agent, enabled: bool) -> AnyElement {
-    view()
-        .opacity(if enabled { 1.0 } else { 0.32 })
-        .child(agent_icon(agent.id))
-        .into_element()
-}
-
 fn badge(session: Session, agent: Agent, key: Key, status: Assignment) -> AnyElement {
     let enabled = matches!(status, Assignment::Assigned | Assignment::UpdateAvailable);
     let protected = status == Assignment::Local;
@@ -397,8 +392,8 @@ fn badge(session: Session, agent: Agent, key: Key, status: Assignment) -> AnyEle
         t!("skills.enable")
     };
     let tip = format!("{} · {label}", agent.title);
-    let mut content = view().relative().child(agent_mark(agent, enabled));
-    if protected {
+    let mut content = view().relative().child(agent_icon(agent.id));
+    if protected || enabled {
         content = content.child(
             view()
                 .absolute()
@@ -406,11 +401,22 @@ fn badge(session: Session, agent: Agent, key: Key, status: Assignment) -> AnyEle
                 .bottom(px(-2.))
                 .rounded(px(4.))
                 .bg(|| theme().background)
-                .child(nsh_icon::icon(Lucide::Lock).size(px(12.))),
+                .child(
+                    nsh_icon::icon(if protected {
+                        Lucide::Lock
+                    } else {
+                        Lucide::Check
+                    })
+                    .size(px(12.)),
+                ),
         );
     }
     let button = lb::button()
-        .variant(lb::ButtonVariant::Ghost)
+        .variant(if enabled {
+            lb::ButtonVariant::Secondary
+        } else {
+            lb::ButtonVariant::Ghost
+        })
         .icon_only(true)
         .accessibility_label(tip.clone())
         .tooltip(lb::tooltip().child(text(tip)))
@@ -549,9 +555,6 @@ pub fn page(session: Session) -> AnyElement {
             return view().into_element();
         };
         let visible = available();
-        let missing: Vec<_> = agents()
-            .filter(|agent| !root.join(agent.dir).is_dir())
-            .collect();
         let mut items = vec![];
         for (name, source) in store.sources.iter().chain(&store.library) {
             for id in source.skills.keys() {
@@ -674,8 +677,8 @@ pub fn page(session: Session) -> AnyElement {
                 info
             };
             row = row.child(with_description(info, &detail));
-            let mut full = !visible.is_empty();
-            let mut icons = view().flex_row().items_center();
+            let mut enabled = 0;
+            let mut icons = view().flex_row().items_center().gap_1();
             let mut updates = vec![];
             let mut other = vec![];
             let mut assignments: Vec<_> = visible
@@ -697,21 +700,15 @@ pub fn page(session: Session) -> AnyElement {
                 if status == Assignment::UpdateAvailable {
                     updates.push(agent);
                 }
-                full &= matches!(status, Assignment::Assigned | Assignment::UpdateAvailable);
+                enabled += usize::from(matches!(
+                    status,
+                    Assignment::Assigned | Assignment::UpdateAvailable
+                ));
                 if index < 4 {
-                    let offset = if index == 0 { 0. } else { -10. };
-                    icons = icons.child(view().ml(px(offset)).child(badge(
-                        session,
-                        *agent,
-                        key.clone(),
-                        status,
-                    )));
+                    icons = icons.child(badge(session, *agent, key.clone(), status));
                 } else {
                     other.push((*agent, status));
                 }
-            }
-            for agent in missing.iter().take(4usize.saturating_sub(visible.len())) {
-                icons = icons.child(view().ml(px(-3.)).child(agent_mark(*agent, false)));
             }
             if !updates.is_empty() {
                 let mut menu = view().w(px(254.)).gap_2();
@@ -745,21 +742,19 @@ pub fn page(session: Session) -> AnyElement {
             let single: BTreeSet<Key> = [key].into();
             if !visible.is_empty() {
                 let batch = all_batch(single.clone());
+                let total = visible.len();
+                let full = enabled == total;
                 row = row
                     .child(
-                        lb::button()
-                            .variant(if full {
-                                lb::ButtonVariant::Secondary
-                            } else {
-                                lb::ButtonVariant::Outline
-                            })
-                            .tooltip(lb::tooltip().child(text(if full {
-                                t!("skills.off")
-                            } else {
-                                t!("skills.on")
-                            })))
-                            .on_press(move |_: &_| confirm(session, batch.clone(), full))
-                            .child(t!("skills.all")),
+                        lb::checkbox()
+                            .checked(full)
+                            .indeterminate(enabled > 0 && !full)
+                            .accessibility_label(t!("skills.allAgents"))
+                            .on_change(move |_: &bool| confirm(session, batch.clone(), full))
+                            .child(text(t!("skills.allAgents"))),
+                    )
+                    .child(
+                        text(t!("skills.enabledCount", enabled = enabled, total = total)).text_sm(),
                     )
                     .child(icons);
             } else {
