@@ -7,6 +7,8 @@ pub(super) struct Form {
     query: String,
     cursor: usize,
     step: usize,
+    caret: usize,
+    edited: bool,
     values: [String; 4],
 }
 
@@ -18,12 +20,35 @@ impl Form {
             &mut self.values[self.step - 1]
         };
         match key {
-            Char('u') => value.clear(),
-            Char('w') => delete_word(value),
+            Char('u') => {
+                value.clear();
+                self.caret = 0;
+            }
+            Char('w') if self.step == 0 => delete_word(value),
+            Char('w') => {
+                let mut prefix = value[..self.caret].to_owned();
+                delete_word(&mut prefix);
+                value.replace_range(prefix.len()..self.caret, "");
+                self.caret = prefix.len();
+            }
             _ => return,
         }
         if self.step == 0 {
             self.cursor = 0;
+        } else {
+            self.edited = true;
+        }
+    }
+
+    pub(super) fn paste(&mut self, value: &str) {
+        let value: String = value.chars().filter(|ch| !ch.is_control()).collect();
+        if self.step == 0 {
+            self.query.push_str(&value);
+            self.cursor = 0;
+        } else {
+            self.values[self.step - 1].insert_str(self.caret, &value);
+            self.caret += value.len();
+            self.edited |= !value.is_empty();
         }
     }
 
@@ -70,7 +95,11 @@ impl Form {
         });
         let block = Block::bordered()
             .cyan()
-            .title(app.tr(" 添加提供商 ", " Add provider "))
+            .title(if self.step == 0 {
+                app.tr(" 1/2 选择类型 ", " 1/2 Choose type ")
+            } else {
+                app.tr(" 2/2 填写连接 ", " 2/2 Connection ")
+            })
             .title_bottom(if last {
                 app.tr(
                     " ↑↓ 编辑 · Enter 保存 · Esc 取消 ",
@@ -137,12 +166,40 @@ impl Form {
                     break;
                 }
                 let focus = i + 1 == self.step;
-                let value = if i == 2 {
-                    "•".repeat(self.values[i].chars().count().min(12))
+                let value = &self.values[i];
+                let shown = if value.is_empty() {
+                    match i {
+                        0 => app.tr("例如 work", "e.g. work").to_owned(),
+                        1 => {
+                            if page.url.is_empty() {
+                                "https://example.com/v1".into()
+                            } else {
+                                page.url.into()
+                            }
+                        }
+                        2 => app.tr("粘贴密钥", "Paste key").to_owned(),
+                        _ => app.tr("留空自动发现", "Blank to discover").to_owned(),
+                    }
+                } else if i == 2 {
+                    let count = value.chars().count();
+                    let suffix = if count >= 8 {
+                        let tail = value.chars().skip(count - 4).collect::<String>();
+                        format!(" · ••••{tail}")
+                    } else {
+                        String::new()
+                    };
+                    format!("{count} {}{suffix}", app.tr("字符", "chars"))
+                } else if focus {
+                    format!("{}▏{}", &value[..self.caret], &value[self.caret..])
                 } else {
-                    self.values[i].clone()
+                    value.clone()
                 };
-                let line = Line::from(format!(" {label}  {value}{}", if focus { "▏" } else { "" }));
+                let label = if app.english {
+                    format!("{label:<8}")
+                } else {
+                    format!("{label}  ")
+                };
+                let line = Line::from(format!(" {label} {shown}"));
                 lines.push(if focus {
                     let line = line.black().on_cyan().bold();
                     if line.width() > inner.width as usize {
@@ -153,13 +210,23 @@ impl Form {
                 } else {
                     line
                 });
+                if i == 1
+                    && !self.values[1].trim().is_empty()
+                    && !self.values[1]
+                        .trim()
+                        .to_ascii_lowercase()
+                        .starts_with("https://")
+                {
+                    lines.push(
+                        Line::from(app.tr(" HTTP 明文传输密钥", " HTTP sends keys in clear text"))
+                            .yellow(),
+                    );
+                }
             }
             let hint = match self.step {
                 2 if !app.english => page.address,
-                3 if !self.values[1].starts_with("https://") => app.tr(
-                    "HTTP 明文传输密钥，仅限可信网络",
-                    "HTTP sends the key in clear text",
-                ),
+                2 if page.protocol == "anthropic" => "API base URL without /v1",
+                2 => "API endpoint URL, including the path prefix",
                 4 => app.tr(
                     "留空自动发现 · Enter 保存",
                     "Blank to discover · Enter Save",
@@ -175,7 +242,17 @@ impl Form {
 impl App<'_> {
     pub(super) fn provider_key(&mut self, key: event::KeyCode) -> Result<()> {
         if key == Esc {
-            self.form = None;
+            if self.form.as_ref().is_some_and(|form| form.edited) {
+                self.message = self
+                    .tr(
+                        "放弃未保存的提供商草稿？",
+                        "Discard the unsaved provider draft?",
+                    )
+                    .into();
+                self.pending = Some(Pending::DiscardProvider);
+            } else {
+                self.form = None;
+            }
             return Ok(());
         }
         let missing = self.tr("没有匹配的提供商", "No matching provider");
@@ -201,6 +278,7 @@ impl App<'_> {
                         page.model.into(),
                     ];
                     form.step = 1;
+                    form.caret = 0;
                 }
                 _ => (),
             }
@@ -214,13 +292,39 @@ impl App<'_> {
         };
         let field = &mut form.values[form.step - 1];
         match key {
-            Char(c) => field.push(c),
-            Backspace => {
-                field.pop();
+            Char(c) if !c.is_control() => {
+                field.insert(form.caret, c);
+                form.caret += c.len_utf8();
+                form.edited = true;
             }
-            BackTab | Up => form.step -= 1,
-            Tab | Down => form.step = (form.step + 1).min(last),
-            Enter if form.step < last => form.step += 1,
+            Backspace if form.caret > 0 => {
+                if let Some((index, _)) = field[..form.caret].char_indices().next_back() {
+                    field.remove(index);
+                    form.caret = index;
+                    form.edited = true;
+                }
+            }
+            Left => {
+                form.caret = field[..form.caret]
+                    .char_indices()
+                    .next_back()
+                    .map_or(0, |(index, _)| index)
+            }
+            Right => form.caret += field[form.caret..].chars().next().map_or(0, char::len_utf8),
+            Home => form.caret = 0,
+            End => form.caret = field.len(),
+            BackTab | Up => {
+                form.step -= 1;
+                form.caret = if form.step == 0 {
+                    0
+                } else {
+                    form.values[form.step - 1].len()
+                };
+            }
+            Tab | Down | Enter if form.step < last => {
+                form.step += 1;
+                form.caret = form.values[form.step - 1].len();
+            }
             Enter => {
                 let [name, address, key, model] = form.values.clone();
                 let name = name.trim().to_owned();
@@ -250,13 +354,20 @@ impl App<'_> {
                         capabilities,
                         ..Default::default()
                     };
+                    let mut prepared = Store::default();
+                    page.save(&mut prepared, input, false)?;
+                    let provider = prepared
+                        .sources
+                        .remove(&name)
+                        .context("Provider missing after setup")?;
                     Store::change(&root, |store| {
                         write.begin()?;
                         ensure!(
                             !store.sources.contains_key(&name),
                             "Provider already exists"
                         );
-                        page.save(store, input, false)
+                        store.sources.insert(name.clone(), provider);
+                        Ok(String::new())
                     })?;
                     Ok(format!("{added} · {name}"))
                 });

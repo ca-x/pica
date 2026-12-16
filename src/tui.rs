@@ -699,8 +699,26 @@ impl App<'_> {
                 }
                 continue;
             }
-            let Event::Key(key) = event::read()? else {
-                continue;
+            let key = match event::read()? {
+                Event::Key(key) => key,
+                Event::Paste(value)
+                    if !too_small(area)
+                        && self.message.is_empty()
+                        && self.pending.is_none()
+                        && !self.help
+                        && self.worker.as_ref().is_none_or(|worker| worker.background) =>
+                {
+                    if let Some(form) = &mut self.form {
+                        form.paste(&value);
+                    } else if self.typing {
+                        self.query
+                            .extend(value.chars().filter(|ch| !ch.is_control()));
+                        self.index = 0;
+                        self.filter();
+                    }
+                    continue;
+                }
+                _ => continue,
             };
             if key.kind == KeyEventKind::Release {
                 continue;
@@ -744,10 +762,15 @@ impl App<'_> {
                 && key.code == Char('e')
                 && !command_modifiers(key)
             {
+                crossterm::execute!(std::io::stdout(), event::DisableBracketedPaste)?;
                 ratatui::try_restore()?;
                 let result = self.edit_agent();
                 crossterm::terminal::enable_raw_mode()?;
-                crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen)?;
+                crossterm::execute!(
+                    std::io::stdout(),
+                    crossterm::terminal::EnterAlternateScreen,
+                    event::EnableBracketedPaste
+                )?;
                 terminal.clear()?;
                 self.reload()?;
                 match result {
@@ -769,9 +792,15 @@ impl App<'_> {
 pub fn run(root: &Path, english: bool) -> Result<()> {
     let mut app = App::new(root, english)?;
     let mut terminal = ratatui::try_init()?;
-    let result = app.events(&mut terminal);
-    ratatui::try_restore()?;
-    result
+    let result = crossterm::execute!(std::io::stdout(), event::EnableBracketedPaste)
+        .map_err(anyhow::Error::from)
+        .and_then(|()| app.events(&mut terminal));
+    let paste = crossterm::execute!(std::io::stdout(), event::DisableBracketedPaste);
+    let restored = ratatui::try_restore();
+    result?;
+    paste?;
+    restored?;
+    Ok(())
 }
 
 #[test]
@@ -907,6 +936,7 @@ type Row = (String, String, String);
 
 enum Pending {
     Quit,
+    DiscardProvider,
     Update(updates::Release),
     Files(Vec<agents::Change>),
     Skill(&'static str),
@@ -1311,6 +1341,10 @@ impl<'home> App<'home> {
         let done = self.tr("已保存", "Saved");
         let notice: String = match action {
             Pending::Quit => return Ok(()),
+            Pending::DiscardProvider => {
+                self.form = None;
+                return Ok(());
+            }
             Pending::Update(release) => {
                 let settings = updates::Settings::load(self.root)?;
                 let done = self.tr("已更新，请重新启动 Pica", "Updated. Restart Pica");
@@ -1722,8 +1756,28 @@ fn provider_picker_masks_input_and_keeps_focus() -> Result<()> {
         .iter()
         .map(|cell| cell.symbol())
         .collect::<String>();
-    assert!(screen.contains("•••") && !screen.contains("en3"));
+    assert!(screen.contains("3 chars") && !screen.contains("en3"));
+    app.form
+        .as_mut()
+        .expect("provider form")
+        .paste("\r\n456789");
+    app.key(Home, 2)?;
+    app.key(Char('x'), 2)?;
+    terminal.draw(|frame| app.draw(frame))?;
+    let screen = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(screen.contains("10 chars") && screen.contains("6789"));
     app.key(Esc, 2)?;
+    assert!(matches!(app.pending, Some(Pending::DiscardProvider)));
+    app.key(Char('n'), 2)?;
+    assert!(app.form.is_some());
+    app.key(Esc, 2)?;
+    app.key(Char('y'), 2)?;
     assert!(app.form.is_none() && app.store.sources.is_empty());
     assert!(!temp.path().join(".pica/state.json").exists());
     Ok(())
