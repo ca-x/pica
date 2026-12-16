@@ -1039,15 +1039,11 @@ fn model_list(
                     Some(CatalogRow::Path(key, count)) => {
                         let key = key.clone();
                         let source = key.0.clone();
-                        let arrow = if folded.get().contains(&key) {
-                            "▸"
-                        } else {
-                            "▾"
-                        };
-                        let label = format!("{arrow}  {}   {count}", key.1);
+                        let collapsed = folded.get().contains(&key);
+                        let label = format!("{}   {count}", key.1);
                         return toolbar()
                             .py_2()
-                            .child(action(label, false, move || {
+                            .child(disclosure(label, collapsed, move || {
                                 folded.update(|closed| {
                                     if !closed.remove(&key) {
                                         closed.insert(key.clone());

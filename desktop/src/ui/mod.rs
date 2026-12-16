@@ -368,6 +368,23 @@ pub fn choices(
     group.into_element()
 }
 
+pub fn disclosure(label: String, collapsed: bool, toggle: impl Fn() + 'static) -> AnyElement {
+    lb::button()
+        .variant(lb::ButtonVariant::Ghost)
+        .accessibility_label(label.clone())
+        .on_press(move |_: &_| toggle())
+        .child(
+            nsh_icon::icon(if collapsed {
+                Lucide::ChevronRight
+            } else {
+                Lucide::ChevronDown
+            })
+            .size(px(16.)),
+        )
+        .child(label)
+        .into_element()
+}
+
 pub fn primary_icon_action(glyph: Icon, label: String, run: impl Fn() + 'static) -> AnyElement {
     lb::button()
         .variant(lb::ButtonVariant::Default)

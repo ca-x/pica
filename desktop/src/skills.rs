@@ -601,19 +601,15 @@ pub fn page(session: Session) -> AnyElement {
                 if picking {
                     bar = bar.child(selection(subset.clone(), marked, name.clone()));
                 }
-                let arrow = if folded.get().contains(&name) {
-                    "▸"
-                } else {
-                    "▾"
-                };
+                let collapsed = folded.get().contains(&name);
                 let heading = if picking {
-                    format!("{arrow}  {}", subset.len())
+                    subset.len().to_string()
                 } else {
-                    format!("{arrow}  {name}   {}", subset.len())
+                    format!("{name}   {}", subset.len())
                 };
                 let fold = name.clone();
                 bar = bar
-                    .child(action(heading, false, move || {
+                    .child(disclosure(heading, collapsed, move || {
                         folded.update(|groups| {
                             if !groups.remove(&fold) {
                                 groups.insert(fold.clone());

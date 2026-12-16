@@ -301,7 +301,7 @@ impl App<'_> {
         .areas(area);
         let mut header = vec![
             "  Pica  ".black().on_cyan().bold(),
-            format!("   {}  {}", self.tr("智能体", "Agent"), self.agent).bold(),
+            format!("   {}  {}", self.tr("Agent", "Agent"), self.agent).bold(),
         ];
         if self.picker.is_some() {
             let page = match PAGES[self.return_page] {
@@ -372,7 +372,7 @@ impl App<'_> {
         let labels = if self.english {
             ["Models", "Agents", "Providers", "Skills", "MCP", "Prompts"]
         } else {
-            ["模型", "智能体", "提供商", "技能", "MCP", "提示词"]
+            ["模型", "Agent", "提供商", "技能", "MCP", "提示词"]
         };
         let names = labels.iter().enumerate().map(|(idx, name)| {
             if compact && idx != self.page {
@@ -513,7 +513,7 @@ impl App<'_> {
                 match self
                     .store
                     .source(name)
-                    .context(self.tr("来源不存在", "Missing source"))
+                    .context(self.tr("提供商不存在", "Provider unavailable"))
                     .and_then(|source| source.assignment(self.root, self.agent, kind, id))
                 {
                     Ok(Assignment::Available) => self.tr("未分配", "Available"),
@@ -563,7 +563,7 @@ impl App<'_> {
                     )
                 } else if kind == "skill" {
                     self.tr(
-                        " 暂无技能 · a 切换智能体 · r 重载",
+                        " 暂无技能 · a 切换Agent · r 重载",
                         " No skills · a Agent · r Reload",
                     )
                 } else if self.store.sources.is_empty() {
@@ -1383,7 +1383,7 @@ impl<'home> App<'home> {
         let provider = self
             .store
             .source(&source)
-            .context(self.tr("来源不存在", "Missing source"))?;
+            .context(self.tr("提供商不存在", "Provider unavailable"))?;
         let mut detail = String::new();
         let action = match kind {
             "provider" => {
@@ -1495,7 +1495,7 @@ impl<'home> App<'home> {
                 let (name, id, _) = self.selected()?;
                 self.store
                     .source(&name)
-                    .context(self.tr("来源不存在", "Missing source"))?
+                    .context(self.tr("提供商不存在", "Provider unavailable"))?
                     .apply(self.root, self.agent, kind, &id)?;
                 done.into()
             }

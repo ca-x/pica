@@ -995,12 +995,12 @@ fn browse() -> Result<(), String> {
     );
     app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
     app.wait_for("agy-cli/claude")?;
-    app.press("▾  agy-cli   2")?;
+    app.press("agy-cli   2")?;
     app.wait_for_gone("agy-cli/claude", Duration::from_secs(2))?;
     app.type_text("搜索模型、别名或提供商", "agy-cli/claude")?;
     app.wait_for("agy-cli/claude")?;
     app.clear("搜索模型、别名或提供商")?;
-    app.wait_for("▸  agy-cli   2")?;
+    app.wait_for("agy-cli   2")?;
     app.press("展开全部路径")?;
     app.wait_for("agy-cli/gemini")?;
     app.type_text("搜索模型、别名或提供商", "demo-1399")?;
@@ -1051,7 +1051,7 @@ fn browse() -> Result<(), String> {
     app.press("已安装技能 · 0")?;
     app.wait_for("Codex 的技能")?;
     app.press("从其他 Agent 复制")?;
-    app.wait_for("来源 Agent")?;
+    app.wait_for("其他 Agent")?;
     app.press("从其他 Agent 复制")?;
 
     app.press("可安装 · 1")?;
@@ -1227,6 +1227,10 @@ fn browse() -> Result<(), String> {
     app.press_key("mod+s")?;
     app.wait_for("已追加")?;
     app.press("技能")?;
+    app.press("test   1")?;
+    app.wait_for_gone("review", Duration::from_secs(2))?;
+    app.press("test   1")?;
+
     app.wait_for("review")?;
     app.press("选择")?;
     app.wait_for("已选 0 个")?;
@@ -1257,7 +1261,7 @@ fn browse() -> Result<(), String> {
     app.press("技能")?;
     app.press("Claude Code · 本地同名，已保留")?;
     app.wait_for("接管并保留本地内容")?;
-    app.wait_for("替换为来源版本")?;
+    app.wait_for("替换为提供商版本")?;
     app.press("备份并移除本地技能")?;
     app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
     assert_eq!(
