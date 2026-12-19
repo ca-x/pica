@@ -125,7 +125,11 @@ jobs:
           CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '8'
         run: |
           nsh --version | grep -F '0.10.1'
-          nsh package desktop --target ${{ matrix.platform }} -o packaged
+          if [[ ${{ matrix.platform }} == macos ]]; then
+            nsh package desktop --target ${{ matrix.platform }} --sign - -o packaged
+          else
+            nsh package desktop --target ${{ matrix.platform }} -o packaged
+          fi
           find packaged -type f \( -name 'Pica-*.tar.gz' -o -name 'Pica-*.zip' \) -exec cp {} dist/ \;
           ls dist/Pica-*-${{ matrix.platform }}-*
       - uses: actions/upload-artifact@v4
