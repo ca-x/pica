@@ -13,7 +13,7 @@ concurrency:
 permissions:
   contents: read
 env:
-  NSH_VERSION: v0.9.0
+  NSH_VERSION: v0.10.1
 jobs:
   plan:
     runs-on: ubuntu-24.04
@@ -120,11 +120,11 @@ jobs:
       - if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
-          # NSH 0.9 generates a separate runner profile with single-unit fat LTO.
+          # NSH generates a separate runner profile with single-unit fat LTO.
           CARGO_PROFILE_RUNNER_LTO: thin
           CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '8'
         run: |
-          nsh --version | grep -F '0.9.0'
+          nsh --version | grep -F '0.10.1'
           nsh package desktop --target ${{ matrix.platform }} -o packaged
           find packaged -type f \( -name 'Pica-*.tar.gz' -o -name 'Pica-*.zip' \) -exec cp {} dist/ \;
           ls dist/Pica-*-${{ matrix.platform }}-*

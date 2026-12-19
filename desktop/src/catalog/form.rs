@@ -1,5 +1,29 @@
 use super::*;
 
+pub(super) fn apply_thinking(session: Session, agent_id: &'static str, value: String) {
+    let label = if value.is_empty() {
+        t!("form.default").to_string()
+    } else {
+        choice_label("effort", &value)
+    };
+    let field_label = t!("option.effort").to_string();
+    session.run_then(
+        move || {
+            let agent = agents::get(agent_id)?;
+            let path = agent.path(&home()?, agent.option_file())?;
+            let original = pica::read(&path)?;
+            let updated = agent.set_option(std::str::from_utf8(&original)?, "effort", &value)?;
+            if updated.as_bytes() != original.as_slice() {
+                agents::save_all(&[(path, original, updated.into_bytes())])?;
+            }
+            Ok(format!("{} · {} {label}", agent.title, field_label))
+        },
+        move || {
+            session.config_revision.update(|revision| *revision += 1);
+        },
+    );
+}
+
 pub(super) fn settings_form(session: Session, agent: agents::Agent, file: Rc<Draft>) -> AnyElement {
     let mut form = view().gap_3();
     let field_errors = signal(BTreeMap::<&'static str, String>::new());
@@ -271,7 +295,8 @@ pub(super) fn settings_form(session: Session, agent: agents::Agent, file: Rc<Dra
         }))
         .child(
             toolbar()
-                .child(action(
+                .child(action_icon(
+                    Lucide::X,
                     t!(if selection.is_some() {
                         "profile.back"
                     } else {
@@ -280,11 +305,11 @@ pub(super) fn settings_form(session: Session, agent: agents::Agent, file: Rc<Dra
                     false,
                     cancel,
                 ))
-                .child(action(save_text, true, save)),
+                .child(action_icon(Lucide::Check, save_text, true, save)),
         )
         .into_element()
 }
-fn choice_label(id: &str, value: &str) -> String {
+pub(super) fn choice_label(id: &str, value: &str) -> String {
     if id == "advisor_wait" && value == "1" {
         return value.to_owned();
     }

@@ -682,18 +682,23 @@ pub fn about(session: Session, logo: ImageSrc) -> AnyElement {
                                 .text_sm()
                                 .text_color(|| theme().muted_foreground),
                         )
-                        .child(toolbar().child(action(t!("update.save"), false, move || {
-                            let settings = updates::Settings {
-                                automatic: automatic.get(),
-                                install: automatic.get() && install.get(),
-                                proxy: proxy.get().trim().to_owned(),
-                            };
-                            if home().and_then(|root| settings.save(&root)).is_ok() {
-                                session.note(t!("prefs.saved"));
-                            } else {
-                                session.fail(t!("update.invalid"));
-                            }
-                        }))),
+                        .child(toolbar().child(action_icon(
+                            Lucide::Check,
+                            t!("update.save"),
+                            false,
+                            move || {
+                                let settings = updates::Settings {
+                                    automatic: automatic.get(),
+                                    install: automatic.get() && install.get(),
+                                    proxy: proxy.get().trim().to_owned(),
+                                };
+                                if home().and_then(|root| settings.save(&root)).is_ok() {
+                                    session.note(t!("prefs.saved"));
+                                } else {
+                                    session.fail(t!("update.invalid"));
+                                }
+                            },
+                        ))),
                 )
                 .child(section(t!("about.links")).child(links)),
         )

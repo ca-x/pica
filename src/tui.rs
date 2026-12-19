@@ -131,6 +131,7 @@ impl App<'_> {
                 ("Enter", tr("设为目标", "Target")),
                 ("i", tr("详情", "Info")),
                 ("e", tr("编辑", "Edit")),
+                ("t", tr("思考等级", "Thinking")),
                 ("m", tr("多目标技能", "Multi-agent skills")),
                 ("F", tr("只看已检测", "Detected only")),
             ],
@@ -250,7 +251,8 @@ impl App<'_> {
     fn row_columns(&self, area: Rect) -> [Rect; 3] {
         let width = area.width;
         let (source, detail) = match PAGES[self.page] {
-            "agent" | "provider" => (0, (width / 2).min(48)),
+            "agent" => ((width / 5).min(16), (width / 2).min(48)),
+            "provider" => (0, (width / 2).min(48)),
             "model" => (
                 (width / 4).min(22),
                 if width < 60 { 0 } else { (width / 5).min(22) },
@@ -299,10 +301,15 @@ impl App<'_> {
             Constraint::Length(1),
         ])
         .areas(area);
-        let mut header = vec![
-            "  Pica  ".black().on_cyan().bold(),
-            format!("   {}  {}", self.tr("Agent", "Agent"), self.agent).bold(),
-        ];
+        let mut agent_header = format!("   {}  {}", self.tr("Agent", "Agent"), self.agent);
+        if let Some(level) = self.inventory.thinking.get(self.agent) {
+            agent_header.push_str(&format!(
+                " · {} {}",
+                self.tr("思考", "Thinking"),
+                self.thinking_label(level.as_deref())
+            ));
+        }
+        let mut header = vec!["  Pica  ".black().on_cyan().bold(), agent_header.bold()];
         if self.picker.is_some() {
             let page = match PAGES[self.return_page] {
                 "model" => self.tr("模型", "Models"),
@@ -435,7 +442,7 @@ impl App<'_> {
             ],
             "agent" => [
                 self.tr("Agent", "Agent"),
-                "",
+                self.tr("思考等级", "Thinking level"),
                 if self.detected_only {
                     self.tr("仅已检测", "Detected only")
                 } else {
@@ -543,11 +550,16 @@ impl App<'_> {
             );
             frame.render_widget(
                 Paragraph::new(if kind == "provider" {
-                    ""
+                    String::new()
+                } else if kind == "agent" {
+                    self.inventory
+                        .thinking
+                        .get(id.as_str())
+                        .map_or_else(String::new, |level| self.thinking_label(level.as_deref()))
                 } else if kind == "skill" && name.is_empty() {
-                    self.tr("本地", "Local")
+                    self.tr("本地", "Local").to_owned()
                 } else {
-                    name
+                    name.clone()
                 })
                 .style(style),
                 provider,
@@ -689,10 +701,57 @@ impl App<'_> {
             frame.render_widget(ratatui::widgets::Clear, popup);
             frame.render_widget(body.block(block).scroll((self.scroll, 0)), popup);
         }
+        if let Some(choice) = &self.effort {
+            self.draw_effort(choice, frame, area);
+        }
         if self.no_color {
             for cell in &mut frame.buffer_mut().content {
                 cell.set_fg(Color::Reset).set_bg(Color::Reset);
             }
+        }
+    }
+
+    fn draw_effort(&self, choice: &EffortChoice, frame: &mut Frame, area: Rect) {
+        let width = area.width.saturating_sub(6).clamp(28, 48);
+        let height = (choice.options.len() as u16 + 2).min(area.height);
+        let popup = Rect::new(
+            area.x + (area.width - width) / 2,
+            area.y + (area.height - height) / 2,
+            width,
+            height,
+        );
+        let title = format!(
+            " {} · {} ",
+            self.tr("思考等级", "Thinking level"),
+            agents::get(choice.agent).map_or("", |agent| agent.title)
+        );
+        let block = Block::bordered().cyan().title(title).title_bottom(self.tr(
+            " ↑↓ 选择 · Enter 保存 · Esc 取消 ",
+            " ↑↓ Select · Enter Save · Esc Cancel ",
+        ));
+        let inner = block.inner(popup);
+        frame.render_widget(ratatui::widgets::Clear, popup);
+        frame.render_widget(block, popup);
+        let rows = inner.height as usize;
+        let start = choice
+            .cursor
+            .saturating_sub(rows / 2)
+            .min(choice.options.len().saturating_sub(rows));
+        for (pos, (_, label)) in choice.options.iter().enumerate().skip(start).take(rows) {
+            let line = Line::from(format!(
+                " {} {}",
+                if pos == choice.current { "●" } else { " " },
+                label
+            ));
+            let line = if pos == choice.cursor {
+                line.black().on_cyan().bold()
+            } else {
+                line
+            };
+            frame.render_widget(
+                Paragraph::new(line),
+                Rect::new(inner.x, inner.y + (pos - start) as u16, inner.width, 1),
+            );
         }
     }
 
@@ -856,6 +915,7 @@ impl App<'_> {
                 && self.pending.is_none()
                 && !self.help
                 && self.form.is_none()
+                && self.effort.is_none()
                 && self.page == 1
                 && key.code == Char('e')
                 && !command_modifiers(key)
@@ -1104,6 +1164,13 @@ impl WriteGuard {
     }
 }
 
+struct EffortChoice {
+    agent: &'static str,
+    options: Vec<(&'static str, String)>,
+    cursor: usize,
+    current: usize,
+}
+
 struct App<'home> {
     root: &'home Path,
     english: bool,
@@ -1127,6 +1194,7 @@ struct App<'home> {
     pending: Option<Pending>,
     help: bool,
     form: Option<provider::Form>,
+    effort: Option<EffortChoice>,
     inventory: inventory::Inventory,
     return_page: usize,
     worker: Option<Worker>,
@@ -1160,6 +1228,7 @@ impl<'home> App<'home> {
             pending: None,
             help: false,
             form: None,
+            effort: None,
             inventory: Default::default(),
             return_page: 0,
             worker: None,
@@ -1175,10 +1244,122 @@ impl<'home> App<'home> {
     fn tr(&self, zh: &'static str, en: &'static str) -> &'static str {
         if self.english { en } else { zh }
     }
+    fn thinking_label(&self, value: Option<&str>) -> String {
+        match value.unwrap_or_default() {
+            "" => self.tr("默认", "Default"),
+            "off" => self.tr("关闭", "Off"),
+            "on" => self.tr("开启", "On"),
+            "none" => self.tr("无", "None"),
+            "minimal" => self.tr("最低", "Minimal"),
+            "low" => self.tr("低", "Low"),
+            "medium" => self.tr("中", "Medium"),
+            "high" => self.tr("高", "High"),
+            "xhigh" => self.tr("极高", "Extra high"),
+            "max" => self.tr("最高", "Max"),
+            "auto" => self.tr("自动", "Auto"),
+            other => return other.to_owned(),
+        }
+        .to_owned()
+    }
+    fn open_effort(&mut self) -> Result<()> {
+        let (_, id, _) = self.selected()?;
+        let agent = agents::get(&id)?;
+        let Some(field) = agent.options().iter().find(|field| field.id == "effort") else {
+            self.message = self
+                .tr(
+                    "该 Agent 不支持思考等级 · 按 e 编辑配置",
+                    "This Agent has no thinking level · e edits its config",
+                )
+                .into();
+            return Ok(());
+        };
+        if field.choices.is_empty() {
+            self.message = self
+                .tr(
+                    "请按 e 手动编辑该 Agent 的思考等级",
+                    "Edit this Agent's thinking level manually with e",
+                )
+                .into();
+            return Ok(());
+        }
+        let current = self
+            .inventory
+            .thinking
+            .get(agent.id)
+            .cloned()
+            .flatten()
+            .unwrap_or_default();
+        let mut options = vec![("", self.tr("使用 Agent 默认值", "Agent default").to_owned())];
+        for &choice in field.choices {
+            options.push((choice, self.thinking_label(Some(choice))));
+        }
+        let cursor = options
+            .iter()
+            .position(|(value, _)| *value == current)
+            .unwrap_or(0);
+        self.effort = Some(EffortChoice {
+            agent: agent.id,
+            options,
+            cursor,
+            current: cursor,
+        });
+        Ok(())
+    }
+    fn effort_key(&mut self, key: event::KeyCode) -> Result<()> {
+        match key {
+            Up | Char('k') => {
+                if let Some(choice) = &mut self.effort {
+                    choice.cursor = choice.cursor.saturating_sub(1);
+                }
+            }
+            Down | Char('j') => {
+                if let Some(choice) = &mut self.effort {
+                    let last = choice.options.len().saturating_sub(1);
+                    choice.cursor = (choice.cursor + 1).min(last);
+                }
+            }
+            Home => {
+                if let Some(choice) = &mut self.effort {
+                    choice.cursor = 0;
+                }
+            }
+            End => {
+                if let Some(choice) = &mut self.effort {
+                    choice.cursor = choice.options.len().saturating_sub(1);
+                }
+            }
+            Esc | Char('q') => self.effort = None,
+            Enter => {
+                let choice = self.effort.take().context("思考等级选择已关闭")?;
+                let (value, label) = choice
+                    .options
+                    .get(choice.cursor)
+                    .context("思考等级选项无效")?;
+                let (value, label) = (*value, label.clone());
+                let agent = agents::get(choice.agent)?;
+                let path = agent.path(self.root, agent.option_file())?;
+                let original = pica::read(&path)?;
+                let content = std::str::from_utf8(&original)?;
+                let updated = agent.set_option(content, "effort", value)?;
+                if updated.as_bytes() != original.as_slice() {
+                    agents::save_all(&[(path, original, updated.into_bytes())])?;
+                }
+                self.reload()?;
+                self.note(format!(
+                    "{} · {} {label}",
+                    agent.title,
+                    self.tr("思考等级", "Thinking level"),
+                ));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
     fn idle(&self) -> bool {
         !self.typing
             && !self.help
             && self.form.is_none()
+            && self.effort.is_none()
             && self.message.is_empty()
             && self.pending.is_none()
             && self.worker.is_none()
@@ -1444,7 +1625,18 @@ impl<'home> App<'home> {
             "prompt" => self.tr("追加提示词", "Append prompt"),
             _ => unreachable!(),
         };
-        self.message = format!("{label} · {source}/{id} → {}\n{detail}", self.agent);
+        let mut notice = format!("{label} · {source}/{id} → {}", self.agent);
+        if kind == "model"
+            && let Some(level) = self.inventory.thinking.get(self.agent)
+        {
+            notice.push_str(&format!(
+                "\n{}: {} · {}",
+                self.tr("思考等级", "Thinking level"),
+                self.thinking_label(level.as_deref()),
+                self.tr("Agent 页按 t 修改", "Change with t on the Agents page")
+            ));
+        }
+        self.message = format!("{notice}\n{detail}");
         self.pending = Some(action);
         Ok(())
     }
@@ -1555,6 +1747,10 @@ impl<'home> App<'home> {
 
     fn key(&mut self, key: event::KeyCode, height: usize) -> Result<bool> {
         self.notice = None;
+        if self.effort.is_some() {
+            self.effort_key(key)?;
+            return Ok(true);
+        }
         if key == Char('y')
             && matches!(self.pending, Some(Pending::Files(_)))
             && self.scroll < self.max_scroll
@@ -1782,6 +1978,7 @@ impl<'home> App<'home> {
                 self.index = 0;
                 self.filter();
             }
+            Char('t') if kind == "agent" => self.open_effort()?,
             Char('r') => self.reload()?,
             Char('s') => {
                 let english = self.english;
@@ -1924,6 +2121,73 @@ fn language_switch_refreshes_rows_and_preserves_preferences() -> Result<()> {
     app.key(Char('/'), 10)?;
     app.key(Char('l'), 10)?;
     assert_eq!(app.query, "l");
+    Ok(())
+}
+
+#[test]
+fn terminal_thinking_level_picker_updates_agent_option() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let path = root.join(".codex/config.toml");
+    std::fs::create_dir_all(path.parent().expect("config directory"))?;
+    std::fs::write(
+        &path,
+        "model = \"demo\"\nmodel_reasoning_effort = \"low\"\n",
+    )?;
+    let mut app = App::new(root, true)?;
+    app.switch(1);
+    let index = app
+        .rows
+        .iter()
+        .position(|row| row.1 == "codex")
+        .expect("codex row");
+    app.index = index;
+    app.key(Char('t'), 10)?;
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(84, 24))?;
+    terminal.draw(|frame| app.draw(frame))?;
+    let screen = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(
+        screen.contains("Thinking level · Codex") && screen.contains("Agent default"),
+        "{screen}"
+    );
+    let choice = app.effort.as_ref().expect("thinking picker");
+    assert_eq!(choice.options[choice.cursor].0, "low");
+    assert_eq!(choice.current, choice.cursor);
+    let high = choice
+        .options
+        .iter()
+        .position(|(value, _)| *value == "high")
+        .expect("high option");
+    while app.effort.as_ref().expect("picker").cursor < high {
+        app.key(Down, 10)?;
+    }
+    app.key(Enter, 10)?;
+    assert!(app.effort.is_none());
+    assert!(std::fs::read_to_string(&path)?.contains("model_reasoning_effort = \"high\""));
+    assert_eq!(
+        app.inventory
+            .thinking
+            .get("codex")
+            .and_then(|value| value.as_deref()),
+        Some("high")
+    );
+    app.key(Char('t'), 10)?;
+    app.key(Home, 10)?;
+    app.key(Enter, 10)?;
+    assert!(!std::fs::read_to_string(&path)?.contains("model_reasoning_effort"));
+    assert_eq!(
+        app.inventory
+            .thinking
+            .get("codex")
+            .and_then(|value| value.as_deref()),
+        None
+    );
     Ok(())
 }
 

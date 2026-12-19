@@ -121,6 +121,15 @@ pub fn read(path: &Path) -> Result<Vec<u8>> {
         Err(err) => Err(err.into()),
     }
 }
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
 fn write(path: &Path, data: &[u8]) -> Result<()> {
     let parent = path.parent().context("路径无效")?;
     fs::create_dir_all(parent)?;

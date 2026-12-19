@@ -1,7 +1,7 @@
 use super::*;
 use nsh_longbridge as lb;
 mod form;
-use form::settings_form;
+use form::{apply_thinking, choice_label, settings_form};
 use pica::{
     agents::{self, Agent, ModelAction},
     search,
@@ -272,11 +272,16 @@ fn profile(
             }
             let target = (name.clone(), id.clone());
             toolbar()
-                .child(action(t!(operation(agent).0), true, move || {
-                    session.apply_model(agent, target.0.clone(), target.1.clone(), move || {
-                        close.set(None)
-                    });
-                }))
+                .child(action_icon(
+                    Lucide::ArrowRightLeft,
+                    t!(operation(agent).0),
+                    true,
+                    move || {
+                        session.apply_model(agent, target.0.clone(), target.1.clone(), move || {
+                            close.set(None)
+                        });
+                    },
+                ))
                 .into_element()
         }));
     }
@@ -553,49 +558,59 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
         }
     };
     bind_shortcut("escape", cancel.clone());
-    let mut buttons = toolbar().child(action(t!("editor.cancel"), false, cancel));
+    let mut buttons = toolbar().child(action_icon(Lucide::X, t!("editor.cancel"), false, cancel));
     if backup.is_file() && !backup.is_symlink() {
         buttons = buttons.child(dynamic(move || {
             if previous_draft.get().is_some() {
-                return action(t!("editor.restoreDraft"), false, move || {
-                    if let Some(previous) = previous_draft.get_untracked() {
-                        draft.set(previous);
-                        previous_draft.set(None);
-                    }
-                });
+                return action_icon(
+                    Lucide::RotateCcw,
+                    t!("editor.restoreDraft"),
+                    false,
+                    move || {
+                        if let Some(previous) = previous_draft.get_untracked() {
+                            draft.set(previous);
+                            previous_draft.set(None);
+                        }
+                    },
+                );
             }
             let backup = backup.clone();
             let edited = edited.clone();
-            action(t!("editor.backup"), false, move || {
-                let load = {
-                    let backup = backup.clone();
-                    move || match std::fs::read_to_string(&backup) {
-                        Ok(value) => {
-                            previous_draft.set(Some(draft.get_untracked()));
-                            draft.set(value.into());
+            action_icon(
+                Lucide::RotateCcwClock,
+                t!("editor.backup"),
+                false,
+                move || {
+                    let load = {
+                        let backup = backup.clone();
+                        move || match std::fs::read_to_string(&backup) {
+                            Ok(value) => {
+                                previous_draft.set(Some(draft.get_untracked()));
+                                draft.set(value.into());
+                            }
+                            Err(error) => session.fail(error.to_string()),
                         }
-                        Err(error) => session.fail(error.to_string()),
+                    };
+                    if edited() {
+                        let answer = nsh_base::alert_dialog()
+                            .title(t!("editor.unsaved"))
+                            .description(t!("editor.backupHint"))
+                            .action("preview", t!("editor.backup"))
+                            .cancel("keep", t!("editor.keepEditing"))
+                            .close_on_escape(true)
+                            .show();
+                        session.task(async move {
+                            if let Ok(result) = answer.await
+                                && result.action.as_deref() == Some("preview")
+                            {
+                                load();
+                            }
+                        });
+                    } else {
+                        load();
                     }
-                };
-                if edited() {
-                    let answer = nsh_base::alert_dialog()
-                        .title(t!("editor.unsaved"))
-                        .description(t!("editor.backupHint"))
-                        .action("preview", t!("editor.backup"))
-                        .cancel("keep", t!("editor.keepEditing"))
-                        .close_on_escape(true)
-                        .show();
-                    session.task(async move {
-                        if let Ok(result) = answer.await
-                            && result.action.as_deref() == Some("preview")
-                        {
-                            load();
-                        }
-                    });
-                } else {
-                    load();
-                }
-            })
+                },
+            )
         }));
     }
     let save_label = t!(file.save_label);
@@ -623,7 +638,7 @@ pub fn editor(session: Session, file: Rc<Draft>) -> AnyElement {
         }
     };
     bind_shortcut("mod+s", save.clone());
-    buttons = buttons.child(action(save_label, true, save));
+    buttons = buttons.child(action_icon(Lucide::Check, save_label, true, save));
     panel
         .child(dynamic(move || {
             if previous_draft.get().is_some() {
@@ -817,93 +832,182 @@ fn model_list(
             session.prepare_model(agent, name, model);
         }
     };
+    let effort_now = computed(move || {
+        session.config_revision.get();
+        let agent = agents::get(session.agent.get()).ok()?;
+        let field = agent.options().iter().find(|field| field.id == "effort")?;
+        let current = agent
+            .path(&home().ok()?, agent.option_file())
+            .ok()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|content| agent.option_value(&content, field.id).ok().flatten())
+            .unwrap_or_default();
+        Some(current)
+    });
     let options = dynamic(move || {
-        let Ok(agent) = agents::get(session.agent.get()) else {
-            return view().into_element();
-        };
-        let active = current.get();
-        let current_label = if let Some((source, model)) = &active {
-            source
-                .as_ref()
-                .map_or_else(|| model.clone(), |source| format!("{source} / {model}"))
-        } else {
-            t!(match agent.model_action() {
-                ModelAction::Manual => "models.inApp",
-                ModelAction::Export => "models.import",
-                ModelAction::Add => "profile.add",
-                ModelAction::Switch => "profile.noCurrent",
-            })
-        };
-        let open = move |index, form| {
-            session.open(form, "editor.save", None, move || {
-                let path = agent.path(&home()?, index)?;
-                let bytes = pica::read(&path)?;
-                Ok(vec![(path, bytes.clone(), bytes)])
-            })
-        };
-        let mut controls = toolbar();
-        if !agent.files.is_empty() {
-            controls = controls.child(action(t!("form.editConfig"), false, move || open(0, false)));
-        }
-        if !agent.options().is_empty() {
-            controls = controls.child(action(t!("form.settings"), false, move || {
-                open(agent.option_file(), true)
-            }));
-        }
-        if agent.skills {
-            session.config_revision.get();
-            match home().and_then(|root| pica::local(&root, agent.id)) {
-                Ok(ids) => {
-                    controls = controls.child(action(
-                        t!("skills.installed", count = ids.len()),
-                        false,
-                        move || session.navigate("agent-skills"),
-                    ))
-                }
-                Err(error) => controls = controls.child(text(error.to_string()).text_sm()),
-            }
-        }
-        if !agent.files.is_empty() || active.as_ref().is_some_and(|(source, _)| source.is_some()) {
-            let mut menu =
-                view()
-                    .gap_2()
-                    .child(action(t!("profile.addSource"), false, move || {
-                        session.navigate("providers")
-                    }));
-
-            for (index, name) in agent.files.iter().enumerate() {
-                menu = menu.child(action(t!("editor.open", name = name), false, move || {
-                    open(index, false)
-                }));
-            }
-            if let Some((Some(source), model)) = active {
-                let pair = (source, model);
-                let edit = pair.clone();
-                menu = menu
-                    .child(action(t!("profile.current"), false, move || {
-                        edit_model(agent, edit.0.clone(), edit.1.clone());
-                    }))
-                    .child(action(t!("models.preview"), false, move || {
-                        session.preview(pair.0.clone(), "model", pair.1.clone());
-                    }));
-            }
-            controls = controls.child(
-                lb::popover()
-                    .trigger(icon_trigger(Lucide::Ellipsis, t!("form.advanced")))
-                    .child(menu),
-            );
-        }
+        session.agent.get();
+        let enter = switch_in();
         view()
-            .gap_2()
-            .p_4()
-            .rounded(|| theme().radius)
-            .bg(|| theme().muted)
-            .child(
-                text(t!("form.current", name = current_label))
-                    .text_size(px(18.))
-                    .truncate(),
-            )
-            .child(controls)
+            .bind_motion(&enter)
+            .child(dynamic(move || {
+                let Ok(agent) = agents::get(session.agent.get()) else {
+                    return view().into_element();
+                };
+                let active = current.get();
+                let effort = effort_now.get();
+                let current_label = if let Some((source, model)) = &active {
+                    source
+                        .as_ref()
+                        .map_or_else(|| model.clone(), |source| format!("{source} / {model}"))
+                } else {
+                    t!(match agent.model_action() {
+                        ModelAction::Manual => "models.inApp",
+                        ModelAction::Export => "models.import",
+                        ModelAction::Add => "profile.add",
+                        ModelAction::Switch => "profile.noCurrent",
+                    })
+                };
+                let open = move |index, form| {
+                    session.open(form, "editor.save", None, move || {
+                        let path = agent.path(&home()?, index)?;
+                        let bytes = pica::read(&path)?;
+                        Ok(vec![(path, bytes.clone(), bytes)])
+                    })
+                };
+                let mut controls = toolbar();
+                if !agent.files.is_empty() {
+                    controls = controls.child(action_icon(
+                        Lucide::FilePen,
+                        t!("form.editConfig"),
+                        false,
+                        move || open(0, false),
+                    ));
+                }
+                if !agent.options().is_empty() {
+                    controls = controls.child(action_icon(
+                        Lucide::SlidersHorizontal,
+                        t!("form.settings"),
+                        false,
+                        move || open(agent.option_file(), true),
+                    ));
+                }
+                if agent.skills {
+                    session.config_revision.get();
+                    match home().and_then(|root| pica::local(&root, agent.id)) {
+                        Ok(ids) => {
+                            controls = controls.child(action_icon(
+                                Lucide::Puzzle,
+                                t!("skills.installed", count = ids.len()),
+                                false,
+                                move || session.navigate("agent-skills"),
+                            ))
+                        }
+                        Err(error) => controls = controls.child(text(error.to_string()).text_sm()),
+                    }
+                }
+                if !agent.files.is_empty()
+                    || active.as_ref().is_some_and(|(source, _)| source.is_some())
+                {
+                    let mut menu = view().gap_2().child(action_icon(
+                        Lucide::Plus,
+                        t!("profile.addSource"),
+                        false,
+                        move || session.navigate("providers"),
+                    ));
+
+                    for (index, name) in agent.files.iter().enumerate() {
+                        menu = menu.child(action_icon(
+                            Lucide::FilePen,
+                            t!("editor.open", name = name),
+                            false,
+                            move || open(index, false),
+                        ));
+                    }
+                    if let Some((Some(source), model)) = active {
+                        let pair = (source, model);
+                        let edit = pair.clone();
+                        menu = menu
+                            .child(action_icon(
+                                Lucide::SlidersHorizontal,
+                                t!("profile.current"),
+                                false,
+                                move || {
+                                    edit_model(agent, edit.0.clone(), edit.1.clone());
+                                },
+                            ))
+                            .child(action_icon(
+                                Lucide::Eye,
+                                t!("models.preview"),
+                                false,
+                                move || {
+                                    session.preview(pair.0.clone(), "model", pair.1.clone());
+                                },
+                            ));
+                    }
+                    controls = controls.child(
+                        lb::popover()
+                            .trigger(icon_trigger(Lucide::Ellipsis, t!("form.advanced")))
+                            .child(menu),
+                    );
+                }
+                let mut card = view()
+                    .gap_2()
+                    .p_4()
+                    .rounded(|| theme().radius)
+                    .bg(|| theme().muted)
+                    .child(
+                        text(t!("form.current", name = current_label))
+                            .text_size(px(18.))
+                            .truncate(),
+                    )
+                    .child(controls);
+                if effort.is_some()
+                    && let Some(field) = agent.options().iter().find(|field| field.id == "effort")
+                    && !field.choices.is_empty()
+                {
+                    let agent_id = agent.id;
+                    let items = field
+                        .choices
+                        .iter()
+                        .map(|&choice| lb::SelectItem::new(choice, choice_label("effort", choice)))
+                        .collect::<Vec<_>>();
+                    card = card.child(
+                        toolbar()
+                            .child(
+                                text(t!("option.effort"))
+                                    .text_sm()
+                                    .text_color(|| theme().muted_foreground),
+                            )
+                            .child(
+                                lb::select()
+                                    .items(items)
+                                    .placeholder(t!("form.default"))
+                                    .accessibility_label(t!("option.effort"))
+                                    .value(move || {
+                                        let value = effort_now.get().unwrap_or_default();
+                                        (!value.is_empty()).then(|| SharedString::from(value))
+                                    })
+                                    .on_change(move |value: &Option<SharedString>| {
+                                        apply_thinking(
+                                            session,
+                                            agent_id,
+                                            value
+                                                .as_ref()
+                                                .map(ToString::to_string)
+                                                .unwrap_or_default(),
+                                        )
+                                    }),
+                            )
+                            .child(icon_action(
+                                Lucide::RotateCcw,
+                                t!("form.reset"),
+                                lb::ButtonVariant::Ghost,
+                                move || apply_thinking(session, agent_id, String::new()),
+                            )),
+                    );
+                }
+                card.into_element()
+            }))
             .into_element()
     });
     let compact_tabs = signal(false);
@@ -1283,7 +1387,7 @@ fn model_list(
                     }
                     let name = name.clone();
                     if agent.model_action() == ModelAction::Manual {
-                        return action(t!("models.connect"), false, move || {
+                        return action_icon(Lucide::Plug, t!("models.connect"), false, move || {
                             editing.set(Some((name.clone(), id.clone())))
                         });
                     }
@@ -1293,9 +1397,14 @@ fn model_list(
                             buttons.child(text(t!("form.active")).text_color(|| theme().primary));
                     } else {
                         let pair = (name.clone(), id.clone());
-                        buttons = buttons.child(action(t!(operation(agent).0), true, move || {
-                            session.apply_model(agent, pair.0.clone(), pair.1.clone(), || {});
-                        }));
+                        buttons = buttons.child(action_icon(
+                            Lucide::ArrowRightLeft,
+                            t!(operation(agent).0),
+                            true,
+                            move || {
+                                session.apply_model(agent, pair.0.clone(), pair.1.clone(), || {});
+                            },
+                        ));
                     }
                     let pair = (name.clone(), id.clone());
                     buttons = buttons.child(icon_action(

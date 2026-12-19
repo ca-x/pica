@@ -217,26 +217,36 @@ fn targets(session: Session, skills: BTreeSet<Key>) -> AnyElement {
                 }))
                 .child(
                     toolbar()
-                        .child(action(t!("skills.enable"), true, move || {
-                            confirm(
-                                session,
-                                SkillBatch {
-                                    targets: marked.get(),
-                                    skills: skills.clone(),
-                                },
-                                false,
-                            )
-                        }))
-                        .child(action(t!("skills.disable"), false, move || {
-                            confirm(
-                                session,
-                                SkillBatch {
-                                    targets: marked.get(),
-                                    skills: disable.clone(),
-                                },
-                                true,
-                            )
-                        })),
+                        .child(action_icon(
+                            Lucide::Check,
+                            t!("skills.enable"),
+                            true,
+                            move || {
+                                confirm(
+                                    session,
+                                    SkillBatch {
+                                        targets: marked.get(),
+                                        skills: skills.clone(),
+                                    },
+                                    false,
+                                )
+                            },
+                        ))
+                        .child(action_icon(
+                            Lucide::X,
+                            t!("skills.disable"),
+                            false,
+                            move || {
+                                confirm(
+                                    session,
+                                    SkillBatch {
+                                        targets: marked.get(),
+                                        skills: disable.clone(),
+                                    },
+                                    true,
+                                )
+                            },
+                        )),
                 ),
         )
         .into_element()
@@ -269,12 +279,18 @@ fn controls(session: Session, keys: BTreeSet<Key>) -> AnyElement {
     let batch = all_batch(keys.clone());
     let remove = batch.clone();
     toolbar()
-        .child(action(t!("skills.on"), false, move || {
-            confirm(session, batch.clone(), false)
-        }))
-        .child(action(t!("skills.off"), false, move || {
-            confirm(session, remove.clone(), true)
-        }))
+        .child(action_icon(
+            Lucide::Plus,
+            t!("skills.on"),
+            false,
+            move || confirm(session, batch.clone(), false),
+        ))
+        .child(action_icon(
+            Lucide::Minus,
+            t!("skills.off"),
+            false,
+            move || confirm(session, remove.clone(), true),
+        ))
         .child(targets(session, keys))
         .into_element()
 }
@@ -759,31 +775,43 @@ pub fn page(session: Session) -> AnyElement {
                     description: String::new(),
                 };
                 menu = menu
-                    .child(action(t!("skills.refresh"), false, move || {
-                        let hit = hit.clone();
-                        session.run(move || online::install(&home()?, &hit));
-                    }))
-                    .child(action(t!("skills.forget"), false, move || {
-                        let name = name.clone();
-                        let id = id.clone();
-                        let answer = nsh_base::alert_dialog()
-                            .title(format!("{} · {id}", t!("skills.forget")))
-                            .description(t!("skills.forgetHint"))
-                            .action("forget", t!("skills.forget"))
-                            .cancel("cancel", t!("editor.cancel"))
-                            .close_on_escape(true)
-                            .show();
-                        session.task(async move {
-                            if answer
-                                .await
-                                .is_ok_and(|reply| reply.action.as_deref() == Some("forget"))
-                            {
-                                session.run(move || {
-                                    Store::change(&home()?, |store| store.forget_skill(&name, &id))
-                                });
-                            }
-                        });
-                    }));
+                    .child(action_icon(
+                        Lucide::RefreshCw,
+                        t!("skills.refresh"),
+                        false,
+                        move || {
+                            let hit = hit.clone();
+                            session.run(move || online::install(&home()?, &hit));
+                        },
+                    ))
+                    .child(action_icon(
+                        Lucide::Trash,
+                        t!("skills.forget"),
+                        false,
+                        move || {
+                            let name = name.clone();
+                            let id = id.clone();
+                            let answer = nsh_base::alert_dialog()
+                                .title(format!("{} · {id}", t!("skills.forget")))
+                                .description(t!("skills.forgetHint"))
+                                .action("forget", t!("skills.forget"))
+                                .cancel("cancel", t!("editor.cancel"))
+                                .close_on_escape(true)
+                                .show();
+                            session.task(async move {
+                                if answer
+                                    .await
+                                    .is_ok_and(|reply| reply.action.as_deref() == Some("forget"))
+                                {
+                                    session.run(move || {
+                                        Store::change(&home()?, |store| {
+                                            store.forget_skill(&name, &id)
+                                        })
+                                    });
+                                }
+                            });
+                        },
+                    ));
             }
             list = list.child(
                 row.child(

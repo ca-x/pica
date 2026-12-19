@@ -10,6 +10,7 @@ pub(super) struct Inventory {
     pub agents: Vec<Row>,
     pub detected: std::collections::BTreeSet<&'static str>,
     pub current_model: Option<(Option<String>, String)>,
+    pub thinking: BTreeMap<&'static str, Option<String>>,
     pub local: BTreeMap<String, Vec<&'static str>>,
     owners: BTreeMap<String, Vec<&'static str>>,
     pub skills: Vec<Row>,
@@ -53,6 +54,14 @@ impl App<'_> {
                 if let Some(source) = source {
                     detail.push_str(&format!(" · {source}"));
                 }
+            }
+            if agent.options().iter().any(|field| field.id == "effort") {
+                let thinking = agent
+                    .path(self.root, agent.option_file())
+                    .ok()
+                    .and_then(|path| std::fs::read_to_string(path).ok())
+                    .and_then(|content| agent.option_value(&content, "effort").ok().flatten());
+                inventory.thinking.insert(agent.id, thinking);
             }
             if agent.skills && (detected || agent.id == self.agent) {
                 match pica::local(self.root, agent.id) {

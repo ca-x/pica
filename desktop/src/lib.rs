@@ -379,7 +379,7 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
     form.child(toggle(t!("source.auto"), auto))
         .child(
             toolbar()
-                .child(action(t!("source.save"), true, save))
+                .child(action_icon(Lucide::Check, t!("source.save"), true, save))
                 .child(dynamic(move || {
                     let value = address.get();
                     let value = value.trim();
@@ -395,9 +395,12 @@ fn connection(session: Session, page: Page, existing: Option<(&str, &Source)>) -
 
 fn add_source(session: Session) -> AnyElement {
     toolbar()
-        .child(action(t!("nav.providers"), true, move || {
-            session.navigate("providers")
-        }))
+        .child(action_icon(
+            Lucide::Plus,
+            t!("nav.providers"),
+            true,
+            move || session.navigate("providers"),
+        ))
         .into_element()
 }
 
@@ -451,15 +454,24 @@ fn sources(session: Session, pages: Signal<Vec<Page>>) -> AnyElement {
                 let selected = name.clone();
                 if confirming {
                     row = row
-                        .child(action(t!("editor.cancel"), false, move || {
-                            pending.set(String::new())
-                        }))
-                        .child(action(t!("source.confirm"), true, move || {
-                            let name = selected.clone();
-                            pending.set(String::new());
-                            session
-                                .run(move || Store::change(&home()?, |store| store.remove(&name)));
-                        }));
+                        .child(action_icon(
+                            Lucide::X,
+                            t!("editor.cancel"),
+                            false,
+                            move || pending.set(String::new()),
+                        ))
+                        .child(action_icon(
+                            Lucide::Trash,
+                            t!("source.confirm"),
+                            true,
+                            move || {
+                                let name = selected.clone();
+                                pending.set(String::new());
+                                session.run(move || {
+                                    Store::change(&home()?, |store| store.remove(&name))
+                                });
+                            },
+                        ));
                 } else {
                     let refresh = name.clone();
                     let edit = name.clone();
@@ -797,17 +809,24 @@ pub fn App() -> impl IntoElement {
                                 )
                                 .child(
                                     toolbar()
-                                        .child(action(t!("app.copyDetails"), false, move || {
-                                            let details = details.clone();
-                                            session.task(async move {
-                                                if nsh_core::element::set_clipboard_text(details)
+                                        .child(action_icon(
+                                            Lucide::Copy,
+                                            t!("app.copyDetails"),
+                                            false,
+                                            move || {
+                                                let details = details.clone();
+                                                session.task(async move {
+                                                    if nsh_core::element::set_clipboard_text(
+                                                        details,
+                                                    )
                                                     .await
-                                                    != nsh_core::element::ClipboardWrite::Failed
-                                                {
-                                                    session.note(t!("app.detailsCopied"));
-                                                }
-                                            });
-                                        }))
+                                                        != nsh_core::element::ClipboardWrite::Failed
+                                                    {
+                                                        session.note(t!("app.detailsCopied"));
+                                                    }
+                                                });
+                                            },
+                                        ))
                                         .child(icon_action(
                                             Lucide::X,
                                             t!("app.dismissError"),
@@ -818,68 +837,82 @@ pub fn App() -> impl IntoElement {
                                 .into_element()
                         }))
                         .child(dynamic(move || {
-                            if let Some(file) = session.draft.get() {
-                                return catalog::editor(session, file);
-                            }
                             let section = session.section.get();
-                            if section == "agent-skills" {
-                                return skills::agent_page(session);
-                            }
-                            if section == "skill" {
-                                return skills::page(session);
-                            }
-                            if section == "sources" {
-                                return sources(session, pages);
-                            }
-                            if section == "settings" {
-                                return settings::page(session);
-                            }
-                            if section == "about" {
-                                return settings::about(session, about_icon.clone());
-                            }
-                            if matches!(section, "model" | "agents") {
-                                return catalog::models(session, section == "agents");
-                            }
-                            if section == "providers" {
-                                let templates = pages.get();
-                                let choices = templates
-                                    .iter()
-                                    .map(|page| {
-                                        nsh_longbridge::SelectItem::new(page.id, page.title)
-                                    })
-                                    .collect::<Vec<_>>();
-                                let select = nsh_longbridge::select()
-                                    .items(choices)
-                                    .searchable(true)
-                                    .accessibility_label(t!("provider.choose"))
-                                    .value(move || Some(SharedString::from(template.get())))
-                                    .on_change(move |value: &Option<SharedString>| {
-                                        if let Some(value) = value
-                                            && let Some(page) = pages
-                                                .get()
-                                                .iter()
-                                                .find(|page| page.id == value.as_str())
+                            let drafting = session.draft.get().is_some();
+                            let _ = (section, drafting);
+                            let enter = switch_in();
+                            let about_icon = about_icon.clone();
+                            view()
+                                .flex_1()
+                                .bind_motion(&enter)
+                                .child(dynamic(move || {
+                                    if let Some(file) = session.draft.get() {
+                                        return catalog::editor(session, file);
+                                    }
+                                    let section = session.section.get();
+                                    if section == "agent-skills" {
+                                        return skills::agent_page(session);
+                                    }
+                                    if section == "skill" {
+                                        return skills::page(session);
+                                    }
+                                    if section == "sources" {
+                                        return sources(session, pages);
+                                    }
+                                    if section == "settings" {
+                                        return settings::page(session);
+                                    }
+                                    if section == "about" {
+                                        return settings::about(session, about_icon.clone());
+                                    }
+                                    if matches!(section, "model" | "agents") {
+                                        return catalog::models(session, section == "agents");
+                                    }
+                                    if section == "providers" {
+                                        let templates = pages.get();
+                                        let choices = templates
+                                            .iter()
+                                            .map(|page| {
+                                                nsh_longbridge::SelectItem::new(page.id, page.title)
+                                            })
+                                            .collect::<Vec<_>>();
+                                        let select = nsh_longbridge::select()
+                                            .items(choices)
+                                            .searchable(true)
+                                            .accessibility_label(t!("provider.choose"))
+                                            .value(move || Some(SharedString::from(template.get())))
+                                            .on_change(move |value: &Option<SharedString>| {
+                                                if let Some(value) = value
+                                                    && let Some(page) = pages
+                                                        .get()
+                                                        .iter()
+                                                        .find(|page| page.id == value.as_str())
+                                                {
+                                                    template.set(page.id)
+                                                }
+                                            });
+                                        let mut form = view().gap_3().max_w(px(640.)).child(
+                                            toolbar()
+                                                .child(mark(template.get(), &[]))
+                                                .child(select),
+                                        );
+                                        form = form.child(icon_action(
+                                            Lucide::ArrowLeft,
+                                            t!("source.back"),
+                                            lb::ButtonVariant::Outline,
+                                            move || session.navigate("sources"),
+                                        ));
+                                        if let Some(page) = templates
+                                            .into_iter()
+                                            .find(|page| page.id == template.get())
                                         {
-                                            template.set(page.id)
+                                            form = form.child(connection(session, page, None))
                                         }
-                                    });
-                                let mut form = view().gap_3().max_w(px(640.)).child(
-                                    toolbar().child(mark(template.get(), &[])).child(select),
-                                );
-                                form = form.child(icon_action(
-                                    Lucide::ArrowLeft,
-                                    t!("source.back"),
-                                    lb::ButtonVariant::Outline,
-                                    move || session.navigate("sources"),
-                                ));
-                                if let Some(page) =
-                                    templates.into_iter().find(|page| page.id == template.get())
-                                {
-                                    form = form.child(connection(session, page, None))
-                                }
-                                return scroll().flex_1().child(form).into_element();
-                            }
-                            library(session, section)
+                                        return scroll().flex_1().child(form).into_element();
+                                    }
+                                    library(session, section)
+                                }))
+                                .into_element()
                         }))
                         .child(dynamic(move || {
                             let message = session.status.get();
@@ -897,8 +930,11 @@ pub fn App() -> impl IntoElement {
                                 );
                             }
                             if let Some(undo) = undo {
-                                footer =
-                                    footer.child(action(t!("models.undo"), false, move || {
+                                footer = footer.child(action_icon(
+                                    Lucide::Undo2,
+                                    t!("models.undo"),
+                                    false,
+                                    move || {
                                         let undo = (*undo).clone();
                                         let message = t!("models.undone");
                                         session.run_then(
@@ -913,7 +949,8 @@ pub fn App() -> impl IntoElement {
                                                     .update(|revision| *revision += 1);
                                             },
                                         );
-                                    }));
+                                    },
+                                ));
                             }
                             footer.into_element()
                         })),
@@ -1076,7 +1113,7 @@ fn browse() -> Result<(), String> {
     app.wait_for("当前模型：before")?;
     app.press("配置")?;
     app.wait_for("主模型")?;
-    app.wait_for("推理强度")?;
+    app.wait_for("思考等级")?;
     app.wait_for("复制地址")?;
     assert!(!app.shows("mock"));
     app.press("返回模型列表")?;
@@ -1109,7 +1146,7 @@ fn browse() -> Result<(), String> {
         "model = 'before'\n"
     );
     app.press("模型设置")?;
-    app.wait_for("推理强度")?;
+    app.wait_for("思考等级")?;
     app.type_text("上下文窗口", "12345")?;
     app.press("取消")?;
     app.answer_dialog(nsh_testing::DialogAnswer::Press("继续编辑".into()))?;
@@ -1130,6 +1167,14 @@ fn browse() -> Result<(), String> {
         std::fs::read_to_string(&config)
             .unwrap()
             .contains("model_context_window = 12345")
+    );
+    app.press("思考等级")?;
+    app.press("高")?;
+    app.wait_for("Codex · 思考等级 高")?;
+    assert!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .contains("model_reasoning_effort = \"high\"")
     );
     app.press("Claude Code")?;
     app.press("模型设置")?;
@@ -1160,10 +1205,10 @@ fn browse() -> Result<(), String> {
     std::fs::write(&config, &external).unwrap();
     app.press("保存并切换")?;
     app.wait_for("配置已被其他程序修改。请返回模型列表，重新打开配置。")?;
-    app.wait_for("推理强度")?;
+    app.wait_for("思考等级")?;
     app.press("返回模型列表")?;
     assert_eq!(std::fs::read_to_string(&config).unwrap(), external);
-    app.press("Gemini CLI")?;
+    app.press("role:radio[Gemini CLI]")?;
     app.press("模型设置")?;
     app.wait_for("启用会话恢复点")?;
     app.wait_for("显示内存占用")?;
@@ -1554,7 +1599,7 @@ fn browse() -> Result<(), String> {
     app.set_viewport(nsh_core::Size::new(px(390.), px(844.)))?;
     let compact = app
         .screen()
-        .layout("label:Gemini CLI")?
+        .layout("role:radio[Gemini CLI]")?
         .ok_or("agent tab missing on the narrow layout")?;
     assert!(
         compact.bounds.size.width.0 <= 64.0,

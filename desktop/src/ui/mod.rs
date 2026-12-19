@@ -345,6 +345,34 @@ pub fn action(label: impl Into<String>, primary: bool, run: impl Fn() + 'static)
         .into_element()
 }
 
+pub fn action_icon(
+    glyph: Icon,
+    label: impl Into<String>,
+    primary: bool,
+    run: impl Fn() + 'static,
+) -> AnyElement {
+    let label = label.into();
+    lb::button()
+        .variant(if primary {
+            lb::ButtonVariant::Default
+        } else {
+            lb::ButtonVariant::Outline
+        })
+        .accessibility_label(label.clone())
+        .on_press(move |_: &_| run())
+        .child(nsh_icon::icon(glyph).size(px(16.)))
+        .child(label)
+        .into_element()
+}
+
+/// A short lift and fade for content that replaces other content on a switch.
+pub fn switch_in() -> Motion {
+    let spec = MotionSpec::new(KeyframeTiming::new(180.0).easing(Easing::EaseOut))
+        .values(MotionChannel::Opacity, [0.0, 1.0])
+        .values(MotionChannel::TranslateY, [6.0, 0.0]);
+    motion().entering(spec)
+}
+
 /// A connected single-choice segmented control that exposes radio-group semantics.
 pub fn choices(
     label: impl Into<String>,

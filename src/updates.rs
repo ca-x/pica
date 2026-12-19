@@ -1,3 +1,4 @@
+use crate::hex;
 use anyhow::{Context, Result, ensure};
 use reqwest::{
     Url,
@@ -358,10 +359,7 @@ fn unpack(input: impl Read, expected: &str, file: &Path) -> Result<()> {
         archive.write_all(&buffer[..size])?;
         hash.update(&buffer[..size]);
     }
-    ensure!(
-        format!("{:x}", hash.finalize()) == expected,
-        "SHA256 mismatch"
-    );
+    ensure!(hex(&hash.finalize()) == expected, "SHA256 mismatch");
     std::io::Seek::rewind(&mut archive)?;
     let reader = flate2::read::GzDecoder::new(archive).take(512 << 20);
     for entry in tar::Archive::new(reader).entries()? {
@@ -475,7 +473,7 @@ mod tests {
         let path = temp.path().join("pica");
         assert!(unpack(&bytes[..], "invalid", &path).is_err());
         assert!(!path.exists());
-        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let hash = hex(&Sha256::digest(&bytes));
         assert!(unpack(&bytes[..], &hash, &temp.path().join("pica-desktop")).is_err());
         unpack(&bytes[..], &hash, &path)?;
         assert_eq!(fs::read(path)?, b"test");

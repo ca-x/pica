@@ -60,7 +60,7 @@ Select **Save provider** to save locally. Pica fetches the website icon and disc
 1. In **Models**, search by model name, alias or provider. For a large catalog, pick a source first. Mark frequent choices as favorites.
 2. Select **Configure agent** next to the model and choose your agent. Codex needs a Responses endpoint. To verify that a model can reply, select **Test** and confirm the protocol. This sends one short request and may incur charges.
 3. Check the agent, source and model. Select **Switch** to back up the existing configuration and write the model. In VS Code, JetBrains Copilot, WorkBuddy and ZCode, select the new model in the app as well.
-4. Agents group models by source by default. Pick a model and select **Configure** to edit the model and supported reasoning, role or permission settings together. Select **Edit current configuration** for the detected source, or **Model settings** to change settings alone. Search or turn off **Group by source** for individual results.
+4. Agents group models by source by default. Pick a model and select **Configure** to edit the model and supported reasoning, role or permission settings together. The current-model card shows **Thinking level** and saves a change immediately with a backup; select **Model settings** for the remaining options. Select **Edit current configuration** for the detected source. Search or turn off **Group by source** for individual results.
 5. For manual clients, open **Connection details** and enter the model ID, matching endpoint and key in the client. For export-only clients, import the generated file. To inspect files before switching, open **Advanced configuration** and select **Preview** next to the model.
 
 | Choose a model for Codex | Review the configuration with a placeholder key |
@@ -103,7 +103,7 @@ Press `/` to search for several keywords. Use `Ctrl+U` to clear, `Ctrl+W` to del
 
 ![Terminal model browser and keyboard shortcuts](docs/screenshots/tui.en.png)
 
-Press `n` to add a provider in the terminal. Type its number or search by name, then press Enter. Use `s` to sync and `f` to favorite a model. Tab `2` shows detected agent directories and configuration files. Press `i` for paths or `e` to edit.
+Press `n` to add a provider in the terminal. Type its number or search by name, then press Enter. Use `s` to sync and `f` to favorite a model. Tab `2` shows detected agent directories and configuration files. Press `i` for paths or `e` to edit. Press `t` on Agents to choose the thinking level; the change saves immediately with a backup. Model configuration previews also show the current thinking level.
 
 ### Assign skills in the terminal
 
@@ -129,7 +129,7 @@ pica install-skill apollographql/skills rust-best-practices
 | Check the current Codex configuration | `pica status codex` |
 | Check a custom provider and enable both resource types | `pica probe custom --mcp --library` |
 | Send one potentially billable test request | `pica test remote MODEL_ID --protocol gemini` |
-| Adjust Codex reasoning effort | `pica set codex effort high` |
+| Adjust Codex thinking level | `pica set codex effort high` |
 | Show connection details without the key | `pica connection remote AGENT MODEL_ID` |
 | See all commands | `pica --help` |
 

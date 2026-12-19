@@ -1,7 +1,7 @@
 use crate::{
     Assignment, Source,
     apply::{LinkMode, folder},
-    read, valid, write,
+    hex, read, valid, write,
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -234,7 +235,7 @@ impl Receipt {
 
 fn receipt_path(root: &Path, dir: &str, id: &str) -> PathBuf {
     root.join(".pica/skills")
-        .join(format!("{:x}", Sha256::digest(dir.as_bytes())))
+        .join(hex(&Sha256::digest(dir.as_bytes())))
         .join(format!("{id}.json"))
 }
 
@@ -262,8 +263,16 @@ fn fingerprint(dir: &Path) -> Result<BTreeMap<String, String>> {
                     .checked_sub(entry.metadata()?.len())
                     .context("技能超过 64 MiB")?;
                 let mut hash = Sha256::new();
-                std::io::copy(&mut fs::File::open(entry.path())?, &mut hash)?;
-                files.insert(key, format!("{:x}", hash.finalize()));
+                let mut file = fs::File::open(entry.path())?;
+                let mut buffer = [0; 65536];
+                loop {
+                    let size = file.read(&mut buffer)?;
+                    if size == 0 {
+                        break;
+                    }
+                    hash.update(&buffer[..size]);
+                }
+                files.insert(key, hex(&hash.finalize()));
             }
         }
     }
@@ -278,15 +287,15 @@ fn revision(files: &BTreeMap<String, String>) -> String {
             hash.update(item.as_bytes());
         }
     }
-    format!("{:x}", hash.finalize())
+    hex(&hash.finalize())
 }
 
 impl Source {
     fn skill_origin(&self) -> String {
-        format!(
-            "{:x}",
-            Sha256::digest(format!("{}\0{}\0{}", self.kind, self.url, self.key))
-        )
+        hex(&Sha256::digest(format!(
+            "{}\0{}\0{}",
+            self.kind, self.url, self.key
+        )))
     }
 
     pub(crate) fn skill_status(&self, root: &Path, agent: &str, id: &str) -> Result<Assignment> {

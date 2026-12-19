@@ -35,11 +35,12 @@ pub fn agent_page(session: Session) -> AnyElement {
                 .text_sm(),
             ),
         )
-        .child(
-            toolbar().child(action(t!("skills.copyOther"), false, move || {
-                copy_open.update(|open| *open = !*open)
-            })),
-        )
+        .child(toolbar().child(action_icon(
+            Lucide::Copy,
+            t!("skills.copyOther"),
+            false,
+            move || copy_open.update(|open| *open = !*open),
+        )))
         .child(dynamic(move || {
             if copy_open.get() {
                 local_skills(session)
