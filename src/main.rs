@@ -546,7 +546,7 @@ fn main() -> Result<()> {
                 description: String::new(),
             },
         )?,
-        Action::Sync => Store::change(&root, Store::sync)?,
+        Action::Sync => Store::sync_at(&root, None, english, || Ok(()))?,
         Action::Status { agent } => {
             let plugin = pica::agents::get(&agent)?;
             let store = Store::load(&root)?;

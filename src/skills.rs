@@ -477,6 +477,78 @@ fn backup_skill(root: &Path, agent: &str, id: &str, target: &Path) -> Result<Pat
 }
 
 impl crate::Store {
+    pub(crate) fn auto_update_skills(&self, root: &Path, english: bool) -> Result<String> {
+        let prefs = crate::Preferences::load(root)?;
+        if !prefs.auto_update_skills {
+            return Ok(String::new());
+        }
+        let mode = if prefs.link_skills && symlinks_available(root) {
+            LinkMode::Link
+        } else {
+            LinkMode::Copy
+        };
+        let mut updated = 0;
+        let mut failures = Vec::new();
+        for agent in crate::agents::all()? {
+            if !agent.skills {
+                continue;
+            }
+            for name in self.sources.keys().chain(
+                self.library
+                    .keys()
+                    .filter(|name| !self.sources.contains_key(*name)),
+            ) {
+                let Some(source) = self.source(name) else {
+                    continue;
+                };
+                for id in source.skills.keys() {
+                    match source.skill_status(root, agent.id, id) {
+                        Ok(Assignment::UpdateAvailable) => {
+                            match source.apply_skill(root, agent.id, id, "update-skill", mode) {
+                                Ok(_) => updated += 1,
+                                Err(error) => {
+                                    failures.push(format!("{}/{id}: {error:#}", agent.id))
+                                }
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(error) => failures.push(format!("{}/{id}: {error:#}", agent.id)),
+                    }
+                }
+            }
+        }
+        if updated == 0 && failures.is_empty() {
+            return Ok(String::new());
+        }
+        let mut report = if updated > 0 && english {
+            format!(
+                "Auto-updated {updated} {}",
+                if updated == 1 { "skill" } else { "skills" }
+            )
+        } else if updated > 0 {
+            format!("已自动更新 {updated} 个技能")
+        } else if english {
+            "Auto-update failed".into()
+        } else {
+            "自动更新失败".into()
+        };
+        if !failures.is_empty() {
+            let detail = failures
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; ");
+            let more = failures.len().saturating_sub(3);
+            if more > 0 {
+                report.push_str(&format!("; {detail}; +{more}"));
+            } else {
+                report.push_str(&format!("; {detail}"));
+            }
+        }
+        Ok(report)
+    }
+
     pub fn archive_local_skill(&self, root: &Path, agent: &str, id: &str) -> Result<String> {
         valid(id)?;
         let _lock = skill_lock(root)?;
@@ -509,5 +581,73 @@ impl crate::Store {
             return Err(err.into());
         }
         Ok(format!("{agent} / {id}，原版本保存在 {}", saved.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Preferences, Store};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    fn source(version: &str) -> Source {
+        let mut source = Source {
+            kind: "repository".into(),
+            url: "owner/repo".into(),
+            ..Source::default()
+        };
+        source.skills.insert(
+            "review".into(),
+            BTreeMap::from([("SKILL.md".into(), STANDARD.encode(version))]),
+        );
+        source
+    }
+
+    fn installed(root: &Path) -> Result<String> {
+        fs::read_to_string(root.join(folder("codex")?).join("skills/review/SKILL.md"))
+            .map_err(Into::into)
+    }
+
+    #[test]
+    fn auto_update_skills_only_updates_managed_copies() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let mut store = Store::default();
+        store.sources.insert("owner/repo".into(), source("v1"));
+        store
+            .source("owner/repo")
+            .context("test source")?
+            .apply_skill(root, "codex", "review", "skill", LinkMode::Copy)?;
+        assert_eq!(installed(root)?, "v1");
+
+        store.sources.insert("owner/repo".into(), source("v2"));
+        assert_eq!(store.auto_update_skills(root, true)?, "");
+        assert_eq!(installed(root)?, "v1");
+
+        Preferences {
+            auto_update_skills: true,
+            ..Preferences::default()
+        }
+        .save(root)?;
+        let report = store.auto_update_skills(root, true)?;
+        assert!(report.contains("Auto-updated 1 skill"), "{report}");
+        assert_eq!(installed(root)?, "v2");
+
+        fs::write(
+            root.join(folder("codex")?).join("skills/review/SKILL.md"),
+            "local",
+        )?;
+        store.sources.insert("owner/repo".into(), source("v3"));
+        assert_eq!(store.auto_update_skills(root, true)?, "");
+        assert_eq!(installed(root)?, "local");
+
+        Preferences {
+            auto_update_skills: false,
+            ..Preferences::default()
+        }
+        .save(root)?;
+        assert_eq!(store.auto_update_skills(root, true)?, "");
+        assert_eq!(installed(root)?, "local");
+        Ok(())
     }
 }

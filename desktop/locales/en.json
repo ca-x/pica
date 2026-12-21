@@ -86,6 +86,7 @@
   "about.links":"Project and support", "about.releases":"Release notes", "about.issues":"Report an issue", "about.failed":"Could not open the link. Check your default browser.",
   "prefs.sync":"Automatic sync", "prefs.syncEnable":"Turn on automatic sync", "prefs.minutes":"%{count} min",
   "prefs.syncHint":"Refresh models for Magpie and custom providers at startup and at this interval, and refresh enabled MCP servers, skills and prompts. Manually entered models stay unchanged.",
+  "prefs.skillAutoUpdate":"Auto-update installed skills", "prefs.skillAutoUpdateHint":"Update unmodified Pica-managed skills automatically when syncing. Local edits stay protected.",
   "prefs.system":"System", "prefs.light":"Light", "prefs.dark":"Dark", "prefs.update":"Check for updates", "prefs.latest":"Up to date",
   "prefs.invalidPath":"Invalid executable path", "prefs.launch":"Launch at login", "prefs.launchToggle":"Launch at login toggle", "prefs.launchChecking":"Checking…", "prefs.launchUnknownState":"Unknown",
   "prefs.launchRetry":"Check again", "prefs.launchFailed":"Could not change launch at login. Check your system startup settings.",

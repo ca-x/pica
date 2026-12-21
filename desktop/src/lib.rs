@@ -1354,6 +1354,13 @@ fn browse() -> Result<(), String> {
     for section in ["界面与语言", "启动与窗口", "自动同步", "技能管理"] {
         app.wait_for(section)?;
     }
+    app.wait_for("自动更新已安装技能")?;
+    app.press("自动更新已安装技能")?;
+    assert!(
+        pica::Preferences::load(temp.path())
+            .unwrap()
+            .auto_update_skills
+    );
     app.press("15 分钟")?;
     assert_eq!(
         pica::Preferences::load(temp.path()).unwrap().sync_minutes,
@@ -1410,6 +1417,7 @@ fn browse() -> Result<(), String> {
     app.press("English")?;
     app.wait_for("Automatic sync")?;
     app.wait_for("Appearance")?;
+    app.wait_for("Auto-update installed skills")?;
     app.wait_for("Preferences saved")?;
     app.wait_for("label:Launch at login toggle")?;
     app.press("label:Launch at login toggle")?;

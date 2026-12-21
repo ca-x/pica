@@ -46,6 +46,7 @@ fn preferences_and_search() -> anyhow::Result<()> {
         close_action: pica::CloseAction::Tray,
         english: true,
         theme: Theme::Dark,
+        auto_update_skills: false,
     };
     prefs.save(temp.path())?;
     assert!(Preferences::load(temp.path())? == prefs);

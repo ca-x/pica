@@ -27,6 +27,7 @@ pub enum CloseAction {
 pub struct Preferences {
     pub sync_minutes: u16,
     pub link_skills: bool,
+    pub auto_update_skills: bool,
     pub close_action: CloseAction,
     pub english: bool,
     pub theme: Theme,
@@ -36,6 +37,7 @@ impl Default for Preferences {
         Self {
             sync_minutes: 5,
             link_skills: false,
+            auto_update_skills: false,
             close_action: CloseAction::default(),
             english: false,
             theme: Theme::default(),
@@ -191,7 +193,7 @@ impl Store {
             Some(name) => updated.refresh_source_lang(name, english)?,
             None => updated.sync_lang(english)?,
         };
-        Self::change(root, |current| {
+        let message = Self::change(root, |current| {
             before_write()?;
             for (name, provider) in updated.sources {
                 if current.sources.get(&name) == original.sources.get(&name)
@@ -201,7 +203,16 @@ impl Store {
                 }
             }
             Ok(message)
-        })
+        })?;
+        if name.is_some() {
+            return Ok(message);
+        }
+        let updated = Self::load(root)?.auto_update_skills(root, english)?;
+        if updated.is_empty() {
+            Ok(message)
+        } else {
+            Ok(format!("{message} · {updated}"))
+        }
     }
 
     pub fn favorite(&mut self, name: &str, id: &str, enabled: bool) -> Result<String> {

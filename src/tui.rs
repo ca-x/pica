@@ -163,6 +163,7 @@ impl App<'_> {
                     },
                 ),
                 ("a", tr("目标", "Agent")),
+                ("u", tr("自动更新", "Auto-update")),
                 ("i", tr("详情", "Info")),
                 ("m", tr("切换多目标", "Toggle multi-agent")),
                 ("Enter", tr("操作", "Action")),
@@ -356,9 +357,15 @@ impl App<'_> {
                 .map_or((0, 0), |draft| (draft.add.len(), draft.remove.len()));
             header.push(
                 format!(
-                    "  {} {}  +{add} -{remove}",
+                    "  {} {}  +{add} -{remove}  {} {}",
                     self.tr("已装", "Installed"),
-                    self.inventory.installed_count
+                    self.inventory.installed_count,
+                    self.tr("自动更新", "Auto-update"),
+                    if self.auto_update {
+                        self.tr("开", "On")
+                    } else {
+                        self.tr("关", "Off")
+                    }
                 )
                 .yellow(),
             );
@@ -1174,6 +1181,7 @@ struct EffortChoice {
 struct App<'home> {
     root: &'home Path,
     english: bool,
+    auto_update: bool,
     store: Store,
     models: Vec<search::Model>,
     page: usize,
@@ -1205,9 +1213,11 @@ struct App<'home> {
 impl<'home> App<'home> {
     fn new(root: &'home Path, english: bool) -> Result<Self> {
         agents::all()?;
+        let auto_update = pica::Preferences::load(root)?.auto_update_skills;
         let mut app = Self {
             root,
             english,
+            auto_update,
             store: Store::default(),
             models: vec![],
             page: 0,
@@ -1971,6 +1981,21 @@ impl<'home> App<'home> {
                 );
                 self.mark_skills(key)?;
             }
+            Char('u') if kind == "skill" => {
+                let mut prefs = pica::Preferences::load(self.root)?;
+                prefs.auto_update_skills = !prefs.auto_update_skills;
+                prefs.save(self.root)?;
+                self.auto_update = prefs.auto_update_skills;
+                self.note(format!(
+                    "{}: {}",
+                    self.tr("自动更新技能", "Auto-update skills"),
+                    if self.auto_update {
+                        self.tr("开", "On")
+                    } else {
+                        self.tr("关", "Off")
+                    }
+                ));
+            }
             Char('d') if matches!(kind, "provider" | "mcp") => self.plan(true)?,
             Enter => self.plan(false)?,
             Char('F') if kind == "agent" => {
@@ -2121,6 +2146,21 @@ fn language_switch_refreshes_rows_and_preserves_preferences() -> Result<()> {
     app.key(Char('/'), 10)?;
     app.key(Char('l'), 10)?;
     assert_eq!(app.query, "l");
+    Ok(())
+}
+
+#[test]
+fn skill_auto_update_toggle_persists() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut app = App::new(root, true)?;
+    app.switch(3);
+    app.key(Char('u'), 12)?;
+    assert!(app.auto_update);
+    assert!(pica::Preferences::load(root)?.auto_update_skills);
+    app.key(Char('u'), 12)?;
+    assert!(!app.auto_update);
+    assert!(!pica::Preferences::load(root)?.auto_update_skills);
     Ok(())
 }
 

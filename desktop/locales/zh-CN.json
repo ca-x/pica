@@ -86,6 +86,7 @@
   "about.links":"项目与支持", "about.releases":"更新日志", "about.issues":"反馈问题", "about.failed":"无法打开浏览器，请检查默认浏览器设置。",
   "prefs.sync":"自动同步", "prefs.syncEnable":"启用自动同步", "prefs.minutes":"%{count} 分钟",
   "prefs.syncHint":"开启后，启动时和每隔指定时间刷新 Magpie 和自定义提供商的模型，以及已启用的 MCP、技能和提示词。手填模型不会被替换。",
+  "prefs.skillAutoUpdate":"自动更新已安装技能", "prefs.skillAutoUpdateHint":"同步资源库时自动更新 Pica 托管且未被修改的技能；本地修改会保留。",
   "prefs.system":"跟随系统", "prefs.light":"浅色", "prefs.dark":"深色", "prefs.update":"检查更新", "prefs.latest":"已是最新版本",
   "prefs.invalidPath":"程序路径无效", "prefs.launch":"开机启动", "prefs.launchToggle":"开机启动开关", "prefs.launchChecking":"正在检查…", "prefs.launchUnknownState":"状态未知",
   "prefs.launchRetry":"重新检查", "prefs.launchFailed":"未能更改开机启动，请检查系统启动项。",

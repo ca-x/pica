@@ -560,6 +560,19 @@ pub fn page(session: Session) -> AnyElement {
             }
         },
     ));
+    let auto_update = lb::switch()
+        .checked(move || session.prefs.get().auto_update_skills)
+        .accessibility_label(t!("prefs.skillAutoUpdate"))
+        .on_change(move |enabled: &bool| {
+            let current = session.prefs.get_untracked();
+            if current.auto_update_skills != *enabled {
+                session.change(Preferences {
+                    auto_update_skills: *enabled,
+                    ..current
+                });
+            }
+        })
+        .child(text(t!("prefs.skillAutoUpdate")));
     scroll()
         .flex_1()
         .child(
@@ -577,6 +590,12 @@ pub fn page(session: Session) -> AnyElement {
                 .child(
                     section(t!("prefs.skills"))
                         .child(mode)
+                        .child(auto_update)
+                        .child(
+                            text(t!("prefs.skillAutoUpdateHint"))
+                                .text_sm()
+                                .text_color(|| theme().muted_foreground),
+                        )
                         .child(dynamic(move || {
                             let prefs = session.prefs.get();
                             let message = if prefs.link_skills {
