@@ -555,7 +555,7 @@ fn codex_generates_a_model_catalog_for_its_own_selector() -> Result<()> {
         .insert("vendor/first".into(), "First Model".into());
     let changes = source.changes(root, "codex", "model", "vendor/first")?;
     assert_eq!(changes.len(), 2, "config.toml 和模型目录");
-    let catalog_path = root.join(".codex/pica-model-catalog.json");
+    let catalog_path = root.join(".codex").join("pica-model-catalog.json");
     assert_eq!(changes[1].0, catalog_path);
     let config: toml_edit::DocumentMut = std::str::from_utf8(&changes[0].2)?.parse()?;
     let pointer = catalog_path.to_string_lossy().into_owned();
@@ -616,7 +616,7 @@ fn codex_generates_a_model_catalog_for_its_own_selector() -> Result<()> {
 fn codex_keeps_user_model_catalog_and_undoes_generated_files() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
-    let config_path = root.join(".codex/config.toml");
+    let config_path = root.join(".codex").join("config.toml");
     fs::create_dir_all(root.join(".codex"))?;
     fs::write(&config_path, "model_catalog_json = '/custom/models.json'\n")?;
     let mut source = Source::new(
@@ -634,13 +634,13 @@ fn codex_keeps_user_model_catalog_and_undoes_generated_files() -> Result<()> {
         config["model_catalog_json"].as_str(),
         Some("/custom/models.json")
     );
-    assert!(!root.join(".codex/pica-model-catalog.json").exists());
+    assert!(!root.join(".codex").join("pica-model-catalog.json").exists());
 
     let clean = tempfile::tempdir()?;
     let root = clean.path();
     let files = source.changes(root, "codex", "model", "vendor/model")?;
     let undo = agents::ModelUndo::save(files)?;
-    let catalog = root.join(".codex/pica-model-catalog.json");
+    let catalog = root.join(".codex").join("pica-model-catalog.json");
     assert!(catalog.exists());
     undo.restore()?;
     assert!(!catalog.exists());
