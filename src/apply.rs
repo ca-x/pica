@@ -165,12 +165,16 @@ impl Source {
     ) -> Result<Vec<agents::Change>> {
         let mut changes = vec![self.preview(root, agent, kind, id)?];
         if kind == "model" {
-            plugins::profiles::companions(&mut changes, agents::get(agent)?, root, self, id)?;
-        }
-        if kind == "model"
-            && let Some(extra) = plugins::defaults::companion(agents::get(agent)?, root, id, self)?
-        {
-            changes.push(extra)
+            let plugin = agents::get(agent)?;
+            plugins::profiles::companions(&mut changes, plugin, root, self, id)?;
+            if let Some(extra) = plugins::defaults::companion(plugin, root, id, self)? {
+                changes.push(extra);
+            }
+            if let Some(extra) =
+                plugins::codex::catalog_change(plugin, self, id, &changes[0].0, &changes[0].2)?
+            {
+                changes.push(extra);
+            }
         }
         Ok(changes)
     }
@@ -287,6 +291,7 @@ impl Source {
                     &endpoint,
                     &self.key,
                     &self.kind,
+                    path.parent().context("配置路径无效")?,
                 )?;
             } else {
                 let servers = table(&mut doc, "mcp_servers")?;
@@ -419,7 +424,9 @@ impl Source {
                 env["ANTHROPIC_BASE_URL"] = json!(endpoint);
                 env["ANTHROPIC_AUTH_TOKEN"] = json!(self.key);
                 env["ANTHROPIC_MODEL"] = json!(id);
-                env.as_object_mut().unwrap().remove("ANTHROPIC_API_KEY");
+                env.as_object_mut()
+                    .context("env 不是对象")?
+                    .remove("ANTHROPIC_API_KEY");
                 doc["model"] = json!(id);
             }
             if yaml {

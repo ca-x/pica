@@ -35,13 +35,12 @@ impl OptionField {
     }
 }
 const REASONING: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const CODEX_EFFORTS: &[&str] = &[
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
 const THINKING: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const CODEX: &[OptionField] = &[
-    field(
-        "effort",
-        "model_reasoning_effort",
-        &["none", "minimal", "low", "medium", "high", "xhigh"],
-    ),
+    field("effort", "model_reasoning_effort", CODEX_EFFORTS),
     field("context", "model_context_window", &[]),
     field("compact", "model_auto_compact_token_limit", &[]),
     field("review_model", "review_model", &[]),
@@ -60,7 +59,7 @@ const CODEX: &[OptionField] = &[
     field(
         "subagent_effort",
         "agents.default_subagent_reasoning_effort",
-        &["low", "medium", "high", "xhigh"],
+        CODEX_EFFORTS,
     ),
     field("max_threads", "agents.max_threads", &[]),
     field("extract_model", "memories.extract_model", &[]),
@@ -219,11 +218,6 @@ impl Agent {
             "thinking_level",
             &["minimal", "low", "medium", "high", "xhigh", "max"],
         )];
-        const COPILOT: &[OptionField] = &[field(
-            "effort",
-            "effortLevel",
-            &["low", "medium", "high", "xhigh"],
-        )];
         const OPEN_CODE: &[OptionField] = &[field("small", "small_model", &[])];
         const CRUSH: &[OptionField] = &[field(
             "effort",
@@ -271,7 +265,6 @@ impl Agent {
             "morph" => MORPH,
             "goose" => GOOSE,
             "omp" => OMP,
-            "copilot" => COPILOT,
             "opencode" | "mimocode" | "deveco" => OPEN_CODE,
             "crush" => CRUSH,
             "commandcode" => COMMAND,

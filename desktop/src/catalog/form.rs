@@ -316,9 +316,9 @@ pub(super) fn choice_label(id: &str, value: &str) -> String {
     match value {
         "0" | "off" => t!("choice.off"),
         "1" | "on" => t!("choice.on"),
-        "low" | "medium" | "high" | "xhigh" | "max" | "none" | "minimal" | "auto" | "default"
-        | "read-only" | "workspace-write" | "danger-full-access" | "untrusted" | "on-request"
-        | "never" | "acceptEdits" | "plan" | "dontAsk" | "bypassPermissions" => {
+        "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "none" | "minimal" | "auto"
+        | "default" | "read-only" | "workspace-write" | "danger-full-access" | "untrusted"
+        | "on-request" | "never" | "acceptEdits" | "plan" | "dontAsk" | "bypassPermissions" => {
             t!(&format!("choice.{value}"))
         }
         _ => value.to_owned(),

@@ -94,7 +94,7 @@ impl Form {
                 }
         });
         let block = Block::bordered()
-            .cyan()
+            .border_style(accent_style())
             .title(if self.step == 0 {
                 app.tr(" 1/2 选择类型 ", " 1/2 Choose type ")
             } else {
@@ -142,7 +142,7 @@ impl Form {
             for (pos, (index, page)) in choices.iter().enumerate().skip(start).take(height) {
                 let line = Line::from(format!(" {:>2}  {} · {}", index + 1, page.title, page.id));
                 lines.push(if pos == self.cursor {
-                    line.black().on_cyan().bold()
+                    line.style(selected_style())
                 } else {
                     line
                 });
@@ -150,8 +150,7 @@ impl Form {
         } else if let Some(page) = self.page() {
             lines.push(
                 Line::from(format!(" {} · {}", page.title, page.protocol))
-                    .cyan()
-                    .bold(),
+                    .style(accent_style().add_modifier(ratatui::style::Modifier::BOLD)),
             );
             for (i, label) in [
                 app.tr("名称", "Name"),
@@ -201,7 +200,7 @@ impl Form {
                 };
                 let line = Line::from(format!(" {label} {shown}"));
                 lines.push(if focus {
-                    let line = line.black().on_cyan().bold();
+                    let line = line.style(selected_style());
                     if line.width() > inner.width as usize {
                         line.right_aligned()
                     } else {
@@ -256,7 +255,7 @@ impl App<'_> {
             return Ok(());
         }
         let missing = self.tr("没有匹配的提供商", "No matching provider");
-        let form = self.form.as_mut().unwrap();
+        let form = self.form.as_mut().context(missing)?;
         if form.step == 0 {
             match key {
                 Up => form.cursor = form.cursor.saturating_sub(1),

@@ -536,3 +536,235 @@ fn options_validate_and_preserve_unrelated_fields() -> Result<()> {
     assert!(cleared.contains("keep") && !cleared.contains("SUBAGENT"));
     Ok(())
 }
+
+#[test]
+fn codex_generates_a_model_catalog_for_its_own_selector() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "demo-key".into(),
+        "",
+    )?;
+    for model in ["vendor/first", "vendor/second"] {
+        source.models.insert(model.into(), "vendor".into());
+    }
+    source
+        .labels
+        .insert("vendor/first".into(), "First Model".into());
+    let changes = source.changes(root, "codex", "model", "vendor/first")?;
+    assert_eq!(changes.len(), 2, "config.toml 和模型目录");
+    let catalog_path = root.join(".codex/pica-model-catalog.json");
+    assert_eq!(changes[1].0, catalog_path);
+    let config: toml_edit::DocumentMut = std::str::from_utf8(&changes[0].2)?.parse()?;
+    let pointer = catalog_path.to_string_lossy().into_owned();
+    assert_eq!(
+        config["model_catalog_json"].as_str(),
+        Some(pointer.as_str())
+    );
+    agents::save_all(&changes)?;
+
+    let catalog: serde_json::Value = serde_json::from_slice(&fs::read(&catalog_path)?)?;
+    let models = catalog["models"].as_array().context("models 不是数组")?;
+    assert_eq!(models.len(), 1);
+    let entry = &models[0];
+    assert_eq!(entry["slug"], "vendor/first");
+    assert_eq!(entry["display_name"], "First Model");
+    for key in [
+        "base_instructions",
+        "default_reasoning_level",
+        "supported_reasoning_levels",
+        "shell_type",
+        "visibility",
+        "supported_in_api",
+        "priority",
+        "supports_reasoning_summaries",
+        "supports_parallel_tool_calls",
+        "context_window",
+        "max_context_window",
+        "truncation_policy",
+        "input_modalities",
+        "supports_search_tool",
+    ] {
+        assert!(!entry[key].is_null(), "缺少目录字段 {key}");
+    }
+    assert!(
+        entry["supported_reasoning_levels"]
+            .as_array()
+            .context("推理档位不是数组")?
+            .iter()
+            .any(|level| level["effort"] == "ultra")
+    );
+    assert_eq!(entry["default_reasoning_level"], "high");
+
+    let repeated = source.changes(root, "codex", "model", "vendor/first")?;
+    assert!(
+        repeated
+            .iter()
+            .all(|(path, before, after)| path == &catalog_path || before == after)
+    );
+    assert!(!repeated.iter().any(|(path, _, _)| path == &catalog_path));
+
+    source.apply(root, "codex", "model", "vendor/second")?;
+    let catalog: serde_json::Value = serde_json::from_slice(&fs::read(&catalog_path)?)?;
+    assert_eq!(catalog["models"][0]["slug"], "vendor/second");
+    Ok(())
+}
+
+#[test]
+fn codex_keeps_user_model_catalog_and_undoes_generated_files() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let config_path = root.join(".codex/config.toml");
+    fs::create_dir_all(root.join(".codex"))?;
+    fs::write(&config_path, "model_catalog_json = '/custom/models.json'\n")?;
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "demo-key".into(),
+        "",
+    )?;
+    source.models.insert("vendor/model".into(), "vendor".into());
+    let changes = source.changes(root, "codex", "model", "vendor/model")?;
+    assert_eq!(changes.len(), 1, "不应生成 Pica 目录");
+    agents::save_all(&changes)?;
+    let config: toml_edit::DocumentMut = fs::read_to_string(&config_path)?.parse()?;
+    assert_eq!(
+        config["model_catalog_json"].as_str(),
+        Some("/custom/models.json")
+    );
+    assert!(!root.join(".codex/pica-model-catalog.json").exists());
+
+    let clean = tempfile::tempdir()?;
+    let root = clean.path();
+    let files = source.changes(root, "codex", "model", "vendor/model")?;
+    let undo = agents::ModelUndo::save(files)?;
+    let catalog = root.join(".codex/pica-model-catalog.json");
+    assert!(catalog.exists());
+    undo.restore()?;
+    assert!(!catalog.exists());
+    assert!(!root.join(".codex/config.toml").exists());
+    Ok(())
+}
+
+#[test]
+fn reasoning_options_follow_agent_support() -> Result<()> {
+    let codex = agents::get("codex")?;
+    for option in ["effort", "subagent_effort"] {
+        let updated = codex.set_option("", option, "ultra")?;
+        assert_eq!(
+            codex.option_value(&updated, option)?.as_deref(),
+            Some("ultra")
+        );
+    }
+    let copilot = agents::get("copilot")?;
+    assert!(copilot.options().iter().all(|field| field.id != "effort"));
+    assert!(copilot.set_option("", "effort", "high").is_err());
+    Ok(())
+}
+
+#[test]
+fn grok_model_entry_includes_context_window() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "demo-key".into(),
+        "",
+    )?;
+    source.models.insert("vendor/model".into(), "vendor".into());
+    source.apply(root, "grokbuild", "model", "vendor/model")?;
+    let config = fs::read_to_string(agents::get("grokbuild")?.path(root, 0)?)?;
+    let doc: toml_edit::DocumentMut = config.parse()?;
+    let default = doc["models"]["default"].as_str().context("缺少默认模型")?;
+    assert_eq!(
+        doc["model"][default]["context_window"].as_integer(),
+        Some(128000)
+    );
+    Ok(())
+}
+
+#[test]
+fn switching_sources_clears_stale_pica_models() -> Result<()> {
+    let pages = plugins::pages()?;
+    let source = |url: &str| -> Result<Source> {
+        let mut source = Source::new(pages[0], url, "pica-key".into(), "")?;
+        for model in ["old-model", "new-model"] {
+            source.models.insert(model.into(), "vendor".into());
+        }
+        Ok(source)
+    };
+    let first = source("https://first.example.org")?;
+    let second = source("https://second.example.org")?;
+    for agent in [
+        "zcode",
+        "mcode",
+        "tuanjie-cowork",
+        "workbuddy",
+        "droid",
+        "copilot-jetbrains",
+    ] {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        first
+            .apply(root, agent, "model", "old-model")
+            .with_context(|| agent.to_owned())?;
+        second
+            .apply(root, agent, "model", "new-model")
+            .with_context(|| agent.to_owned())?;
+        let content = fs::read_to_string(agents::get(agent)?.path(root, 0)?)?;
+        assert!(content.contains("new-model"), "{agent}: {content}");
+        assert!(!content.contains("old-model"), "{agent}: {content}");
+    }
+    Ok(())
+}
+
+#[test]
+fn same_source_models_accumulate_while_user_entries_survive() -> Result<()> {
+    let pages = plugins::pages()?;
+    let mut source = Source::new(pages[0], "https://same.example.org", "pica-key".into(), "")?;
+    for model in ["first", "second"] {
+        source.models.insert(model.into(), "vendor".into());
+    }
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    for agent in ["mcode", "workbuddy", "droid", "copilot-jetbrains", "zcode"] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        source.apply(root, agent, "model", "first")?;
+        source.apply(root, agent, "model", "second")?;
+        let content = fs::read_to_string(agents::get(agent)?.path(root, 0)?)?;
+        assert!(
+            content.contains("first") && content.contains("second"),
+            "{agent}: {content}"
+        );
+    }
+
+    let zcode = agents::get("zcode")?;
+    let path = zcode.path(root, 0)?;
+    fs::create_dir_all(path.parent().context("配置目录")?)?;
+    fs::write(
+        &path,
+        r#"{"schemaVersion":1,"config":{"providerConfigRules":{"providerRules":[{"providerId":"other","providerName":"Other","enabled":true,"config":{"personalModelIds":["keep-model"],"modelOrder":["keep-model"]}}]},"modelConfigRules":{"providerModelRules":[{"providerId":"other","modelId":"keep-model"}],"manualProviderModelRules":[]}}}"#,
+    )?;
+    source.apply(root, "zcode", "model", "second")?;
+    let doc: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    let rules = &doc["config"]["modelConfigRules"]["providerModelRules"];
+    assert!(
+        rules
+            .as_array()
+            .context("规则不是数组")?
+            .iter()
+            .any(|rule| rule["providerId"] == "other" && rule["modelId"] == "keep-model")
+    );
+    assert!(
+        doc["config"]["providerConfigRules"]["providerRules"][0]["config"]["personalModelIds"]
+            .as_array()
+            .context("模型列表不是数组")?
+            .iter()
+            .any(|model| model == "keep-model")
+    );
+    Ok(())
+}

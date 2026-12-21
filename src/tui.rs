@@ -6,7 +6,10 @@ use crossterm::event::{self, Event, KeyCode::*, KeyEvent, KeyEventKind, KeyModif
 use pica::{Assignment, SkillBatch, Store, agents, search, updates};
 use ratatui::{
     prelude::*,
-    widgets::{Block, Paragraph, Tabs, Wrap},
+    widgets::{
+        Block, Cell, Clear, List, ListItem, ListState, Paragraph, Row as TableRow, Scrollbar,
+        ScrollbarOrientation, ScrollbarState, Table, TableState, Tabs, Wrap,
+    },
 };
 use std::{
     path::Path,
@@ -15,6 +18,21 @@ use std::{
 };
 
 const PAGES: [&str; 6] = ["model", "agent", "provider", "skill", "mcp", "prompt"];
+
+const ACCENT: Color = Color::Cyan;
+const MUTED: Color = Color::DarkGray;
+
+fn accent_style() -> Style {
+    Style::new().fg(ACCENT)
+}
+
+fn muted_style() -> Style {
+    Style::new().fg(MUTED)
+}
+
+fn selected_style() -> Style {
+    Style::new().add_modifier(ratatui::style::Modifier::REVERSED | ratatui::style::Modifier::BOLD)
+}
 
 fn too_small(area: Rect) -> bool {
     area.width < 40 || area.height < 10
@@ -128,7 +146,7 @@ impl App<'_> {
                 ("x", tr("清除选择", "Clear selection")),
             ],
             "agent" => vec![
-                ("Enter", tr("设为目标", "Target")),
+                ("Enter", tr("设置", "Settings")),
                 ("i", tr("详情", "Info")),
                 ("e", tr("编辑", "Edit")),
                 ("t", tr("思考等级", "Thinking")),
@@ -220,7 +238,7 @@ impl App<'_> {
         let mut lines = vec![Line::from(self.tr("全局", "Global")).bold()];
         for (key, label) in global {
             lines.push(Line::from(vec![
-                format!("{key:<13}").cyan(),
+                Span::styled(format!("{key:<13}"), accent_style()),
                 Span::raw(label),
             ]));
         }
@@ -228,7 +246,7 @@ impl App<'_> {
         lines.push(Line::from(self.tr("本页", "This page")).bold());
         for (key, label) in self.page_keys() {
             lines.push(Line::from(vec![
-                format!("{key:<13}").cyan(),
+                Span::styled(format!("{key:<13}"), accent_style()),
                 Span::raw(label),
             ]));
         }
@@ -242,35 +260,41 @@ impl App<'_> {
         for (key, label) in keys {
             parts.extend([
                 Span::raw("  "),
-                Span::styled(key, Style::new().cyan().bold()),
+                Span::styled(
+                    key,
+                    accent_style().add_modifier(ratatui::style::Modifier::BOLD),
+                ),
                 Span::raw(format!(" {label}")),
             ]);
         }
         Line::from(parts)
     }
 
-    fn row_columns(&self, area: Rect) -> [Rect; 3] {
-        let width = area.width;
-        let (source, detail) = match PAGES[self.page] {
-            "agent" => ((width / 5).min(16), (width / 2).min(48)),
-            "provider" => (0, (width / 2).min(48)),
-            "model" => (
-                (width / 4).min(22),
-                if width < 60 { 0 } else { (width / 5).min(22) },
-            ),
-            "skill" => (
-                if width < 60 { 0 } else { (width / 6).min(22) },
-                (width / 2).min(66),
-            ),
-            "prompt" => ((width / 3).min(25), 0),
-            _ => ((width / 4).min(25), (width / 4).min(28)),
-        };
-        Layout::horizontal([
-            Constraint::Fill(1),
-            Constraint::Length(source),
-            Constraint::Length(detail),
-        ])
-        .areas(area)
+    fn table_widths(&self, width: u16) -> Vec<Constraint> {
+        match PAGES[self.page] {
+            "agent" => vec![
+                Constraint::Fill(1),
+                Constraint::Length((width / 5).min(16)),
+                Constraint::Length((width / 2).min(48)),
+            ],
+            "provider" => vec![Constraint::Fill(1), Constraint::Length((width / 2).min(48))],
+            "model" => vec![
+                Constraint::Fill(1),
+                Constraint::Length((width / 4).min(22)),
+                Constraint::Length(if width < 60 { 0 } else { (width / 5).min(22) }),
+            ],
+            "skill" => vec![
+                Constraint::Fill(1),
+                Constraint::Length(if width < 60 { 0 } else { (width / 6).min(22) }),
+                Constraint::Length((width / 2).min(66)),
+            ],
+            "prompt" => vec![Constraint::Fill(1), Constraint::Length((width / 3).min(25))],
+            _ => vec![
+                Constraint::Fill(1),
+                Constraint::Length((width / 4).min(25)),
+                Constraint::Length((width / 4).min(28)),
+            ],
+        }
     }
 
     fn is_current_model(&self, provider: &str, model: &str) -> bool {
@@ -286,7 +310,10 @@ impl App<'_> {
         let area = frame.area();
         if too_small(area) {
             frame.render_widget(
-                Paragraph::new(self.tr("请放大终端 · q 退出", "Resize terminal · q Quit")),
+                Paragraph::new(self.tr(
+                    "终端至少需要 40×10 · 请放大 · q 退出",
+                    "Terminal needs 40×10 · Resize · q Quit",
+                )),
                 area,
             );
             return;
@@ -310,7 +337,10 @@ impl App<'_> {
                 self.thinking_label(level.as_deref())
             ));
         }
-        let mut header = vec!["  Pica  ".black().on_cyan().bold(), agent_header.bold()];
+        let mut header = vec![
+            Span::styled("  Pica  ", selected_style()),
+            agent_header.bold(),
+        ];
         if self.picker.is_some() {
             let page = match PAGES[self.return_page] {
                 "model" => self.tr("模型", "Models"),
@@ -399,7 +429,9 @@ impl App<'_> {
             Tabs::new(names)
                 .select(self.page)
                 .divider(" ")
-                .highlight_style(Style::new().cyan().bold().underlined()),
+                .highlight_style(accent_style().add_modifier(
+                    ratatui::style::Modifier::BOLD | ratatui::style::Modifier::UNDERLINED,
+                )),
             tabs,
         );
         let query = if self.query.is_empty() && !self.typing {
@@ -423,7 +455,7 @@ impl App<'_> {
             Constraint::Length((Line::from(counter.as_str()).width() + 1) as u16),
         ])
         .areas(filter);
-        frame.render_widget(Paragraph::new(" / ").cyan(), prefix);
+        frame.render_widget(Paragraph::new(" / ").style(accent_style()), prefix);
         frame.render_widget(Paragraph::new(counter).right_aligned(), count);
         let entry = Line::from(format!("{query}{}", if self.typing { "▏" } else { "" }));
         let entry = if entry.width() > search.width as usize {
@@ -433,21 +465,19 @@ impl App<'_> {
         };
         frame.render_widget(entry.bold(), search);
         let panel = Block::bordered().border_style(if self.typing {
-            Style::new().cyan()
+            accent_style()
         } else {
-            Style::new().dark_gray()
+            muted_style()
         });
         let inner = panel.inner(list);
-        frame.render_widget(panel, list);
-        let [headings, inside] =
-            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(inner);
-        let labels = match PAGES[self.page] {
-            "model" => [
+        let kind = PAGES[self.page];
+        let labels: Vec<&str> = match kind {
+            "model" => vec![
                 self.tr("模型", "Model"),
                 self.tr("提供商", "Provider"),
                 self.tr("厂商", "Vendor"),
             ],
-            "agent" => [
+            "agent" => vec![
                 self.tr("Agent", "Agent"),
                 self.tr("思考等级", "Thinking level"),
                 if self.detected_only {
@@ -456,109 +486,90 @@ impl App<'_> {
                     self.tr("状态", "Status")
                 },
             ],
-            "provider" => [
+            "provider" => vec![
                 self.tr("提供商", "Provider"),
-                "",
                 self.tr("协议 / 模型数", "Protocol / Models"),
             ],
-            "skill" => [
+            "skill" => vec![
                 self.tr("技能", "Skill"),
                 self.tr("提供商", "Provider"),
                 self.tr("状态与说明", "Status and description"),
             ],
-            "mcp" => [
+            "mcp" => vec![
                 "MCP",
                 self.tr("提供商", "Provider"),
                 self.tr("状态", "Status"),
             ],
-            _ => [
-                self.tr("提示词", "Prompt"),
-                self.tr("提供商", "Provider"),
-                "",
-            ],
+            _ => vec![self.tr("提示词", "Prompt"), self.tr("提供商", "Provider")],
         };
-        for (index, (column, label)) in self
-            .row_columns(headings)
-            .into_iter()
-            .zip(labels)
-            .enumerate()
-        {
-            frame.render_widget(
-                Paragraph::new(if index == 0 {
-                    format!("      {label}")
-                } else {
-                    label.to_owned()
-                })
-                .bold(),
-                column,
-            );
-        }
-        let height = inside.height as usize;
+        let header = TableRow::new(labels.into_iter().enumerate().map(|(index, label)| {
+            Cell::from(if index == 0 {
+                format!("      {label}")
+            } else {
+                label.to_owned()
+            })
+        }))
+        .style(accent_style().add_modifier(ratatui::style::Modifier::BOLD));
+        let height = inner.height.saturating_sub(1) as usize;
         let start = self
             .index
             .saturating_sub(height / 2)
             .min(self.rows.len().saturating_sub(height));
-        let kind = PAGES[self.page];
-        for (pos, (name, id, detail)) in self.rows.iter().skip(start).take(height).enumerate() {
-            let active = start + pos == self.index;
-            let key = (name.clone(), id.clone());
-            let (change, skill_mark) = if kind == "skill" {
-                self.skill_mark(&key)
-            } else {
-                (" ", "")
-            };
-            let mark = match kind {
-                "model" if self.store.favorites.contains(&key) => " ★ ",
-                "skill" => skill_mark,
-                "agent" if self.selection.multi() && self.selection.batch.targets.contains(id) => {
-                    "[x]"
-                }
-                "agent" if self.selection.multi() => "[ ]",
-                _ => "   ",
-            };
-            let row = Rect::new(inside.x, inside.y + pos as u16, inside.width, 1);
-            let style = if active {
-                Style::new().add_modifier(ratatui::style::Modifier::REVERSED)
-            } else {
-                Style::default()
-            };
-            let [item, provider, extra] = self.row_columns(row);
-            let meta = if active && kind == "mcp" {
-                match self
-                    .store
-                    .source(name)
-                    .context(self.tr("提供商不存在", "Provider unavailable"))
-                    .and_then(|source| source.assignment(self.root, self.agent, kind, id))
-                {
-                    Ok(Assignment::Available) => self.tr("未分配", "Available"),
-                    Ok(Assignment::Assigned) => self.tr("已分配", "Assigned"),
-                    Ok(Assignment::Local) => self.tr("本地副本", "Local copy"),
-                    Ok(Assignment::UpdateAvailable) => self.tr("可更新", "Update available"),
-                    Err(_) => self.tr("不可用", "Unavailable"),
-                }
-            } else {
-                detail
-            };
-            let pointer = match kind {
-                "skill" if change != " " => change,
-                "model" if self.marked_models.contains(&key) => "+",
-                "agent" if !self.selection.multi() && id == self.agent => "●",
-                _ if active => "›",
-                _ => " ",
-            };
-            let current = if kind == "model" && self.is_current_model(name, id) {
-                "●"
-            } else {
-                " "
-            };
-            frame.render_widget(
-                Paragraph::new(format!("{pointer}{mark}{current} {id}")).style(style),
-                item,
-            );
-            frame.render_widget(
-                Paragraph::new(if kind == "provider" {
-                    String::new()
-                } else if kind == "agent" {
+        let rows: Vec<TableRow> = self
+            .rows
+            .iter()
+            .skip(start)
+            .take(height)
+            .enumerate()
+            .map(|(pos, (name, id, detail))| {
+                let active = start + pos == self.index;
+                let key = (name.clone(), id.clone());
+                let (change, skill_mark) = if kind == "skill" {
+                    self.skill_mark(&key)
+                } else {
+                    (" ", "")
+                };
+                let mark = match kind {
+                    "model" if self.store.favorites.contains(&key) => " ★ ",
+                    "skill" => skill_mark,
+                    "agent"
+                        if self.selection.multi() && self.selection.batch.targets.contains(id) =>
+                    {
+                        "[x]"
+                    }
+                    "agent" if self.selection.multi() => "[ ]",
+                    _ => "   ",
+                };
+                let meta = if active && kind == "mcp" {
+                    match self
+                        .store
+                        .source(name)
+                        .context(self.tr("提供商不存在", "Provider unavailable"))
+                        .and_then(|source| source.assignment(self.root, self.agent, kind, id))
+                    {
+                        Ok(Assignment::Available) => self.tr("未分配", "Available"),
+                        Ok(Assignment::Assigned) => self.tr("已分配", "Assigned"),
+                        Ok(Assignment::Local) => self.tr("本地副本", "Local copy"),
+                        Ok(Assignment::UpdateAvailable) => self.tr("可更新", "Update available"),
+                        Err(_) => self.tr("不可用", "Unavailable"),
+                    }
+                } else {
+                    detail
+                };
+                let pointer = match kind {
+                    "skill" if change != " " => change,
+                    "model" if self.marked_models.contains(&key) => "+",
+                    "agent" if !self.selection.multi() && id == self.agent => "●",
+                    _ if active => "›",
+                    _ => " ",
+                };
+                let current = if kind == "model" && self.is_current_model(name, id) {
+                    "●"
+                } else {
+                    " "
+                };
+                let item = format!("{pointer}{mark}{current} {id}");
+                let middle = if kind == "agent" {
                     self.inventory
                         .thinking
                         .get(id.as_str())
@@ -567,33 +578,85 @@ impl App<'_> {
                     self.tr("本地", "Local").to_owned()
                 } else {
                     name.clone()
-                })
-                .style(style),
-                provider,
-            );
-            frame.render_widget(Paragraph::new(meta).style(style), extra);
-        }
+                };
+                let cells = match kind {
+                    "provider" => vec![Cell::from(item), Cell::from(meta)],
+                    "prompt" => vec![Cell::from(item), Cell::from(middle)],
+                    _ => vec![Cell::from(item), Cell::from(middle), Cell::from(meta)],
+                };
+                TableRow::new(cells)
+            })
+            .collect();
+        let selected =
+            (height > 0 && !self.rows.is_empty()).then(|| self.index.saturating_sub(start));
+        let table = Table::new(rows, self.table_widths(inner.width))
+            .header(header)
+            .column_spacing(2)
+            .row_highlight_style(selected_style())
+            .block(panel);
+        let mut state = TableState::default().with_selected(selected);
+        frame.render_stateful_widget(table, list, &mut state);
         if self.rows.is_empty() {
-            frame.render_widget(
-                Paragraph::new(if !self.query.is_empty() {
-                    self.tr(
-                        " 没有匹配项 · Esc 清空搜索",
-                        " No results · Esc Clear search",
-                    )
-                } else if kind == "skill" {
-                    self.tr(
-                        " 暂无技能 · a 切换Agent · r 重载",
-                        " No skills · a Agent · r Reload",
-                    )
-                } else if self.store.sources.is_empty() {
-                    self.tr(" n 添加提供商", " n Add provider")
-                } else {
-                    self.tr(" 没有匹配项", " No results")
-                }),
-                inside,
+            let body = Rect::new(
+                inner.x,
+                inner.y.saturating_add(1),
+                inner.width,
+                inner.height.saturating_sub(1),
+            );
+            let [_, middle, _] = Layout::vertical([
+                Constraint::Fill(1),
+                Constraint::Length(1),
+                Constraint::Fill(1),
+            ])
+            .areas(body);
+            let message = if !self.query.is_empty() {
+                self.tr("没有匹配项 · Esc 清空搜索", "No results · Esc Clear search")
+            } else if kind == "skill" {
+                self.tr(
+                    "暂无技能 · a 切换Agent · r 重载",
+                    "No skills · a Agent · r Reload",
+                )
+            } else if self.store.sources.is_empty() {
+                self.tr("n 添加提供商", "n Add provider")
+            } else {
+                self.tr("没有匹配项", "No results")
+            };
+            frame.render_widget(Paragraph::new(message).alignment(Alignment::Center), middle);
+        } else if self.rows.len() > height && height > 0 {
+            let mut scrollbar = ScrollbarState::new(self.rows.len().saturating_sub(height))
+                .position(start)
+                .viewport_content_length(height);
+            frame.render_stateful_widget(
+                Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                    .begin_symbol(None)
+                    .end_symbol(None)
+                    .track_symbol(None)
+                    .style(muted_style()),
+                Rect::new(
+                    list.x + list.width.saturating_sub(1),
+                    list.y.saturating_add(1),
+                    1,
+                    list.height.saturating_sub(2),
+                ),
+                &mut scrollbar,
             );
         }
-        let page_keys = self.page_keys();
+        let page_keys = if self.model_choice.is_some() {
+            vec![
+                ("↑↓", self.tr("选择", "Move")),
+                ("Enter", self.tr("应用", "Apply")),
+                ("Esc", self.tr("返回", "Back")),
+            ]
+        } else if self.agent_settings.is_some() {
+            vec![
+                ("↑↓", self.tr("选择", "Move")),
+                ("Enter", self.tr("打开", "Open")),
+                ("e", self.tr("编辑", "Edit")),
+                ("Esc", self.tr("返回", "Back")),
+            ]
+        } else {
+            self.page_keys()
+        };
         let (main, more) = page_keys.split_at(page_keys.len().min(if compact { 2 } else { 4 }));
         if self.typing {
             frame.render_widget(
@@ -700,13 +763,21 @@ impl App<'_> {
             let max_scroll = lines.saturating_sub(height - 2);
             self.max_scroll = max_scroll;
             self.scroll = self.scroll.min(max_scroll);
-            let mut block = Block::bordered().title_bottom(bottom).cyan();
+            let mut block = Block::bordered()
+                .border_style(accent_style())
+                .title_bottom(bottom);
             if max_scroll > 0 {
                 block = block
                     .title(self.tr(" ↑↓ 滚动 · PgUp/PgDn 翻页 ", " ↑↓ Scroll · PgUp/PgDn Page "));
             }
             frame.render_widget(ratatui::widgets::Clear, popup);
             frame.render_widget(body.block(block).scroll((self.scroll, 0)), popup);
+        }
+        if let Some(settings) = &self.agent_settings {
+            self.draw_agent_settings(settings, frame, area);
+        }
+        if let Some(choice) = &self.model_choice {
+            self.draw_model_choice(choice, frame, area);
         }
         if let Some(choice) = &self.effort {
             self.draw_effort(choice, frame, area);
@@ -723,7 +794,7 @@ impl App<'_> {
         let height = (choice.options.len() as u16 + 2).min(area.height);
         let popup = Rect::new(
             area.x + (area.width - width) / 2,
-            area.y + (area.height - height) / 2,
+            area.y + area.height.saturating_sub(height) * 2 / 5,
             width,
             height,
         );
@@ -732,34 +803,178 @@ impl App<'_> {
             self.tr("思考等级", "Thinking level"),
             agents::get(choice.agent).map_or("", |agent| agent.title)
         );
-        let block = Block::bordered().cyan().title(title).title_bottom(self.tr(
-            " ↑↓ 选择 · Enter 保存 · Esc 取消 ",
-            " ↑↓ Select · Enter Save · Esc Cancel ",
-        ));
+        let block = Block::bordered()
+            .border_style(accent_style())
+            .title(title)
+            .title_bottom(self.tr(
+                " ↑↓ 选择 · Enter 保存 · Esc 取消 ",
+                " ↑↓ Select · Enter Save · Esc Cancel ",
+            ));
         let inner = block.inner(popup);
-        frame.render_widget(ratatui::widgets::Clear, popup);
-        frame.render_widget(block, popup);
         let rows = inner.height as usize;
         let start = choice
             .cursor
             .saturating_sub(rows / 2)
             .min(choice.options.len().saturating_sub(rows));
-        for (pos, (_, label)) in choice.options.iter().enumerate().skip(start).take(rows) {
-            let line = Line::from(format!(
-                " {} {}",
-                if pos == choice.current { "●" } else { " " },
-                label
-            ));
-            let line = if pos == choice.cursor {
-                line.black().on_cyan().bold()
-            } else {
-                line
-            };
-            frame.render_widget(
-                Paragraph::new(line),
-                Rect::new(inner.x, inner.y + (pos - start) as u16, inner.width, 1),
+        let items: Vec<ListItem> = choice
+            .options
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(rows)
+            .map(|(pos, (_, label))| {
+                ListItem::new(format!(
+                    "{} {}",
+                    if pos == choice.current { "●" } else { " " },
+                    label
+                ))
+            })
+            .collect();
+        let list = List::new(items)
+            .block(block)
+            .highlight_style(selected_style())
+            .highlight_symbol("› ");
+        let mut state =
+            ListState::default().with_selected(Some(choice.cursor.saturating_sub(start)));
+        frame.render_widget(Clear, popup);
+        frame.render_stateful_widget(list, popup, &mut state);
+    }
+
+    fn draw_agent_settings(&self, settings: &AgentSettings, frame: &mut Frame, area: Rect) {
+        let agent = agents::get(settings.agent).ok();
+        let title = format!(
+            " {} · {} ",
+            self.tr("Agent 设置", "Agent settings"),
+            agent.map_or("", |agent| agent.title)
+        );
+        let current = agent
+            .and_then(|agent| agent.configured_model(self.root, &self.store))
+            .map_or_else(
+                || self.tr("未配置", "Not configured").to_owned(),
+                |(_, model)| model,
             );
+        let thinking = self.inventory.thinking.get(settings.agent).map_or_else(
+            || self.tr("不支持", "Unsupported").to_owned(),
+            |level| self.thinking_label(level.as_deref()),
+        );
+        let options = [
+            (self.tr("切换模型", "Switch model"), current),
+            (self.tr("思考等级", "Thinking level"), thinking),
+        ];
+        let width = area.width.saturating_sub(8).clamp(36, 64);
+        let height = 6.min(area.height);
+        let popup = Rect::new(
+            area.x + (area.width - width) / 2,
+            area.y + area.height.saturating_sub(height) * 2 / 5,
+            width,
+            height,
+        );
+        let block = Block::bordered()
+            .border_style(accent_style())
+            .title(title)
+            .title_bottom(self.tr(
+                " ↑↓ 选择 · Enter 打开 · e 编辑 · Esc 返回 ",
+                " ↑↓ Select · Enter Open · e Edit · Esc Back ",
+            ));
+        let items: Vec<ListItem> = options
+            .iter()
+            .map(|(label, detail)| {
+                ListItem::new(Line::from(vec![
+                    Span::raw(format!("{label}  ")),
+                    Span::styled(detail.clone(), muted_style()),
+                ]))
+            })
+            .collect();
+        let list = List::new(items)
+            .block(block)
+            .highlight_style(selected_style())
+            .highlight_symbol("› ");
+        let mut state = ListState::default().with_selected(Some(settings.cursor));
+        frame.render_widget(Clear, popup);
+        frame.render_stateful_widget(list, popup, &mut state);
+    }
+
+    fn draw_model_choice(&self, choice: &ModelChoice, frame: &mut Frame, area: Rect) {
+        let agent = agents::get(choice.agent).ok();
+        let title = format!(
+            " {} · {} ",
+            self.tr("切换模型", "Switch model"),
+            agent.map_or("", |agent| agent.title)
+        );
+        let max_rows = area.height.saturating_sub(8).clamp(3, 12);
+        let width = area.width.saturating_sub(6).clamp(40, 76);
+        let height = (max_rows + 3).min(area.height);
+        let popup = Rect::new(
+            area.x + (area.width - width) / 2,
+            area.y + area.height.saturating_sub(height) * 2 / 5,
+            width,
+            height,
+        );
+        let block = Block::bordered()
+            .border_style(accent_style())
+            .title(title)
+            .title_bottom(self.tr(
+                " 输入筛选 · ↑↓ 选择 · Enter 应用 · Esc 返回 ",
+                " Type to filter · ↑↓ Select · Enter Apply · Esc Back ",
+            ));
+        let inner = block.inner(popup);
+        frame.render_widget(Clear, popup);
+        frame.render_widget(block, popup);
+        let search = Line::from(vec![
+            Span::styled(format!(" / {}▏", choice.query), accent_style()),
+            Span::raw(format!("  {}/{}", choice.rows.len(), choice.total)),
+        ]);
+        frame.render_widget(
+            Paragraph::new(search),
+            Rect::new(inner.x, inner.y, inner.width, 1),
+        );
+        let list_area = Rect::new(
+            inner.x,
+            inner.y.saturating_add(1),
+            inner.width,
+            inner.height.saturating_sub(1),
+        );
+        if choice.rows.is_empty() {
+            frame.render_widget(
+                Paragraph::new(format!(
+                    " {}",
+                    self.tr(
+                        "没有匹配的模型 · 退格修改搜索",
+                        "No matching model · Backspace edits search"
+                    )
+                )),
+                list_area,
+            );
+            return;
         }
+        let rows = list_area.height as usize;
+        let start = choice
+            .index
+            .saturating_sub(rows / 2)
+            .min(choice.rows.len().saturating_sub(rows));
+        let current = agent.and_then(|agent| agent.configured_model(self.root, &self.store));
+        let items: Vec<ListItem> = choice
+            .rows
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(rows)
+            .map(|(_, row)| {
+                let active = current.as_ref().is_some_and(|(source, model)| {
+                    model == &row.1 && source.as_ref().is_none_or(|source| source == &row.0)
+                });
+                ListItem::new(Line::from(vec![
+                    Span::raw(format!("{}  {}", if active { "●" } else { " " }, row.1)),
+                    Span::styled(format!("  {}", row.0), muted_style()),
+                ]))
+            })
+            .collect();
+        let list = List::new(items)
+            .highlight_style(selected_style())
+            .highlight_symbol("› ");
+        let mut state =
+            ListState::default().with_selected(Some(choice.index.saturating_sub(start)));
+        frame.render_stateful_widget(list, list_area, &mut state);
     }
 
     fn request_exit(&mut self) -> bool {
@@ -923,6 +1138,7 @@ impl App<'_> {
                 && !self.help
                 && self.form.is_none()
                 && self.effort.is_none()
+                && self.model_choice.is_none()
                 && self.page == 1
                 && key.code == Char('e')
                 && !command_modifiers(key)
@@ -1173,9 +1389,22 @@ impl WriteGuard {
 
 struct EffortChoice {
     agent: &'static str,
-    options: Vec<(&'static str, String)>,
+    options: Vec<(String, String)>,
     cursor: usize,
     current: usize,
+}
+
+struct AgentSettings {
+    agent: &'static str,
+    cursor: usize,
+}
+
+struct ModelChoice {
+    agent: &'static str,
+    query: String,
+    rows: Vec<Row>,
+    total: usize,
+    index: usize,
 }
 
 struct App<'home> {
@@ -1203,6 +1432,8 @@ struct App<'home> {
     help: bool,
     form: Option<provider::Form>,
     effort: Option<EffortChoice>,
+    agent_settings: Option<AgentSettings>,
+    model_choice: Option<ModelChoice>,
     inventory: inventory::Inventory,
     return_page: usize,
     worker: Option<Worker>,
@@ -1239,6 +1470,8 @@ impl<'home> App<'home> {
             help: false,
             form: None,
             effort: None,
+            agent_settings: None,
+            model_choice: None,
             inventory: Default::default(),
             return_page: 0,
             worker: None,
@@ -1266,6 +1499,7 @@ impl<'home> App<'home> {
             "high" => self.tr("高", "High"),
             "xhigh" => self.tr("极高", "Extra high"),
             "max" => self.tr("最高", "Max"),
+            "ultra" => self.tr("极限", "Ultra"),
             "auto" => self.tr("自动", "Auto"),
             other => return other.to_owned(),
         }
@@ -1273,7 +1507,10 @@ impl<'home> App<'home> {
     }
     fn open_effort(&mut self) -> Result<()> {
         let (_, id, _) = self.selected()?;
-        let agent = agents::get(&id)?;
+        self.open_effort_for(&id)
+    }
+    fn open_effort_for(&mut self, agent_id: &str) -> Result<()> {
+        let agent = agents::get(agent_id)?;
         let Some(field) = agent.options().iter().find(|field| field.id == "effort") else {
             self.message = self
                 .tr(
@@ -1299,13 +1536,19 @@ impl<'home> App<'home> {
             .cloned()
             .flatten()
             .unwrap_or_default();
-        let mut options = vec![("", self.tr("使用 Agent 默认值", "Agent default").to_owned())];
+        let mut options = vec![(
+            String::new(),
+            self.tr("使用 Agent 默认值", "Agent default").to_owned(),
+        )];
         for &choice in field.choices {
-            options.push((choice, self.thinking_label(Some(choice))));
+            options.push((choice.to_owned(), self.thinking_label(Some(choice))));
+        }
+        if !current.is_empty() && !options.iter().any(|(value, _)| value == &current) {
+            options.push((current.clone(), self.thinking_label(Some(&current))));
         }
         let cursor = options
             .iter()
-            .position(|(value, _)| *value == current)
+            .position(|(value, _)| value == &current)
             .unwrap_or(0);
         self.effort = Some(EffortChoice {
             agent: agent.id,
@@ -1345,14 +1588,28 @@ impl<'home> App<'home> {
                     .options
                     .get(choice.cursor)
                     .context("思考等级选项无效")?;
-                let (value, label) = (*value, label.clone());
+                let (value, label) = (value.clone(), label.clone());
                 let agent = agents::get(choice.agent)?;
-                let path = agent.path(self.root, agent.option_file())?;
-                let original = pica::read(&path)?;
-                let content = std::str::from_utf8(&original)?;
-                let updated = agent.set_option(content, "effort", value)?;
-                if updated.as_bytes() != original.as_slice() {
-                    agents::save_all(&[(path, original, updated.into_bytes())])?;
+                let custom_current = !value.is_empty()
+                    && agent
+                        .options()
+                        .iter()
+                        .find(|field| field.id == "effort")
+                        .is_some_and(|field| !field.choices.contains(&value.as_str()))
+                    && self
+                        .inventory
+                        .thinking
+                        .get(agent.id)
+                        .and_then(|current| current.as_deref())
+                        == Some(value.as_str());
+                if !custom_current {
+                    let path = agent.path(self.root, agent.option_file())?;
+                    let original = pica::read(&path)?;
+                    let content = std::str::from_utf8(&original)?;
+                    let updated = agent.set_option(content, "effort", &value)?;
+                    if updated.as_bytes() != original.as_slice() {
+                        agents::save_all(&[(path, original, updated.into_bytes())])?;
+                    }
                 }
                 self.reload()?;
                 self.note(format!(
@@ -1365,11 +1622,157 @@ impl<'home> App<'home> {
         }
         Ok(())
     }
+    fn open_agent_settings(&mut self) -> Result<()> {
+        let (_, id, _) = self.selected()?;
+        let agent = agents::get(&id)?;
+        self.agent = agent.id;
+        self.scan()?;
+        self.agent_settings = Some(AgentSettings {
+            agent: agent.id,
+            cursor: 0,
+        });
+        Ok(())
+    }
+    fn agent_settings_key(&mut self, key: event::KeyCode) -> Result<()> {
+        let Some(settings) = &mut self.agent_settings else {
+            return Ok(());
+        };
+        match key {
+            Up | Char('k') => settings.cursor = settings.cursor.saturating_sub(1),
+            Down | Char('j') => settings.cursor = (settings.cursor + 1).min(1),
+            Home => settings.cursor = 0,
+            End => settings.cursor = 1,
+            Esc | Char('q') | Left => self.agent_settings = None,
+            Enter => {
+                let agent = settings.agent;
+                let cursor = settings.cursor;
+                self.agent_settings = None;
+                match cursor {
+                    0 => self.open_model_choice(agent)?,
+                    _ => self.open_effort_for(agent)?,
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn model_rows(&self, agent_id: &str, query: &str) -> Result<Vec<Row>> {
+        let agent = agents::get(agent_id)?;
+        let manual = agent.model_action() == agents::ModelAction::Manual;
+        let mut rows = Vec::new();
+        for index in search::find(&self.models, query, "", "") {
+            let model = &self.models[index];
+            let compatible = manual
+                || self
+                    .store
+                    .source(&model.source)
+                    .is_some_and(|source| agent.accepts(&source.kind));
+            if compatible {
+                rows.push((model.source.clone(), model.id.clone(), model.vendor.clone()));
+            }
+        }
+        Ok(rows)
+    }
+    fn open_model_choice(&mut self, agent: &'static str) -> Result<()> {
+        let mut rows = self.model_rows(agent, "")?;
+        let total = rows.len();
+        if let Some((Some(source), model)) =
+            agents::get(agent)?.configured_model(self.root, &self.store)
+            && let Some(index) = rows
+                .iter()
+                .position(|row| row.0 == source && row.1 == model)
+        {
+            let current = rows.remove(index);
+            rows.insert(0, current);
+        }
+        self.model_choice = Some(ModelChoice {
+            agent,
+            query: String::new(),
+            index: 0,
+            total,
+            rows,
+        });
+        Ok(())
+    }
+    fn refilter_model_choice(&mut self) -> Result<()> {
+        let Some(choice) = &self.model_choice else {
+            return Ok(());
+        };
+        let (agent, query) = (choice.agent, choice.query.clone());
+        let rows = self.model_rows(agent, &query)?;
+        if let Some(choice) = &mut self.model_choice {
+            choice.rows = rows;
+            choice.index = 0;
+        }
+        Ok(())
+    }
+    fn model_choice_key(&mut self, key: event::KeyCode) -> Result<()> {
+        let Some(choice) = &mut self.model_choice else {
+            return Ok(());
+        };
+        match key {
+            Up | Char('k') => choice.index = choice.index.saturating_sub(1),
+            Down | Char('j') => {
+                choice.index = (choice.index + 1).min(choice.rows.len().saturating_sub(1));
+            }
+            Home => choice.index = 0,
+            End => choice.index = choice.rows.len().saturating_sub(1),
+            Backspace => {
+                choice.query.pop();
+                self.refilter_model_choice()?;
+            }
+            Char(ch) => {
+                choice.query.push(ch);
+                self.refilter_model_choice()?;
+            }
+            Esc => self.model_choice = None,
+            Enter => {
+                let Some(choice) = self.model_choice.take() else {
+                    return Ok(());
+                };
+                let Some((source, id, _)) = choice.rows.get(choice.index) else {
+                    anyhow::bail!(self.tr("没有可切换的模型", "No switchable model"));
+                };
+                let (source, id) = (source.clone(), id.clone());
+                self.agent_settings = None;
+                self.request_model(choice.agent, &source, &id)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn request_model(&mut self, agent_id: &str, source: &str, id: &str) -> Result<()> {
+        let agent = agents::get(agent_id)?;
+        let provider = self
+            .store
+            .source(source)
+            .context(self.tr("提供商不存在", "Provider unavailable"))?;
+        let files = provider.changes(self.root, agent.id, "model", id)?;
+        let detail = preview_changes(&files);
+        let mut notice = format!(
+            "{} · {source}/{id} → {}",
+            self.tr("配置模型", "Configure model"),
+            agent.id
+        );
+        if let Some(level) = self.inventory.thinking.get(agent.id) {
+            notice.push_str(&format!(
+                "\n{}: {} · {}",
+                self.tr("思考等级", "Thinking level"),
+                self.thinking_label(level.as_deref()),
+                self.tr("可在 Agent 设置中修改", "Change in Agent settings")
+            ));
+        }
+        self.message = format!("{notice}\n{detail}");
+        self.pending = Some(Pending::Files(files));
+        Ok(())
+    }
     fn idle(&self) -> bool {
         !self.typing
             && !self.help
             && self.form.is_none()
             && self.effort.is_none()
+            && self.agent_settings.is_none()
+            && self.model_choice.is_none()
             && self.message.is_empty()
             && self.pending.is_none()
             && self.worker.is_none()
@@ -1538,6 +1941,9 @@ impl<'home> App<'home> {
         if kind == "agent" {
             return self.select_target(&id);
         }
+        if kind == "model" {
+            return self.request_model(self.agent, &source, &id);
+        }
         if kind == "skill" && source.is_empty() {
             ensure!(!remove, self.tr("保留本地副本", "Local copy protected"));
             let owners = self
@@ -1626,7 +2032,6 @@ impl<'home> App<'home> {
             }
         };
         let label = match kind {
-            "model" => self.tr("配置模型", "Configure model"),
             "skill" => self.tr("安装技能", "Install skill"),
             "update-skill" => self.tr("更新技能", "Update skill"),
             "remove-skill" => self.tr("移除技能", "Remove skill"),
@@ -1635,17 +2040,7 @@ impl<'home> App<'home> {
             "prompt" => self.tr("追加提示词", "Append prompt"),
             _ => unreachable!(),
         };
-        let mut notice = format!("{label} · {source}/{id} → {}", self.agent);
-        if kind == "model"
-            && let Some(level) = self.inventory.thinking.get(self.agent)
-        {
-            notice.push_str(&format!(
-                "\n{}: {} · {}",
-                self.tr("思考等级", "Thinking level"),
-                self.thinking_label(level.as_deref()),
-                self.tr("Agent 页按 t 修改", "Change with t on the Agents page")
-            ));
-        }
+        let notice = format!("{label} · {source}/{id} → {}", self.agent);
         self.message = format!("{notice}\n{detail}");
         self.pending = Some(action);
         Ok(())
@@ -1714,7 +2109,7 @@ impl<'home> App<'home> {
         let text_input = self.pending.is_none()
             && !self.help
             && self.message.is_empty()
-            && (self.typing || self.form.is_some());
+            && (self.typing || self.form.is_some() || self.model_choice.is_some());
         if command_modifiers(key) {
             let alt_gr = key
                 .modifiers
@@ -1725,6 +2120,16 @@ impl<'home> App<'home> {
             if text_input && key.modifiers.contains(KeyModifiers::CONTROL) && !alt_gr {
                 if let Some(form) = &mut self.form {
                     form.control(key.code);
+                } else if self.model_choice.is_some() {
+                    let Some(choice) = &mut self.model_choice else {
+                        return Ok(true);
+                    };
+                    match key.code {
+                        Char('u') => choice.query.clear(),
+                        Char('w') => delete_word(&mut choice.query),
+                        _ => return Ok(true),
+                    }
+                    self.refilter_model_choice()?;
                 } else {
                     match key.code {
                         Char('u') => self.query.clear(),
@@ -1806,6 +2211,14 @@ impl<'home> App<'home> {
                     self.confirm(action)?;
                 }
             }
+            return Ok(true);
+        }
+        if self.model_choice.is_some() {
+            self.model_choice_key(key)?;
+            return Ok(true);
+        }
+        if self.agent_settings.is_some() {
+            self.agent_settings_key(key)?;
             return Ok(true);
         }
         if self.form.is_some() {
@@ -1997,6 +2410,7 @@ impl<'home> App<'home> {
                 ));
             }
             Char('d') if matches!(kind, "provider" | "mcp") => self.plan(true)?,
+            Enter if kind == "agent" && self.picker.is_none() => self.open_agent_settings()?,
             Enter => self.plan(false)?,
             Char('F') if kind == "agent" => {
                 self.detected_only = !self.detected_only;
@@ -2228,6 +2642,199 @@ fn terminal_thinking_level_picker_updates_agent_option() -> Result<()> {
             .and_then(|value| value.as_deref()),
         None
     );
+    Ok(())
+}
+
+#[test]
+fn thinking_picker_keeps_current_and_custom_values() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let codex = root.join(".codex/config.toml");
+    std::fs::create_dir_all(codex.parent().expect("config directory"))?;
+    std::fs::write(
+        &codex,
+        "model = \"demo\"\nmodel_reasoning_effort = \"max\"\n",
+    )?;
+    let claude_dir = root.join(".claude");
+    std::fs::create_dir_all(&claude_dir)?;
+    let claude = claude_dir.join("settings.json");
+    std::fs::write(
+        &claude,
+        "{\"env\":{\"CLAUDE_CODE_EFFORT_LEVEL\":\"ultra\"}}",
+    )?;
+
+    let mut app = App::new(root, true)?;
+    app.open_effort_for("codex")?;
+    let choice = app.effort.as_ref().expect("codex thinking picker");
+    assert_eq!(choice.options[choice.cursor].0, "max");
+    assert_eq!(choice.current, choice.cursor);
+    app.key(Esc, 10)?;
+
+    app.open_effort_for("claude")?;
+    let choice = app.effort.as_ref().expect("claude thinking picker");
+    assert_eq!(choice.options[choice.cursor].0, "ultra");
+    assert_eq!(choice.current, choice.cursor);
+    app.key(Enter, 10)?;
+    assert!(app.effort.is_none());
+    assert!(std::fs::read_to_string(&claude)?.contains("ultra"));
+    Ok(())
+}
+
+#[test]
+fn agent_settings_switch_model_and_thinking_for_one_agent() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let config = root.join(".codex/config.toml");
+    std::fs::create_dir_all(config.parent().expect("config directory"))?;
+    std::fs::write(
+        &config,
+        "model = \"old\"\nmodel_provider = \"old\"\nmodel_reasoning_effort = \"low\"\n",
+    )?;
+    Store::change(root, |store| {
+        let pages = pica::plugins::pages()?;
+        let mut source = pica::Source::new(
+            pages[0],
+            "https://example.org/v1",
+            "key".into(),
+            "vendor/gpt-a",
+        )?;
+        source.models.insert("vendor/gpt-a".into(), "vendor".into());
+        source.models.insert("vendor/gpt-b".into(), "vendor".into());
+        store.sources.insert("magpie".into(), source);
+        let mut incompatible = pica::Source::new(
+            pages[2],
+            "https://example.org/anthropic",
+            "key".into(),
+            "claude-x",
+        )?;
+        incompatible
+            .models
+            .insert("claude-y".into(), "anthropic".into());
+        store.sources.insert("anthropic".into(), incompatible);
+        Ok(String::new())
+    })?;
+
+    let mut app = App::new(root, true)?;
+    app.switch(1);
+    let index = app
+        .rows
+        .iter()
+        .position(|row| row.1 == "codex")
+        .expect("codex row");
+    app.index = index;
+    app.key(Enter, 10)?;
+    assert!(app.agent_settings.is_some());
+    assert_eq!(app.agent, "codex");
+
+    app.key(Enter, 10)?;
+    assert!(app.agent_settings.is_none() && app.model_choice.is_some());
+    let choice = app.model_choice.as_ref().expect("model picker");
+    assert!(choice.rows.iter().all(|row| row.0 == "magpie"));
+    assert!(!choice.rows.iter().any(|row| row.1.starts_with("claude")));
+    for ch in "gpt-b".chars() {
+        app.key(Char(ch), 10)?;
+    }
+    assert_eq!(app.model_choice.as_ref().expect("picker").rows.len(), 1);
+    app.key(Enter, 10)?;
+    assert!(app.model_choice.is_none());
+    assert!(app.pending.is_some());
+    assert!(
+        app.message
+            .contains("Configure model · magpie/vendor/gpt-b → codex"),
+        "{}",
+        app.message
+    );
+    app.key(Char('y'), 10)?;
+    assert!(std::fs::read_to_string(&config)?.contains("model = \"vendor/gpt-b\""));
+
+    app.key(Enter, 10)?;
+    app.key(Down, 10)?;
+    app.key(Enter, 10)?;
+    assert!(app.agent_settings.is_none() && app.effort.is_some());
+    let high = app
+        .effort
+        .as_ref()
+        .expect("thinking picker")
+        .options
+        .iter()
+        .position(|(value, _)| value == "high")
+        .expect("high option");
+    while app.effort.as_ref().expect("picker").cursor < high {
+        app.key(Down, 10)?;
+    }
+    app.key(Enter, 10)?;
+    assert!(app.effort.is_none());
+    assert!(std::fs::read_to_string(&config)?.contains("model_reasoning_effort = \"high\""));
+    Ok(())
+}
+
+#[test]
+fn terminal_modals_fit_narrow_layout_and_name_minimum_size() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let config = root.join(".codex/config.toml");
+    std::fs::create_dir_all(config.parent().expect("config directory"))?;
+    std::fs::write(&config, "model = \"demo\"\n")?;
+    Store::change(root, |store| {
+        let mut source = pica::Source::new(
+            pica::plugins::pages()?[0],
+            "https://example.org/v1",
+            "key".into(),
+            "vendor/gpt-a",
+        )?;
+        source.models.insert("vendor/gpt-a".into(), "vendor".into());
+        source.models.insert("vendor/gpt-b".into(), "vendor".into());
+        store.sources.insert("magpie".into(), source);
+        Ok(String::new())
+    })?;
+
+    let mut app = App::new(root, true)?;
+    app.switch(1);
+    let index = app
+        .rows
+        .iter()
+        .position(|row| row.1 == "codex")
+        .expect("codex row");
+    app.index = index;
+    app.key(Enter, 16)?;
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(60, 16))?;
+    terminal.draw(|frame| app.draw(frame))?;
+    let screen = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(
+        screen.contains("Agent settings · Codex")
+            && screen.contains("Switch model")
+            && screen.contains("Thinking level"),
+        "{screen}"
+    );
+    app.key(Enter, 16)?;
+    terminal.draw(|frame| app.draw(frame))?;
+    let screen = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(
+        screen.contains("Switch model · Codex") && screen.contains("2/2"),
+        "{screen}"
+    );
+    let mut tiny = Terminal::new(ratatui::backend::TestBackend::new(39, 9))?;
+    tiny.draw(|frame| app.draw(frame))?;
+    let screen = tiny
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(screen.contains("40×10"), "{screen}");
     Ok(())
 }
 

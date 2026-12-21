@@ -1,4 +1,6 @@
+use super::codex;
 use anyhow::{Context, Result};
+use std::path::Path;
 use toml_edit::{DocumentMut, Item, Table, value};
 
 fn section<'doc>(parent: &'doc mut Table, name: &str) -> Result<&'doc mut Table> {
@@ -16,6 +18,7 @@ pub fn merge(
     base: &str,
     key: &str,
     protocol: &str,
+    config_dir: &Path,
 ) -> Result<()> {
     let reference = format!("pica/{id}");
     let root = doc.as_table_mut();
@@ -112,6 +115,7 @@ pub fn merge(
                 "openai" => "responses",
                 _ => "chat_completions",
             });
+            model.entry("context_window").or_insert(value(128000));
             section(root, "models")?["default"] = value(reference);
             section(root, "features")?["campaigns"] = value(false);
         }
@@ -123,6 +127,7 @@ pub fn merge(
             provider["wire_api"] = value("responses");
             provider["base_url"] = value(base);
             provider["experimental_bearer_token"] = value(key);
+            codex::ensure_pointer(root, config_dir);
         }
         _ => anyhow::bail!("未适配 TOML 模型配置"),
     }

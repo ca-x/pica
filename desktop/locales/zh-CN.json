@@ -14,7 +14,7 @@
   "form.more":"更多 Agent",
   "form.settings":"模型设置", "form.advanced":"高级配置", "form.current":"当前模型：%{name}", "form.active":"使用中", "form.switch":"切换", "form.switched":"%{agent} 已切换到 %{model}",
   "form.reasoning":"推理与回答", "form.roles":"模型分配", "form.limits":"上下文与并发", "form.permissions":"权限与工具", "form.names":"模型显示名称", "form.reset":"恢复默认", "form.default":"使用 Agent 默认值", "form.positive":"正整数，留空使用默认值", "form.save":"保存设置", "form.saved":"设置已保存",
-  "choice.on":"开启", "choice.off":"关闭", "choice.none":"无", "choice.minimal":"最低", "choice.low":"低", "choice.medium":"中", "choice.high":"高", "choice.xhigh":"极高", "choice.max":"最高", "choice.default":"默认", "choice.auto":"自动", "choice.read-only":"只读", "choice.workspace-write":"允许写入工作区", "choice.danger-full-access":"完全访问，不限制文件读写", "choice.untrusted":"仅信任安全命令", "choice.on-request":"按需审批", "choice.never":"从不请求审批", "choice.acceptEdits":"自动接受编辑", "choice.plan":"计划模式", "choice.dontAsk":"不询问，拒绝未授权操作", "choice.bypassPermissions":"跳过权限检查",
+  "choice.on":"开启", "choice.off":"关闭", "choice.none":"无", "choice.minimal":"最低", "choice.low":"低", "choice.medium":"中", "choice.high":"高", "choice.xhigh":"极高", "choice.max":"最高", "choice.ultra":"极限", "choice.default":"默认", "choice.auto":"自动", "choice.read-only":"只读", "choice.workspace-write":"允许写入工作区", "choice.danger-full-access":"完全访问，不限制文件读写", "choice.untrusted":"仅信任安全命令", "choice.on-request":"按需审批", "choice.never":"从不请求审批", "choice.acceptEdits":"自动接受编辑", "choice.plan":"计划模式", "choice.dontAsk":"不询问，拒绝未授权操作", "choice.bypassPermissions":"跳过权限检查",
   "select.search":"搜索", "search.label":"搜索", "select.empty":"没有匹配项", "select.clear":"清除选择",
   "update.settings":"自动更新",
   "update.silent":"自动下载、安装并重启",

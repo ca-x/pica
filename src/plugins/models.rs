@@ -105,13 +105,18 @@ pub fn merge(
                 list(doc, "customModelProviders"),
                 json!({"id":"pica","name":"Pica","baseUrl":base,"apiKey":key,"authType":"openai"}),
             )?;
+            let models = list(doc, "customModels");
+            models
+                .as_array_mut()
+                .context("customModels 不是数组")?
+                .retain(|item| item["providerId"] != "pica" || item["id"] == "pica");
             let wire = if protocol == "openai" {
                 "responses"
             } else {
                 "chat"
             };
             append(
-                list(doc, "customModels"),
+                models,
                 json!({"id":"pica","model":id,"providerId":"pica","displayName":id,"roles":["model"],"wireApi":wire}),
             )?;
         }
@@ -271,12 +276,17 @@ pub fn merge(
                 .find(|rule| rule["providerId"] == "pica")
                 .context("ZCode provider 不存在")?;
             let rule = object(provider, "config")?;
+            let changed = rule["api"]["type"].as_str() != Some("anthropic-messages")
+                || rule["api"]["baseUrl"].as_str() != Some(base);
             rule["access"] = json!({"type":"api-key","apiKey":key});
             rule["api"] = json!({"type":"anthropic-messages","baseUrl":base});
             for field in ["personalModelIds", "modelOrder"] {
                 let ids = list(rule, field)
                     .as_array_mut()
                     .context("模型顺序不是数组")?;
+                if changed {
+                    ids.clear();
+                }
                 if !ids.iter().any(|item| item == id) {
                     ids.push(json!(id))
                 }
@@ -290,6 +300,9 @@ pub fn merge(
             let models = list(rules, "providerModelRules")
                 .as_array_mut()
                 .context("无效的模型规则")?;
+            if changed {
+                models.retain(|rule| rule["providerId"] != "pica");
+            }
             if !manual
                 && !models
                     .iter()
@@ -305,6 +318,9 @@ pub fn merge(
                 id.to_owned()
             };
             let provider = object(object(doc, "custom_provider")?, "pica")?;
+            if provider["options"]["baseURL"].as_str() != Some(base) {
+                provider["models"] = json!({});
+            }
             provider["name"] = json!("Pica");
             provider["kind"] = json!("custom");
             provider["enabled"] = json!(true);
@@ -340,15 +356,16 @@ pub fn merge(
         "jetbrains" => {
             doc["pica-provider-config"] = json!({"groupName":"pica","apiType":"chatCompletions"});
             doc["pica-api-key"] = json!(key);
-            let models = object(doc, "pica-models-config")?;
             let url = format!("{base}/chat/completions");
-            ensure!(
-                models.as_object().is_some_and(|entries| entries
-                    .values()
-                    .all(|entry| entry["deploymentUrl"] == url)),
-                "已有其他地址的 JetBrains 模型，请手动编辑，避免跨来源使用密钥"
+            let models = object(doc, "pica-models-config")?;
+            let entries = models
+                .as_object_mut()
+                .context("pica-models-config 不是对象")?;
+            entries.retain(|_, entry| entry["deploymentUrl"].as_str() == Some(url.as_str()));
+            entries.insert(
+                id.to_owned(),
+                json!({"deploymentUrl":url,"isRegistered":true,"isCustomModel":true,"modelCapabilities":{"name":id,"maxInputTokens":128000,"maxOutputTokens":8192,"toolCalling":true}}),
             );
-            models[id] = json!({"deploymentUrl":url,"isRegistered":true,"isCustomModel":true,"modelCapabilities":{"name":id,"maxInputTokens":128000,"maxOutputTokens":8192,"toolCalling":true}});
         }
         "qoder" => {
             let provider = object(object(doc, "providers")?, "pica")?;
@@ -460,9 +477,18 @@ pub fn merge(
             } else {
                 list(doc, "models")
             };
+            let url = format!("{base}/chat/completions");
+            {
+                let items = models.as_array_mut().context("已有的模型列表不是数组")?;
+                if items.iter().any(|item| {
+                    item["vendor"] == "pica" && item["url"].as_str() != Some(url.as_str())
+                }) {
+                    items.retain(|item| item["vendor"] != "pica");
+                }
+            }
             append(
                 models,
-                json!({"id":id,"name":id,"vendor":"pica","apiKey":key,"url":format!("{base}/chat/completions"),"supportsToolCall":true}),
+                json!({"id":id,"name":id,"vendor":"pica","apiKey":key,"url":url,"supportsToolCall":true}),
             )?;
         }
         "droid" => {
@@ -472,8 +498,25 @@ pub fn merge(
                 _ => "generic-chat-completion-api",
             };
             let selected = format!("custom:{reference}");
+            let models = list(doc, "customModels");
+            {
+                let items = models.as_array_mut().context("customModels 不是数组")?;
+                if items.iter().any(|item| {
+                    item["id"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with("custom:pica/"))
+                        && (item["baseUrl"].as_str() != Some(base)
+                            || item["provider"].as_str() != Some(provider))
+                }) {
+                    items.retain(|item| {
+                        !item["id"]
+                            .as_str()
+                            .is_some_and(|id| id.starts_with("custom:pica/"))
+                    });
+                }
+            }
             append(
-                list(doc, "customModels"),
+                models,
                 json!({"id":selected,"model":id,"displayName":id,"baseUrl":base,"apiKey":key,"provider":provider}),
             )?;
             object(doc, "sessionDefaultSettings")?["model"] = json!(selected);
