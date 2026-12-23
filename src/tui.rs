@@ -1007,7 +1007,12 @@ impl App<'_> {
                 if !settings.automatic || updates::owner(&std::env::current_exe().ok()?).is_some() {
                     return None;
                 }
-                let release = updates::check(&settings, updates::Edition::Terminal).ok()??;
+                let release = updates::check(
+                    &settings,
+                    updates::Edition::Terminal,
+                    env!("CARGO_PKG_VERSION"),
+                )
+                .ok()??;
                 Some((release, settings.install))
             },
         ));

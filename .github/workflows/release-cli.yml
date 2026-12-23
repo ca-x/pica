@@ -1,0 +1,124 @@
+name: Release CLI
+on:
+  workflow_dispatch:
+  pull_request:
+    paths-ignore: ['README*.md', 'docs/**', '**/PKGBUILD', '.github/workflows/publish-aur.yml', 'desktop/**', '.github/workflows/release-desktop.yml', '.github/check-windows.ps1']
+  push:
+    branches: [main, master]
+    tags: ['cli-v*']
+    paths-ignore: ['README*.md', 'docs/**', '**/PKGBUILD', '.github/workflows/publish-aur.yml', 'desktop/**', '.github/workflows/release-desktop.yml', '.github/check-windows.ps1']
+# Superseded branch and PR builds need no runner. Never interrupt a release.
+concurrency:
+  group: pica-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+      - id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          build=true
+          # An atomic branch + version tag push also schedules the full tag matrix.
+          if [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF_TYPE == branch ]]; then
+            version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+            refs=$(git ls-remote --tags origin "refs/tags/cli-v$version" "refs/tags/cli-v$version^{}")
+            if grep -q "^$GITHUB_SHA[[:space:]]" <<<"$refs"; then
+              echo "Tag cli-v$version builds the same commit. Skipping the branch matrix."
+              build=false
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_INCREMENTAL: '0'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux, arch: x86_64 }
+          - { runner: macos-15, platform: macos, arch: aarch64 }
+          - { runner: windows-latest, platform: windows, arch: x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: pica-cli-${{ matrix.runner }}-${{ matrix.arch }}
+          cache-bin: false
+          # Tags and PRs can restore the default branch cache, but their
+          # own caches cannot be reused by subsequent release tags.
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Archive CLI binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.platform }}-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ext=''
+          if [[ $RUNNER_OS == Windows ]]; then ext=.exe; fi
+          tar -czf "dist/pica-$TARGET.tar.gz" -C target/release "pica$ext"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pica-cli-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/cli-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Validate CLI version and checksums
+        run: |
+          set -euo pipefail
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ $GITHUB_EVENT_NAME == push ]]; then test "$GITHUB_REF_NAME" = "cli-v$version"; fi
+          for target in linux-x86_64 macos-aarch64 windows-x86_64; do
+            test -s "dist/pica-$target.tar.gz"
+          done
+          (cd dist && sha256sum -- * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: release-preflight
+          path: dist/*
+      - if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Legacy clients read /releases/latest and only understand combined vX.Y.Z tags.
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --generate-notes \
+            --title "Pica CLI ${GITHUB_REF_NAME#*-v}" dist/*
+  aur:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+    needs: release
+    uses: ./.github/workflows/publish-aur.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+      AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

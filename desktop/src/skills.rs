@@ -1,14 +1,11 @@
 use super::*;
-use nsh_longbridge as lb;
+
 use pica::{
     Assignment, SkillBatch,
     agents::{self, Agent},
     online,
 };
 use std::collections::{BTreeMap, BTreeSet};
-
-mod agent;
-pub use agent::agent_page;
 
 type Key = (String, String);
 
@@ -168,690 +165,208 @@ fn confirm_local_delete(session: Session, agent: &'static str, skills: BTreeSet<
     });
 }
 
-fn trigger(label: String) -> impl IntoElement {
-    lb::button()
-        .variant(lb::ButtonVariant::Outline)
-        .accessibility_label(label.clone())
-        .child(label)
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub(super) enum Command {
+    Batch {
+        targets: BTreeSet<String>,
+        skills: BTreeSet<Key>,
+        remove: bool,
+    },
+    Archive {
+        ids: BTreeSet<String>,
+    },
+    Manage {
+        agent: String,
+        name: String,
+        id: String,
+        action: String,
+    },
+    Copy {
+        from: String,
+        id: String,
+    },
+    Search {
+        query: String,
+    },
+    Install {
+        name: String,
+        id: String,
+    },
+    Forget {
+        name: String,
+        id: String,
+    },
 }
-
-fn targets(session: Session, skills: BTreeSet<Key>) -> AnyElement {
-    let marked = signal(BTreeSet::<String>::new());
-    let query = signal(String::new());
-    let disable = skills.clone();
-    lb::popover()
-        .placement(nsh_core::overlay::Placement::Top)
-        .align(nsh_core::overlay::Align::End)
-        .trigger(trigger(t!("skills.targets")))
-        .child(
-            view()
-                .gap_2()
-                .w(px(252.))
-                .child(search_box(t!("skills.target"), query))
-                .child(scroll().h(px(216.)).child(dynamic(move || {
-                    let filter = query.get().to_lowercase();
-                    let mut list = view().gap_2();
-                    for agent in agents().filter(|agent| {
-                        format!("{} {}", agent.title, agent.id)
-                            .to_lowercase()
-                            .contains(&filter)
-                    }) {
-                        list = list.child(checkbox(
-                            agent.title.into(),
-                            move || marked.get().contains(agent.id),
-                            move |enabled| {
-                                marked.update(|set| {
-                                    if enabled {
-                                        set.insert(agent.id.into());
-                                    } else {
-                                        set.remove(agent.id);
-                                    }
-                                })
-                            },
-                        ));
-                    }
-                    list
-                })))
-                .child(dynamic(move || {
-                    text(t!("skills.count", count = marked.get().len())).text_sm()
-                }))
-                .child(
-                    toolbar()
-                        .child(action_icon(
-                            Lucide::Check,
-                            t!("skills.enable"),
-                            true,
-                            move || {
-                                confirm(
-                                    session,
-                                    SkillBatch {
-                                        targets: marked.get(),
-                                        skills: skills.clone(),
-                                    },
-                                    false,
-                                )
-                            },
-                        ))
-                        .child(action_icon(
-                            Lucide::X,
-                            t!("skills.disable"),
-                            false,
-                            move || {
-                                confirm(
-                                    session,
-                                    SkillBatch {
-                                        targets: marked.get(),
-                                        skills: disable.clone(),
-                                    },
-                                    true,
-                                )
-                            },
-                        )),
-                ),
-        )
-        .into_element()
+fn agent_option(a: Agent) -> Value {
+    json!({"value":a.id,"label":a.title})
 }
-
-fn all_batch(skills: BTreeSet<Key>) -> SkillBatch {
-    SkillBatch {
-        targets: available()
-            .into_iter()
-            .map(|agent| agent.id.to_owned())
-            .collect(),
-        skills,
-    }
-}
-
-fn with_description(info: nsh_core::element::View, detail: &str) -> nsh_core::element::View {
-    if detail.is_empty() {
-        return info;
-    }
-    info.tooltip(lb::tooltip().child(text(detail.to_owned())))
-        .child(
-            text(detail.to_owned())
-                .text_sm()
-                .number_of_lines(2)
-                .text_color(|| theme().muted_foreground),
-        )
-}
-
-fn controls(session: Session, keys: BTreeSet<Key>) -> AnyElement {
-    let batch = all_batch(keys.clone());
-    let remove = batch.clone();
-    toolbar()
-        .child(action_icon(
-            Lucide::Plus,
-            t!("skills.on"),
-            false,
-            move || confirm(session, batch.clone(), false),
-        ))
-        .child(action_icon(
-            Lucide::Minus,
-            t!("skills.off"),
-            false,
-            move || confirm(session, remove.clone(), true),
-        ))
-        .child(targets(session, keys))
-        .into_element()
-}
-
-fn discover(session: Session) -> AnyElement {
-    let query = signal(String::new());
-    let results = signal(None::<Vec<online::Hit>>);
-    let pending = signal(false);
-    let search = move || {
-        if pending.get_untracked() {
-            return;
-        }
-        let input = query.get();
-        pending.set(true);
-        results.set(None);
-        session.clear_status();
-        spawn(async move {
-            let response = blocking(move || online::find(&input)).await;
-            pending.set(false);
-            match response {
-                Ok(Ok(hits)) => results.set(Some(hits)),
-                Ok(Err(err)) => session.fail(format!("{err:#}")),
-                Err(err) => session.fail(err.to_string()),
-            }
-        });
-    };
-    view()
-        .gap_2()
-        .child(
-            toolbar()
-                .child(view().flex_1().child(search_box_submit(
-                    t!("skills.input"),
-                    query,
-                    false,
-                    search,
-                )))
-                .child(icon_action(
-                    Lucide::Search,
-                    t!("skills.find"),
-                    lb::ButtonVariant::Default,
-                    search,
-                )),
-        )
-        .child(dynamic(move || {
-            if pending.get() {
-                return text(t!("app.busy")).into_element();
-            }
-            let Some(hits) = results.get() else {
-                return view().into_element();
-            };
-            let mut list = view().gap_1();
-            if hits.is_empty() {
-                list = list.child(text(t!("skills.none")));
-            }
-            let store = session.data.get();
-            for hit in hits {
-                let installed = store
-                    .library
-                    .get(&hit.source)
-                    .is_some_and(|source| source.skills.contains_key(&hit.id));
-                let (glyph, label) = if installed {
-                    (Lucide::RefreshCw, t!("skills.refresh"))
-                } else {
-                    (Lucide::Download, t!("skills.add"))
-                };
-                list = list.child(
-                    toolbar()
-                        .child(
-                            text(format!("{}  /  {}", hit.source, hit.id))
-                                .flex_1()
-                                .truncate(),
-                        )
-                        .child(icon_action(
-                            glyph,
-                            label,
-                            lb::ButtonVariant::Outline,
-                            move || {
-                                let hit = hit.clone();
-                                session.run(move || online::install(&home()?, &hit));
-                            },
-                        )),
-                );
-            }
-            view()
-                .gap_2()
-                .child(
-                    scroll()
-                        .h(move || px((session.viewport_height.get() * 0.30).clamp(88., 360.)))
-                        .child(list),
-                )
-                .child(toolbar().child(icon_action(
-                    Lucide::X,
-                    t!("skills.close"),
-                    lb::ButtonVariant::Outline,
-                    move || results.set(None),
-                )))
-                .into_element()
-        }))
-        .into_element()
-}
-
-fn badge(session: Session, agent: Agent, key: Key, status: Assignment) -> AnyElement {
-    let enabled = matches!(status, Assignment::Assigned | Assignment::UpdateAvailable);
-    let protected = status == Assignment::Local;
-    let label = if protected {
-        t!("resource.protected")
-    } else if enabled {
-        format!("{} · {}", t!("resource.assigned"), t!("skills.disable"))
-    } else {
-        t!("skills.enable")
-    };
-    let tip = format!("{} · {label}", agent.title);
-    let mut content = view().relative().child(agent_icon(agent.id));
-    if protected || enabled {
-        content = content.child(
-            view()
-                .absolute()
-                .right(px(-2.))
-                .bottom(px(-2.))
-                .rounded(px(4.))
-                .bg(|| theme().background)
-                .child(
-                    nsh_icon::icon(if protected {
-                        Lucide::Lock
-                    } else {
-                        Lucide::Check
-                    })
-                    .size(px(12.)),
-                ),
-        );
-    }
-    let button = lb::button()
-        .variant(if enabled {
-            lb::ButtonVariant::Secondary
-        } else {
-            lb::ButtonVariant::Ghost
-        })
-        .icon_only(true)
-        .accessibility_label(tip.clone())
-        .tooltip(lb::tooltip().child(text(tip)))
-        .child(content);
-    if protected {
-        let mut menu = view().gap_1().child(text(agent.title));
-        for kind in ["adopt-skill", "replace-skill", "delete-local-skill"] {
-            menu = menu.child(skill_action(
-                session,
-                key.0.clone(),
-                agent.id,
-                key.1.clone(),
-                kind,
-            ));
-        }
-        return lb::popover().trigger(button).child(menu).into_element();
-    }
-    button
-        .on_press(move |_: &_| {
-            confirm(
-                session,
-                SkillBatch {
-                    skills: [key.clone()].into(),
-                    targets: [agent.id.into()].into(),
-                },
-                enabled,
-            );
-        })
-        .into_element()
-}
-
-fn selection(keys: BTreeSet<Key>, marked: Signal<BTreeSet<Key>>, label: String) -> AnyElement {
-    let check = keys.clone();
-    let some = keys.clone();
-    let toggle = keys;
-    lb::checkbox()
-        .checked(move || !check.is_empty() && check.is_subset(&marked.get()))
-        .indeterminate(move || {
-            let current = marked.get();
-            some.iter().any(|item| current.contains(item)) && !some.is_subset(&current)
-        })
-        .on_change(move |enabled: &bool| {
-            marked.update(|current| {
-                if *enabled {
-                    current.extend(toggle.clone());
-                } else {
-                    current.retain(|item| !toggle.contains(item));
-                }
-            })
-        })
-        .child(text(label))
-        .into_element()
-}
-
-pub fn page(session: Session) -> AnyElement {
-    if !agents::get(session.agent.get_untracked()).is_ok_and(|agent| agent.skills) {
-        session.agent.set("codex");
-    }
-    let query = signal(String::new());
-    let filter = signal(String::new());
-    let sort = signal(0usize);
-    let selecting = signal(false);
-    let marked = signal(BTreeSet::<Key>::new());
-    let folded = signal(BTreeSet::<String>::new());
-    let offset = signal(0usize);
-    effect(move || {
-        query.get();
-        filter.get();
-        sort.get();
-        offset.set(0);
-    });
-    let toggle = move || {
-        selecting.set(!selecting.get());
-        marked.set(Default::default());
-    };
-    let matches = signal(BTreeSet::<Key>::new());
-    let tools = toolbar()
-        .child(
-            view()
-                .min_w(px(220.))
-                .max_w(px(520.))
-                .flex_1()
-                .child(search_box(t!("skills.searchAgent"), query)),
-        )
-        .child(labeled_picker(t!("skills.agent"), filter, move || {
-            session.config_revision.get();
-            available()
-                .iter()
-                .map(|agent| (agent.id.into(), agent.title.into()))
-                .collect()
-        }))
-        .child(dynamic(move || {
-            let mut bar = toolbar();
-            bar = bar.child(choices(
-                t!("skills.sortBy"),
-                move || sort.get().to_string(),
-                vec![
-                    ("0".into(), t!("skills.sort")),
-                    ("1".into(), "A → Z".into()),
-                    ("2".into(), "Z → A".into()),
-                ],
-                move |value| {
-                    if let Ok(value) = value.parse::<usize>() {
-                        sort.set(value);
-                    }
-                },
-            ));
-            bar.child(icon_action(
-                if selecting.get() {
-                    Lucide::Check
-                } else {
-                    Lucide::ListChecks
-                },
-                if selecting.get() {
-                    t!("skills.done")
-                } else {
-                    t!("skills.select")
-                },
-                lb::ButtonVariant::Outline,
-                toggle,
-            ))
-            .child(
-                lb::popover()
-                    .trigger(icon_trigger(Lucide::Ellipsis, t!("skills.more")))
-                    .child(controls(session, matches.get())),
-            )
-        }));
-    let body = dynamic(move || {
-        session.config_revision.get();
-        let store = session.data.get();
-        let search = query.get().trim().to_lowercase();
-        let target = filter.get();
-        let order = sort.get();
-        let picking = selecting.get();
-        let Ok(root) = home() else {
-            return view().into_element();
-        };
+impl Session {
+    pub(super) fn skills(self, individual: bool) -> Result<Value> {
+        let root = home()?;
+        let store = self.data.get();
+        let agent = self.agent.get();
         let visible = available();
-        let mut items = vec![];
+        let mut rows = vec![];
+        let mut installed = if individual {
+            pica::local(&root, agent)?
+                .into_iter()
+                .collect::<BTreeSet<_>>()
+        } else {
+            BTreeSet::new()
+        };
+        let mut matched = BTreeSet::new();
         for (name, source) in store.sources.iter().chain(&store.library) {
             for id in source.skills.keys() {
                 let detail = online::description(source, id);
-                if !format!("{name} {id} {detail}")
-                    .to_lowercase()
-                    .contains(&search)
-                {
-                    continue;
-                }
-                if !target.is_empty()
-                    && !matches!(
-                        source.assignment(&root, &target, "skill", id),
-                        Ok(Assignment::Assigned | Assignment::UpdateAvailable)
-                    )
-                {
-                    continue;
-                }
-                items.push(((name.clone(), id.clone()), detail));
-            }
-        }
-        if order != 0 {
-            items.sort_by_key(|((_, id), _)| id.clone());
-            if order == 2 {
-                items.reverse();
-            }
-        }
-        let keys = items
-            .iter()
-            .map(|(key, _)| key.clone())
-            .collect::<BTreeSet<_>>();
-        matches.set(keys.clone());
-        let mut list = view().gap_2();
-        if items.is_empty() {
-            list = list.child(text(t!("resource.none")).text_color(|| theme().muted_foreground));
-        }
-        let total = items.len();
-        let start = offset.get().min(total.saturating_sub(1) / 20 * 20);
-        let mut group = String::new();
-        for ((name, id), detail) in items.into_iter().skip(start).take(20) {
-            if order == 0 && group != name {
-                group = name.clone();
-                let subset = keys
-                    .iter()
-                    .filter(|key| key.0 == name)
-                    .cloned()
-                    .collect::<BTreeSet<_>>();
-                let mut bar = toolbar();
-                if picking {
-                    bar = bar.child(selection(subset.clone(), marked, name.clone()));
-                }
-                let collapsed = folded.get().contains(&name);
-                let heading = if picking {
-                    subset.len().to_string()
+                if individual {
+                    let status = if installed.contains(id) {
+                        source
+                            .assignment(&root, agent, "skill", id)
+                            .unwrap_or(Assignment::Local)
+                    } else {
+                        Assignment::Available
+                    };
+                    if matches!(status, Assignment::Assigned | Assignment::UpdateAvailable) {
+                        matched.insert(id.clone());
+                    }
+                    rows.push(json!({"name":name,"id":id,"detail":if status==Assignment::Local{online::local_description(&root,agent,id)}else{detail},"status":format!("{status:?}")}));
                 } else {
-                    format!("{name}   {}", subset.len())
-                };
-                let fold = name.clone();
-                bar = bar
-                    .child(disclosure(heading, collapsed, move || {
-                        folded.update(|groups| {
-                            if !groups.remove(&fold) {
-                                groups.insert(fold.clone());
-                            }
+                    let assignments = visible
+                        .iter()
+                        .map(|a| {
+                            let status = source
+                                .assignment(&root, a.id, "skill", id)
+                                .unwrap_or(Assignment::Local);
+                            (a.id, format!("{status:?}"))
                         })
-                    }))
-                    .child(view().flex_1())
-                    .child(
-                        lb::popover()
-                            .trigger(icon_trigger(Lucide::Ellipsis, t!("skills.more")))
-                            .child(controls(session, subset)),
-                    );
-                list = list.child(bar);
+                        .collect::<BTreeMap<_, _>>();
+                    rows.push(json!({"name":name,"id":id,"detail":detail,"library":store.library.contains_key(name),"assignments":assignments}));
+                }
             }
-            if order == 0 && folded.get().contains(&name) {
-                continue;
-            }
-            let key = (name.clone(), id.clone());
-            let source = store.source(&name).expect("listed source");
-            let mut row = view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .min_h(px(46.))
-                .border_b_1()
-                .border_color(|| theme().border);
-            if picking {
-                let check = key.clone();
-                let change = key.clone();
-                row = row.child(
-                    lb::checkbox()
-                        .accessibility_label(id.clone())
-                        .checked(move || marked.get().contains(&check))
-                        .on_change(move |enabled: &bool| {
-                            marked.update(|set| {
-                                if *enabled {
-                                    set.insert(change.clone());
-                                } else {
-                                    set.remove(&change);
-                                }
-                            })
-                        }),
-                );
-            } else {
-                row = row.child(nsh_icon::icon(Lucide::FileText).size(px(18.)));
-            }
-            let info = view().flex_1().child(text(id.clone()).truncate());
-            let info = if order != 0 {
-                info.child(
-                    text(name.clone())
-                        .text_sm()
-                        .truncate()
-                        .text_color(|| theme().muted_foreground),
-                )
-            } else {
-                info
-            };
-            row = row.child(with_description(info, &detail));
-            let mut enabled = 0;
-            let mut icons = view().flex_row().items_center().gap_1();
-            let mut updates = vec![];
-            let mut other = vec![];
-            let mut assignments: Vec<_> = visible
-                .iter()
-                .map(|agent| {
-                    let status = source
-                        .assignment(&root, agent.id, "skill", &id)
-                        .unwrap_or(Assignment::Local);
-                    (agent, status)
-                })
-                .collect();
-            assignments.sort_by_key(|(agent, status)| {
-                (
-                    agent.id != target,
-                    !matches!(status, Assignment::Assigned | Assignment::UpdateAvailable),
-                )
+        }
+        if individual {
+            rows.retain(|r| {
+                r["status"] != "Local" || !matched.contains(r["id"].as_str().unwrap_or_default())
             });
-            for (index, (agent, status)) in assignments.into_iter().enumerate() {
-                if status == Assignment::UpdateAvailable {
-                    updates.push(agent);
-                }
-                enabled += usize::from(matches!(
-                    status,
-                    Assignment::Assigned | Assignment::UpdateAvailable
-                ));
-                if index < 4 {
-                    icons = icons.child(badge(session, *agent, key.clone(), status));
-                } else {
-                    other.push((*agent, status));
+            for row in &rows {
+                if let Some(id) = row["id"].as_str() {
+                    installed.remove(id);
                 }
             }
-            if !updates.is_empty() {
-                let mut menu = view().w(px(254.)).gap_2();
-                for agent in updates {
-                    menu = menu.child(toolbar().child(text(agent.title).flex_1()).child(
-                        skill_action(session, name.clone(), agent.id, id.clone(), "update-skill"),
-                    ));
-                }
-                row = row.child(
-                    lb::popover()
-                        .trigger(trigger(t!("resource.update")))
-                        .child(menu),
-                );
+            for id in installed {
+                rows.push(json!({"name":"","id":id,"detail":online::local_description(&root,agent,&id),"status":"Local"}));
             }
-            if !other.is_empty() {
-                let mut menu = view().gap_1();
-                let count = other.len();
-                for (agent, status) in other {
-                    menu = menu.child(
-                        toolbar()
-                            .child(badge(session, agent, key.clone(), status))
-                            .child(text(agent.title)),
-                    );
-                }
-                icons = icons.child(
-                    lb::popover()
-                        .trigger(trigger(format!("+{count}")))
-                        .child(scroll().h(px(210.)).child(menu)),
-                );
-            }
-            let single: BTreeSet<Key> = [key].into();
-            if !visible.is_empty() {
-                let batch = all_batch(single.clone());
-                let total = visible.len();
-                let full = enabled == total;
-                row = row
-                    .child(
-                        lb::checkbox()
-                            .checked(full)
-                            .indeterminate(enabled > 0 && !full)
-                            .accessibility_label(t!("skills.allAgents"))
-                            .on_change(move |_: &bool| confirm(session, batch.clone(), full))
-                            .child(text(t!("skills.allAgents"))),
-                    )
-                    .child(
-                        text(t!("skills.enabledCount", enabled = enabled, total = total)).text_sm(),
-                    )
-                    .child(icons);
-            } else {
-                row = row.child(icons);
-            }
-            let mut menu = view().gap_2().child(targets(session, single));
-            if store.library.contains_key(&name) {
-                let hit = online::Hit {
-                    source: name.clone(),
-                    id: id.clone(),
-                    description: String::new(),
+        }
+        let origins = if individual {
+            agents().filter(|a|a.id!=agent).map(|a|json!({"value":a.id,"label":a.title,"ids":pica::local(&root,a.id).unwrap_or_default()})).collect::<Vec<_>>()
+        } else {
+            vec![]
+        };
+        let results = self.results.get().map(|hits| {
+            hits.iter()
+                .map(|hit| json!({"id":hit.id,"name":hit.source,"detail":hit.description}))
+                .collect::<Vec<_>>()
+        });
+        Ok(
+            json!({"agent":agent,"rows":rows,"targets":agents().map(agent_option).collect::<Vec<_>>(),"agents":visible.into_iter().map(agent_option).collect::<Vec<_>>(),"origins":origins,"results":results,"searching":self.searching.get()}),
+        )
+    }
+    pub(super) fn skill_action(self, command: Command) -> Result<()> {
+        let current = self.agent.get_untracked();
+        match command {
+            Command::Batch {
+                targets,
+                skills,
+                remove,
+            } => confirm(self, SkillBatch { targets, skills }, remove),
+            Command::Archive { ids } => confirm_local_delete(self, current, ids),
+            Command::Manage {
+                agent,
+                name,
+                id,
+                action,
+            } => {
+                let (kind, label, hint) = match action.as_str() {
+                    "adopt" => ("adopt-skill", "resource.adopt", "resource.adoptHint"),
+                    "replace" => ("replace-skill", "resource.replace", "resource.replaceHint"),
+                    "archive" => (
+                        "archive-local",
+                        "resource.deleteLocal",
+                        "skills.localDeleteHint",
+                    ),
+                    "delete" => (
+                        "delete-local-skill",
+                        "resource.deleteLocal",
+                        "resource.deleteHint",
+                    ),
+                    "update" => ("update-skill", "resource.update", "resource.backup"),
+                    "remove" => ("remove-skill", "resource.removeSkill", "resource.backup"),
+                    _ => anyhow::bail!("Invalid skill operation"),
                 };
-                menu = menu
-                    .child(action_icon(
-                        Lucide::RefreshCw,
-                        t!("skills.refresh"),
-                        false,
-                        move || {
-                            let hit = hit.clone();
-                            session.run(move || online::install(&home()?, &hit));
-                        },
-                    ))
-                    .child(action_icon(
-                        Lucide::Trash,
-                        t!("skills.forget"),
-                        false,
-                        move || {
-                            let name = name.clone();
-                            let id = id.clone();
-                            let answer = nsh_base::alert_dialog()
-                                .title(format!("{} · {id}", t!("skills.forget")))
-                                .description(t!("skills.forgetHint"))
-                                .action("forget", t!("skills.forget"))
-                                .cancel("cancel", t!("editor.cancel"))
-                                .close_on_escape(true)
-                                .show();
-                            session.task(async move {
-                                if answer
-                                    .await
-                                    .is_ok_and(|reply| reply.action.as_deref() == Some("forget"))
-                                {
-                                    session.run(move || {
-                                        Store::change(&home()?, |store| {
-                                            store.forget_skill(&name, &id)
-                                        })
-                                    });
-                                }
-                            });
-                        },
-                    ));
+                resource_views::run_skill_action(
+                    self,
+                    name,
+                    agents::get(&agent)?.id,
+                    id,
+                    kind,
+                    t!(label),
+                    hint,
+                );
             }
-            list = list.child(
-                row.child(
-                    lb::popover()
-                        .trigger(icon_trigger(Lucide::Ellipsis, t!("skills.more")))
-                        .child(menu),
-                ),
-            );
-        }
-        let mut pane = view().flex_1().gap_2().child(scroll().flex_1().child(list));
-        pane = with_pagination(pane, offset, start, total, 20);
-        if picking {
-            pane = pane.child(dynamic(move || {
-                let picked: BTreeSet<_> = keys.intersection(&marked.get()).cloned().collect();
-                let mut bar = toolbar()
-                    .child(selection(
-                        keys.clone(),
-                        marked,
-                        format!("{} {}", t!("skills.all"), keys.len()),
-                    ))
-                    .child(text(t!("skills.count", count = picked.len())))
-                    .child(view().flex_1());
-                if !picked.is_empty() {
-                    bar = bar.child(controls(session, picked)).child(icon_action(
-                        Lucide::X,
-                        t!("batch.clear"),
-                        lb::ButtonVariant::Outline,
-                        move || marked.set(Default::default()),
-                    ));
+            Command::Copy { from, id } => {
+                anyhow::ensure!(
+                    !id.is_empty() && !from.is_empty() && from != current,
+                    "{}",
+                    t!("resource.localHint")
+                );
+                self.run(move || pica::copy_skill(&home()?, &from, current, &id));
+            }
+            Command::Search { query } => {
+                if !self.searching.get_untracked() {
+                    self.searching.set(true);
+                    self.task(async move {
+                        match blocking(move || online::find(&query)).await {
+                            Ok(Ok(hits)) => self.results.set(Some(hits)),
+                            Ok(Err(e)) => self.fail(e.to_string()),
+                            Err(e) => self.fail(e.to_string()),
+                        }
+                        self.searching.set(false);
+                    });
                 }
-                bar
-            }));
+            }
+            Command::Install { name, id } => {
+                self.run(move || {
+                    online::install(
+                        &home()?,
+                        &online::Hit {
+                            source: name,
+                            id,
+                            description: String::new(),
+                        },
+                    )
+                });
+            }
+            Command::Forget { name, id } => {
+                let answer = nsh_base::alert_dialog()
+                    .title(format!("{} · {id}", t!("skills.forget")))
+                    .description(t!("skills.forgetHint"))
+                    .action("forget", t!("skills.forget"))
+                    .cancel("cancel", t!("editor.cancel"))
+                    .close_on_escape(true)
+                    .show();
+                self.task(async move {
+                    if answer
+                        .await
+                        .is_ok_and(|reply| reply.action.as_deref() == Some("forget"))
+                    {
+                        self.run(move || {
+                            Store::change(&home()?, |store| store.forget_skill(&name, &id))
+                        });
+                    }
+                });
+            }
         }
-        pane.into_element()
-    });
-    view()
-        .flex_1()
-        .gap_3()
-        .child(discover(session))
-        .child(tools)
-        .child(body)
-        .into_element()
+        Ok(())
+    }
 }

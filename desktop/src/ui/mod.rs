@@ -1,159 +1,49 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use nsh_base::theme;
+
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
-use nsh_icon_lucide::{Icon, Lucide};
-use nsh_longbridge as lb;
 
-/// Widest a search field grows on wide windows.
-const SEARCH_WIDTH: f32 = 520.;
-
-pub fn nav_button(
-    label: String,
-    glyph: Icon,
-    compact: bool,
-    selected: bool,
-    run: impl Fn() + 'static,
-) -> AnyElement {
-    let mut symbol = view().child(nsh_icon::icon(glyph).size(px(18.)));
-    if !reduce_motion() {
-        symbol = symbol
-            .transition_transform()
-            .duration(if glyph == Lucide::Settings {
-                200.
-            } else {
-                140.
-            })
-            .ease_out()
-            .group_hover(move |style| match glyph {
-                Lucide::Settings => style.rotate(deg(30.)),
-                Lucide::PanelLeftOpen => style.translate_x(px(2.)),
-                Lucide::PanelLeftClose => style.translate_x(px(-2.)),
-                Lucide::MessageSquare => style.translate_y(px(-2.)),
-                Lucide::Puzzle => style.rotate(deg(-10.)),
-                _ => style.scale(1.08),
-            });
-    }
-    let button = lb::button()
-        .variant(if selected {
-            lb::ButtonVariant::Secondary
-        } else {
-            lb::ButtonVariant::Ghost
-        })
-        .selected(selected)
-        .accessibility_label(label.clone())
-        .on_press(move |_: &_| run());
-    let row = if compact {
-        button
-            .icon_only(true)
-            .tooltip(lb::tooltip().placement(Placement::Right).child(text(label)))
-            .child(symbol)
-    } else {
-        button.child(
-            view()
-                .flex_1()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(symbol)
-                .child(text(label)),
-        )
-    };
-    view().group().child(row).into_element()
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct MarkProps {
+    /// Registered icon name.
+    pub name: Prop<SharedString>,
+    /// Resolve an Agent alias rather than a provider name.
+    #[prop(default = false)]
+    pub agent: Prop<bool>,
+    /// Cached PNG or ICO, encoded as base64.
+    #[prop(default = "".into())]
+    pub favicon: Prop<SharedString>,
 }
 
-pub fn toolbar() -> nsh_core::element::View {
-    view().flex_row().flex_wrap().items_center().gap_2()
+pub fn favicon(source: &pica::Source) -> String {
+    STANDARD.encode(&source.favicon)
 }
 
-pub fn with_pagination(
-    pane: nsh_core::element::View,
-    offset: Signal<usize>,
-    start: usize,
-    total: usize,
-    size: usize,
-) -> nsh_core::element::View {
-    if total <= size {
-        return pane;
-    }
-    let mut nav = toolbar().child(
-        text(t!(
-            "resource.range",
-            total = total,
-            first = start + 1,
-            last = (start + size).min(total)
-        ))
-        .text_sm(),
-    );
-    if start > 0 {
-        nav = nav.child(icon_action(
-            Lucide::ChevronLeft,
-            t!("resource.previous"),
-            lb::ButtonVariant::Outline,
-            move || offset.set(start.saturating_sub(size)),
-        ))
-    }
-    if start + size < total {
-        nav = nav.child(icon_action(
-            Lucide::ChevronRight,
-            t!("resource.next"),
-            lb::ButtonVariant::Outline,
-            move || offset.set(start + size),
-        ))
-    }
-    pane.child(nav)
-}
-
-pub fn picker(
-    label: String,
-    selected: Signal<String>,
-    choices: impl Fn() -> Vec<String> + Copy + 'static,
-) -> AnyElement {
-    labeled_picker(label, selected, move || {
-        choices()
-            .into_iter()
-            .map(|item| (item.clone(), item))
-            .collect()
-    })
-}
-pub fn labeled_picker(
-    label: String,
-    selected: Signal<String>,
-    choices: impl Fn() -> Vec<(String, String)> + Copy + 'static,
-) -> AnyElement {
+/// Embedded provider and Agent artwork. No network request at render time.
+#[component]
+pub fn Mark(props: MarkProps) -> impl IntoElement {
+    let MarkProps {
+        name,
+        agent,
+        favicon,
+    } = props;
     dynamic(move || {
-        lb::select()
-            .items(
-                choices()
-                    .into_iter()
-                    .map(|(value, label)| lb::SelectItem::new(value, label))
-                    .collect::<Vec<_>>(),
+        if agent.get() {
+            agent_icon(&name.get())
+        } else {
+            artwork(
+                &name.get().to_ascii_lowercase(),
+                &STANDARD
+                    .decode(favicon.get().as_bytes())
+                    .unwrap_or_default(),
             )
-            .placeholder(label.clone())
-            .accessibility_label(label.clone())
-            .searchable(true)
-            .cleanable(true)
-            .value(move || {
-                let value = selected.get();
-                (!value.is_empty()).then(|| SharedString::from(value))
-            })
-            .on_change(move |value: &Option<SharedString>| {
-                selected.set(value.as_ref().map(ToString::to_string).unwrap_or_default())
-            })
+        }
     })
-}
-pub fn code(draft: Signal<SharedString>, language: &'static str) -> AnyElement {
-    nsh_base::editor()
-        .value(move || Some(draft.get()))
-        .language(language)
-        .on_change(move |value: &SharedString| draft.set(value.clone()))
-        .soft_wrap(true)
-        .font_size(px(14.))
-        .flex_1()
-        .into_element()
 }
 /// Renders a bundled SVG/PNG icon by id, or a letter tile when none matches.
 /// Favicon bytes take precedence when provided.
-pub fn mark(id: &str, bytes: &[u8]) -> AnyElement {
+pub fn artwork(id: &str, bytes: &[u8]) -> AnyElement {
     let id = id.strip_suffix("-chat").unwrap_or(id);
     let id = if id == "chat" { "openai" } else { id };
     if let Some(rendered) = raster_mark(bytes) {
@@ -330,164 +220,6 @@ fn raster_mark(bytes: &[u8]) -> Option<AnyElement> {
             .into_element(),
     )
 }
-
-pub fn action(label: impl Into<String>, primary: bool, run: impl Fn() + 'static) -> AnyElement {
-    let label = label.into();
-    lb::button()
-        .variant(if primary {
-            lb::ButtonVariant::Default
-        } else {
-            lb::ButtonVariant::Outline
-        })
-        .accessibility_label(label.clone())
-        .on_press(move |_: &_| run())
-        .child(label)
-        .into_element()
-}
-
-pub fn action_icon(
-    glyph: Icon,
-    label: impl Into<String>,
-    primary: bool,
-    run: impl Fn() + 'static,
-) -> AnyElement {
-    let label = label.into();
-    lb::button()
-        .variant(if primary {
-            lb::ButtonVariant::Default
-        } else {
-            lb::ButtonVariant::Outline
-        })
-        .accessibility_label(label.clone())
-        .on_press(move |_: &_| run())
-        .child(nsh_icon::icon(glyph).size(px(16.)))
-        .child(label)
-        .into_element()
-}
-
-/// A short lift and fade for content that replaces other content on a switch.
-pub fn switch_in() -> Motion {
-    let spec = MotionSpec::new(KeyframeTiming::new(180.0).easing(Easing::EaseOut))
-        .values(MotionChannel::Opacity, [0.0, 1.0])
-        .values(MotionChannel::TranslateY, [6.0, 0.0]);
-    motion().entering(spec)
-}
-
-/// A connected single-choice segmented control that exposes radio-group semantics.
-pub fn choices(
-    label: impl Into<String>,
-    value: impl Fn() -> String + 'static,
-    options: Vec<(String, String)>,
-    change: impl Fn(String) + 'static,
-) -> AnyElement {
-    let mut group = lb::toggle_group()
-        .variant(lb::ToggleVariant::Outline)
-        .role(Some(AccessibilityRole::Radiogroup))
-        .accessibility_label(label.into())
-        .value(move || Some(vec![SharedString::from(value())]))
-        .on_change(move |values: &Vec<SharedString>| {
-            if let Some(first) = values.first() {
-                change(first.to_string());
-            }
-        });
-    for (id, text) in options {
-        group = group.child(lb::toggle_group_item().value(id).child(text));
-    }
-    group.into_element()
-}
-
-pub fn disclosure(label: String, collapsed: bool, toggle: impl Fn() + 'static) -> AnyElement {
-    lb::button()
-        .variant(lb::ButtonVariant::Ghost)
-        .accessibility_label(label.clone())
-        .on_press(move |_: &_| toggle())
-        .child(
-            nsh_icon::icon(if collapsed {
-                Lucide::ChevronRight
-            } else {
-                Lucide::ChevronDown
-            })
-            .size(px(16.)),
-        )
-        .child(label)
-        .into_element()
-}
-
-pub fn primary_icon_action(glyph: Icon, label: String, run: impl Fn() + 'static) -> AnyElement {
-    lb::button()
-        .variant(lb::ButtonVariant::Default)
-        .accessibility_label(label.clone())
-        .on_press(move |_: &_| run())
-        .child(nsh_icon::icon(glyph).size(px(16.)))
-        .child(label)
-        .into_element()
-}
-
-/// An icon-only action button with a tooltip and an accessible name.
-pub fn icon_action(
-    glyph: Icon,
-    label: impl Into<String>,
-    variant: lb::ButtonVariant,
-    run: impl Fn() + 'static,
-) -> AnyElement {
-    icon_element_action(nsh_icon::icon(glyph).size(px(14.)), label, variant, run)
-}
-
-/// An icon-only action button whose glyph is a caller-provided element.
-pub fn icon_element_action(
-    glyph: impl IntoElement,
-    label: impl Into<String>,
-    variant: lb::ButtonVariant,
-    run: impl Fn() + 'static,
-) -> AnyElement {
-    let label = label.into();
-    lb::button()
-        .variant(variant)
-        .icon_only(true)
-        .accessibility_label(label.clone())
-        .tooltip(lb::tooltip().child(text(label)))
-        .on_press(move |_: &_| run())
-        .child(glyph)
-        .into_element()
-}
-
-/// A popover trigger shown as a ghost icon button with a tooltip and accessible name.
-pub fn icon_trigger(glyph: Icon, label: String) -> impl IntoElement {
-    lb::button()
-        .variant(lb::ButtonVariant::Ghost)
-        .icon_only(true)
-        .accessibility_label(label.clone())
-        .tooltip(lb::tooltip().child(text(label)))
-        .child(nsh_icon::icon(glyph).size(px(14.)))
-}
-pub fn field(label: String, draft: Signal<String>, masked: bool) -> AnyElement {
-    field_with_submit(label, draft, masked, || {})
-}
-
-pub fn field_with_submit(
-    label: String,
-    draft: Signal<String>,
-    masked: bool,
-    submit: impl Fn() + 'static,
-) -> AnyElement {
-    view()
-        .gap_1()
-        .child(text(label.clone()).text_sm())
-        .child(
-            lb::input()
-                .masked(masked)
-                .accessibility_label(label)
-                .value(move || Some(SharedString::from(draft.get())))
-                .on_change(move |value: &String| draft.set(value.clone()))
-                .on_submit(move |_: &String| submit()),
-        )
-        .into_element()
-}
-/// A labeled search field with a persistent search icon, capped on wide windows.
-pub fn search_box(label: String, draft: Signal<String>) -> AnyElement {
-    search_box_submit(label, draft, true, || {})
-}
-
 pub fn bind_shortcut(keys: &str, action: impl Fn() + 'static) {
     on_key_with(
         keys,
@@ -499,72 +231,8 @@ pub fn bind_shortcut(keys: &str, action: impl Fn() + 'static) {
     );
 }
 
-pub fn search_box_submit(
-    label: String,
-    draft: Signal<String>,
-    focus_shortcut: bool,
-    submit: impl Fn() + 'static,
-) -> AnyElement {
-    let field = component_ref::<lb::Input>();
-    if focus_shortcut {
-        bind_shortcut("mod+f", move || {
-            if let Some(input) = field.api::<lb::InputApi>() {
-                input.focus();
-            }
-        });
-    }
-    view()
-        .w_full()
-        .max_w(px(SEARCH_WIDTH))
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .child(
-            text(t!("search.label"))
-                .text_sm()
-                .text_color(|| theme().muted_foreground),
-        )
-        .child(
-            lb::input_group()
-                .flex_1()
-                .child(lb::input_group_addon().child(nsh_icon::icon(Lucide::Search).size(px(14.))))
-                .child(
-                    lb::input()
-                        .component_ref(&field)
-                        .on_submit(move |_: &String| submit())
-                        .placeholder(label.clone())
-                        .accessibility_label(label)
-                        .value(move || Some(SharedString::from(draft.get())))
-                        .on_change(move |value: &String| draft.set(value.clone())),
-                ),
-        )
-        .into_element()
-}
-pub fn heading(label: impl Into<String>) -> AnyElement {
-    text(label.into()).text_size(px(22.)).into_element()
-}
-pub fn toggle(label: String, enabled: Signal<bool>) -> AnyElement {
-    checkbox(
-        label,
-        move || enabled.get(),
-        move |value| enabled.set(value),
-    )
-}
-pub fn checkbox(
-    label: String,
-    checked: impl Fn() -> bool + 'static,
-    change: impl Fn(bool) + 'static,
-) -> AnyElement {
-    lb::checkbox()
-        .checked(checked)
-        .on_change(move |value: &bool| change(*value))
-        .child(text(label))
-        .into_element()
-}
-
-/// The brand mark for an agent id, falling back to a generic agent glyph.
 pub fn agent_icon(id: &str) -> AnyElement {
-    mark(
+    artwork(
         match id {
             "codex" => "codex-color",
             "claude" => "claudecode-color",

@@ -1,0 +1,38 @@
+{
+  "name": "Pica",
+  "cssVars": {
+    "theme": { "radius": "10px", "control-height": "34px" },
+    "light": {
+      "background": "#ffffff",
+      "foreground": "#172132",
+      "sidebar": "#f5f7fa",
+      "muted": "#eff3f8",
+      "muted-foreground": "#556579",
+      "border": "#e3e9ef",
+      "input": "#ced6e1",
+      "ring": "#3565ca",
+      "primary": "#2455b5",
+      "primary-foreground": "#ffffff",
+      "button-secondary": "#dfeafe",
+      "button-secondary-foreground": "#174899",
+      "toggle-pressed": "#dfeafe",
+      "toggle-pressed-foreground": "#174899"
+    },
+    "dark": {
+      "background": "#161a21",
+      "foreground": "#e9edf4",
+      "sidebar": "#11151b",
+      "muted": "#252c36",
+      "muted-foreground": "#a6b4c7",
+      "border": "#303945",
+      "input": "#465368",
+      "ring": "#8eafff",
+      "primary": "#99baff",
+      "primary-foreground": "#102244",
+      "button-secondary": "#233b61",
+      "button-secondary-foreground": "#c2d9ff",
+      "toggle-pressed": "#233b61",
+      "toggle-pressed-foreground": "#c2d9ff"
+    }
+  }
+}

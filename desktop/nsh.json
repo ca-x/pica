@@ -1,10 +1,16 @@
 {
   "name": "Pica",
   "id": "org.czyt.pica",
-  "version": "0.2.23",
+  "version": "0.2.24",
   "icon": "pica.png",
-  "updater": { "github": "ca-x/pica" },
-  "build": 23,
+  "updater": {
+    "github": "ca-x/pica"
+  },
+  "build": 24,
   "rust": ".",
-  "root": "App"
+  "entry": "App.tsx",
+  "theme": "theme.json",
+  "dependencies": {
+    "nsh-icon-lucide": "0.2.5"
+  }
 }

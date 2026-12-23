@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-const API: &str = "https://api.github.com/repos/ca-x/pica/releases/latest";
+const API: &str = "https://api.github.com/repos/ca-x/pica/releases";
 const RELEASES: &str = "https://github.com/ca-x/pica/releases";
 const MAX_DOWNLOAD: u64 = 256 << 20;
 
@@ -146,6 +146,13 @@ pub enum Edition {
 }
 
 impl Edition {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop-v",
+            Self::Terminal => "cli-v",
+        }
+    }
+
     fn binary(self) -> &'static str {
         match self {
             Self::Desktop => "pica-desktop",
@@ -163,18 +170,53 @@ impl Edition {
 }
 
 pub struct Release {
+    current: semver::Version,
     version: String,
     edition: Edition,
     digest: Option<String>,
 }
 
-fn stable(tag: &str) -> Result<Option<String>> {
-    let version = semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag))?;
+fn stable(version: &str) -> Result<semver::Version> {
+    let version = semver::Version::parse(version)?;
     ensure!(
         version.pre.is_empty() && version.build.is_empty(),
         "Unexpected release tag"
     );
-    Ok((version > semver::Version::parse(env!("CARGO_PKG_VERSION"))?).then(|| version.to_string()))
+    Ok(version)
+}
+
+// Releases are shared by two independently versioned clients. Never use the
+// repository-wide latest tag (or a manifest belonging to the other client).
+fn candidate(
+    page: &[serde_json::Value],
+    edition: Edition,
+    current: &semver::Version,
+) -> Option<Release> {
+    let asset = edition.asset();
+    page.iter()
+        .filter_map(|info| {
+            if info["draft"] != false || info["prerelease"] != false {
+                return None;
+            }
+            let version =
+                stable(info["tag_name"].as_str()?.strip_prefix(edition.prefix())?).ok()?;
+            let file = info["assets"]
+                .as_array()?
+                .iter()
+                .find(|item| item["name"] == asset && item["state"] == "uploaded")?;
+            let digest = file["digest"]
+                .as_str()
+                .and_then(|s| s.strip_prefix("sha256:"))
+                .map(str::to_owned);
+            Some((version, digest))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(version, digest)| Release {
+            current: current.clone(),
+            version: version.to_string(),
+            edition,
+            digest,
+        })
 }
 
 fn gh_token() -> Option<String> {
@@ -197,49 +239,30 @@ fn metadata(response: Response) -> Result<serde_json::Value> {
     Ok(serde_json::from_reader(response.take(2 << 20))?)
 }
 
-pub fn check(settings: &Settings, edition: Edition) -> Result<Option<Release>> {
+/// `current` must come from the calling binary, not the shared library crate.
+pub fn check(settings: &Settings, edition: Edition, current: &str) -> Result<Option<Release>> {
+    let current = stable(current)?;
     let client = settings.client(true)?;
-    // Never forward credentials to release downloads, redirect targets or other hosts.
-    let mut request = client.get(API);
-    if let Some(token) = gh_token() {
-        request = request.bearer_auth(token);
+    let token = gh_token();
+    const PAGE: usize = 15;
+    // Walk past runs of releases of just the other client. v0.2.23 was
+    // the last combined release and predates both independent channels.
+    for number in 1..=20 {
+        let mut request = client.get(format!("{API}?per_page={PAGE}&page={number}"));
+        // Never forward credentials to release downloads or redirect targets.
+        if let Some(token) = &token {
+            request = request.bearer_auth(token);
+        }
+        let response = metadata(request.send()?)?;
+        let page = response.as_array().context("Missing release list")?;
+        if let Some(release) = candidate(page, edition, &current) {
+            return Ok((stable(&release.version)? > current).then_some(release));
+        }
+        if page.len() < PAGE || page.iter().any(|r| r["tag_name"] == "v0.2.23") {
+            return Ok(None);
+        }
     }
-    let (version, digest) = match request
-        .send()
-        .map_err(anyhow::Error::from)
-        .and_then(metadata)
-    {
-        Ok(info) => {
-            let version = stable(info["tag_name"].as_str().context("Missing release tag")?)?;
-            let asset = edition.asset();
-            let digest = info["assets"]
-                .as_array()
-                .and_then(|assets| assets.iter().find(|item| item["name"] == asset))
-                .and_then(|item| item["digest"].as_str())
-                .and_then(|s| s.strip_prefix("sha256:"))
-                .map(str::to_owned);
-            (version, digest)
-        }
-        Err(_) => {
-            let manifest = metadata(
-                settings
-                    .client(false)?
-                    .get(format!("{RELEASES}/latest/download/latest.json"))
-                    .timeout(Duration::from_secs(15))
-                    .send()?,
-            )?;
-            ensure!(manifest["id"] == "org.czyt.pica", "Unexpected application");
-            (
-                stable(manifest["version"].as_str().context("Missing version")?)?,
-                None,
-            )
-        }
-    };
-    Ok(version.map(|version| Release {
-        version,
-        edition,
-        digest,
-    }))
+    anyhow::bail!("No matching release in recent history")
 }
 
 /// Starts the installed executable again after an in-place update.
@@ -291,6 +314,22 @@ fn shell_execute_runas(exe: &Path) -> Result<()> {
 }
 
 impl Release {
+    fn tag(&self) -> String {
+        format!("{}{}", self.edition.prefix(), self.version)
+    }
+
+    pub fn page_url(&self) -> String {
+        format!("{RELEASES}/tag/{}", self.tag())
+    }
+
+    fn base_url(&self) -> String {
+        format!("{RELEASES}/download/{}", self.tag())
+    }
+
+    pub fn manifest_url(&self) -> String {
+        format!("{}/latest.json", self.base_url())
+    }
+
     pub fn version(&self) -> &str {
         &self.version
     }
@@ -307,9 +346,9 @@ impl Release {
     ) -> Result<()> {
         let exe = std::env::current_exe()?;
         ensure!(owner(&exe).is_none(), "Managed installation");
-        ensure!(stable(&self.version)?.is_some(), "Invalid update");
+        ensure!(stable(&self.version)? > self.current, "Invalid update");
         let client = settings.client(false)?;
-        let base = format!("{RELEASES}/download/v{}", self.version);
+        let base = self.base_url();
         let name = self.edition.asset();
         let expected = if let Some(digest) = self.digest {
             digest
@@ -423,11 +462,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn separate_update_channels() -> Result<()> {
+        use serde_json::json;
+        let desktop = Edition::Desktop;
+        let cli = Edition::Terminal;
+        let entry = |tag: &str, edition: Edition| {
+            json!({
+                "tag_name":tag, "prerelease":false, "draft":false,
+                "assets":[{"name":edition.asset(),"state":"uploaded","digest":"sha256:abc"}]
+            })
+        };
+        let mut draft = entry("desktop-v10.0.0", desktop);
+        draft["draft"] = json!(true);
+        let mut pre = entry("cli-v10.0.0", cli);
+        pre["prerelease"] = json!(true);
+        let page = [
+            draft,
+            pre,
+            entry("v9.0.0", desktop),
+            entry("desktop-v8.0.0", cli),
+            entry("desktop-v7.0.0-rc1", desktop),
+            entry("cli-v6.0.0", desktop),
+            entry("cli-v2.0.0", cli),
+            entry("desktop-v1.0.9", desktop),
+            entry("desktop-v1.0.10", desktop),
+        ];
+        let current = stable("1.0.9")?;
+        assert!(candidate(&page[..7], desktop, &current).is_none());
+        let gui = candidate(&page, desktop, &current).unwrap();
+        assert_eq!(gui.version(), "1.0.10");
+        assert_eq!(
+            gui.manifest_url(),
+            format!("{RELEASES}/download/desktop-v1.0.10/latest.json")
+        );
+        assert_eq!(gui.page_url(), format!("{RELEASES}/tag/desktop-v1.0.10"));
+        let terminal = candidate(&page, cli, &stable("3.0.0")?).unwrap();
+        assert_eq!(
+            terminal.base_url(),
+            format!("{RELEASES}/download/cli-v2.0.0")
+        );
+        assert!(stable(terminal.version())? < terminal.current);
+        assert_eq!(terminal.digest.as_deref(), Some("abc"));
+        Ok(())
+    }
+
+    #[test]
     fn update_policy_and_proxy_roundtrip() -> Result<()> {
-        assert!(stable("v0.0.1")?.is_none());
-        assert!(stable("v999.0.0")?.is_some());
-        assert!(stable("v999.0.0-beta").is_err());
-        assert!(stable("v999.0.0/other").is_err());
+        assert!(stable("0.0.1")? < stable("999.0.0")?);
+        assert!(stable("999.0.0-beta").is_err());
+        assert!(stable("999.0.0/other").is_err());
         assert!(owner(Path::new("/opt/homebrew/Cellar/pica/1/bin/pica")).is_some());
         assert!(owner(Path::new("/nix/store/foo/bin/pica")).is_some());
         let temp = tempfile::tempdir()?;

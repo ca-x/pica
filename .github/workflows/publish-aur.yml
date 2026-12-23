@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Latest stable release (vX.Y.Z)
+        description: Latest stable client release (cli-vX.Y.Z or desktop-vX.Y.Z)
         required: true
         type: string
   workflow_call:
@@ -18,39 +18,43 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: aur-pica
+  group: aur-${{ startsWith(inputs.tag, 'desktop-v') && 'pica-desktop' || 'pica' }}
   cancel-in-progress: false
 jobs:
   publish:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        package: [pica, pica-desktop]
     steps:
       - uses: actions/checkout@v6
-      - name: Verify latest stable release and pin checksum
+      - name: Verify client release and pin checksum
+        id: client
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-          PACKAGE: ${{ matrix.package }}
         run: |
           set -euo pipefail
-          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$(gh release view --json tagName --jq .tagName)" = "$TAG"
-          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
+          [[ $TAG =~ ^(desktop|cli)-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          channel=${BASH_REMATCH[1]}
+          case "$channel" in
+            desktop) PACKAGE=pica-desktop ;;
+            cli) PACKAGE=pica ;;
+          esac
+          echo "package=$PACKAGE" >> "$GITHUB_OUTPUT"
+          latest=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+            | grep -Ex "${channel}-v[0-9]+[.][0-9]+[.][0-9]+" | sort -V | tail -1)
+          test "$latest" = "$TAG"
           asset="$PACKAGE-linux-x86_64.tar.gz"
           gh release download "$TAG" -p SHA256SUMS -p "$asset"
           digest=$(awk -v file="$asset" '$2 == file {print $1}' SHA256SUMS)
           [[ $digest =~ ^[0-9a-f]{64}$ ]]
           echo "$digest  $asset" | sha256sum --check
-          sed -i -e "s/^pkgver=.*/pkgver=${TAG#v}/" -e "s/^sha256sums=.*/sha256sums=('$digest')/" "$PACKAGE-bin/PKGBUILD"
+          sed -i -e "s/^pkgver=.*/pkgver=${TAG#*-v}/" -e "s/^sha256sums=.*/sha256sums=('$digest')/" "$PACKAGE-bin/PKGBUILD"
       - uses: KSXGitHub/github-actions-deploy-aur@da03e160361ce01bf087e790b6ffd196d7dccff7
         with:
-          pkgname: ${{ matrix.package }}-bin
-          pkgbuild: ./${{ matrix.package }}-bin/PKGBUILD
+          pkgname: ${{ steps.client.outputs.package }}-bin
+          pkgbuild: ./${{ steps.client.outputs.package }}-bin/PKGBUILD
           updpkgsums: false
           test: true
           commit_username: ${{ secrets.AUR_USERNAME }}

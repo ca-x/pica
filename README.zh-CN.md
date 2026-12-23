@@ -1,6 +1,6 @@
 # Pica
 
-[English](README.md) · **简体中文** · [下载最新版](https://github.com/ca-x/pica/releases/latest)
+[English](README.md) · **简体中文** · [下载各版本](https://github.com/ca-x/pica/releases)
 
 用 Pica 为 Codex、Claude Code、Gemini CLI 等 Agent 选择模型，预览并保存配置。你可以连接远程 Magpie，也可以直接使用自己的 API 密钥。
 
@@ -21,7 +21,7 @@ AUR 提供两个独立的包，按需安装。以下命令使用 `yay`，也可�
 
 ### Windows、macOS 和 Linux
 
-打开[下载页](https://github.com/ca-x/pica/releases/latest)，在 Assets 中选择对应的压缩包。
+打开[桌面版发布页](https://github.com/ca-x/pica/releases?q=desktop-v)或[CLI 发布页](https://github.com/ca-x/pica/releases?q=cli-v)，在 Assets 中选择对应的压缩包。首个独立 CLI 版本发布前，终端版请下载 [v0.2.23](https://github.com/ca-x/pica/releases/tag/v0.2.23)。
 
 | 系统 | 桌面版 | 终端版 |
 | --- | --- | --- |
@@ -31,7 +31,21 @@ AUR 提供两个独立的包，按需安装。以下命令使用 `yay`，也可�
 
 解压后打开 `pica-desktop`。如果下载的是终端版，在解压目录运行 `./pica`。Windows 用户在 PowerShell 中运行 `.\pica.exe`。
 
+### 从源码构建桌面版
+
+构建时需要 Rust、NSH 0.10.1 和相应平台的开发库。独立程序内嵌 TSX 编译产物，运行时不需要 Node.js、NSH CLI 或单独的 JS 文件。Linux 仍需 GTK 4 等系统库。
+
+```sh
+cd desktop
+nsh check
+nsh build --release
+cargo test --release --locked --features standalone
+cargo build --release --locked --features standalone
+```
+
 ## 更新 Pica
+
+桌面版 (`desktop-vX.Y.Z` → `pica-desktop-bin`) 与终端版 (`cli-vX.Y.Z` → `pica-bin`) 独立发布，分别检查各自的稳定版本。**从 v0.2.23 及更早的合并版迁移时，请手动下载对应客户端一次，或通过 AUR 更新。**
 
 独立桌面版和交互式终端默认启动时检查更新，安装前询问。打开「关于 → 自动更新」可关闭检查，或开启后台自动下载、安装并重启。完整应用包由 NSH 更新。独立程序下载对应平台的发布包，校验 SHA-256 后替换。包管理器安装的版本请通过原渠道更新。
 

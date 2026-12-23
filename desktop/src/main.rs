@@ -1,4 +1,4 @@
-//! Runs the Rust application directly on the machine's native backend.
+//! Run the same TSX workspace as `nsh package`, embedded for standalone distribution.
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
@@ -12,8 +12,9 @@ use nsh_platform_windows as platform;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn main() -> impl std::process::Termination {
     env_logger::init();
+    platform::set_ui_sets(nsh_app_pica::ui_sets());
     platform::run_app(
-        platform::AppSource::Rust(nsh_app_pica::root()),
+        platform::AppSource::Bundle(nsh_app_pica::bundle()),
         platform::AppOptions {
             title: "Pica".to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -25,6 +26,4 @@ fn main() -> impl std::process::Termination {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-compile_error!(
-    "Run this binary on macOS, Windows or Linux; use the TSX entry with nsh run for iOS and Android."
-);
+compile_error!("Pica Desktop supports macOS, Windows and Linux.");

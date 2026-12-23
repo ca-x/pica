@@ -290,7 +290,9 @@ fn main() -> Result<()> {
                         "Update using your package manager"
                     )
                 )
-            } else if let Some(release) = updates::check(&settings, Edition::Terminal)? {
+            } else if let Some(release) =
+                updates::check(&settings, Edition::Terminal, env!("CARGO_PKG_VERSION"))?
+            {
                 let version = release.version().to_owned();
                 if check {
                     format!("Pica {version} · pica update")

@@ -1,11 +1,12 @@
-name: Build and release
+name: Release Desktop
 on:
   workflow_dispatch:
   pull_request:
+    paths-ignore: ['README*.md', 'docs/**', '**/PKGBUILD', '.github/workflows/publish-aur.yml', '.github/workflows/release-cli.yml', 'src/main.rs', 'src/tui.rs']
   push:
     branches: [main, master]
-    tags: ['v*']
-    paths-ignore: ['README*.md', 'docs/**', '**/PKGBUILD', '.github/workflows/publish-aur.yml']
+    tags: ['desktop-v*']
+    paths-ignore: ['README*.md', 'docs/**', '**/PKGBUILD', '.github/workflows/publish-aur.yml', '.github/workflows/release-cli.yml', 'src/main.rs', 'src/tui.rs']
 # Superseded branch and PR builds need no runner. Never interrupt a release.
 concurrency:
   group: pica-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
@@ -30,9 +31,9 @@ jobs:
           # An atomic branch + version tag push also schedules the full tag matrix.
           if [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF_TYPE == branch ]]; then
             version=$(jq -r .version desktop/nsh.json)
-            refs=$(git ls-remote --tags origin "refs/tags/v$version" "refs/tags/v$version^{}")
+            refs=$(git ls-remote --tags origin "refs/tags/desktop-v$version" "refs/tags/desktop-v$version^{}")
             if grep -q "^$GITHUB_SHA[[:space:]]" <<<"$refs"; then
-              echo "Tag v$version builds the same commit. Skipping the branch matrix."
+              echo "Tag desktop-v$version builds the same commit. Skipping the branch matrix."
               build=false
             fi
           fi
@@ -52,7 +53,7 @@ jobs:
           - { runner: macos-15, platform: macos, arch: aarch64 }
           - { runner: windows-latest, platform: windows, arch: x86_64 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -65,11 +66,25 @@ jobs:
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libxdo-dev libayatana-appindicator3-dev
+      - if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" >> $env:GITHUB_PATH
+      - name: Check and embed the desktop TSX entry
+        working-directory: desktop
+        shell: bash
+        run: |
+          nsh --version | grep -F '0.10.1'
+          nsh check
+          nsh build --release
       # Test the release profile so the builds below reuse optimized dependencies.
-      - run: cargo test --release --locked
-      - run: cargo test --release --locked --manifest-path desktop/Cargo.toml
-      - run: cargo build --release --locked
-      - run: cargo build --release --locked --manifest-path desktop/Cargo.toml
+      - run: cargo test --release --locked --manifest-path desktop/Cargo.toml --features standalone
+      - run: cargo build --release --locked --manifest-path desktop/Cargo.toml --features standalone
       - name: Verify Windows desktop icon resource
         if: runner.os == 'Windows'
         shell: pwsh
@@ -94,7 +109,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./.github/check-windows.ps1 -Executable (Resolve-Path target/release/nsh-app-pica.exe).Path
-      - name: Archive standalone binaries
+      - name: Archive standalone desktop binary
         shell: bash
         env:
           TARGET: ${{ matrix.platform }}-${{ matrix.arch }}
@@ -103,20 +118,9 @@ jobs:
           mkdir -p dist stage
           ext=''
           if [[ $RUNNER_OS == Windows ]]; then ext=.exe; fi
-          cp "target/release/pica$ext" stage/
           cp "target/release/nsh-app-pica$ext" "stage/pica-desktop$ext"
           cp desktop/pica.png desktop/icons/LICENSE stage/
-          tar -czf "dist/pica-$TARGET.tar.gz" -C stage "pica$ext"
           tar -czf "dist/pica-desktop-$TARGET.tar.gz" -C stage "pica-desktop$ext" pica.png LICENSE
-      - if: (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && runner.os != 'Windows'
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - if: (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          irm https://nsh.dev/install.ps1 | iex
-          "$env:LOCALAPPDATA\nsh\bin" >> $env:GITHUB_PATH
       - if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
@@ -134,11 +138,11 @@ jobs:
           ls dist/Pica-*-${{ matrix.platform }}-*
       - uses: actions/upload-artifact@v4
         with:
-          name: pica-${{ matrix.platform }}
+          name: pica-desktop-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
   release:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/desktop-v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -154,12 +158,13 @@ jobs:
           set -euo pipefail
           version=$(jq -r .version desktop/nsh.json)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [[ $GITHUB_EVENT_NAME == push ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
-          for file in Cargo.toml desktop/Cargo.toml; do
-            test "$(cargo metadata --manifest-path "$file" --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$version"
+          if [[ $GITHUB_EVENT_NAME == push ]]; then test "$GITHUB_REF_NAME" = "desktop-v$version"; fi
+          test "$(cargo metadata --manifest-path desktop/Cargo.toml --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$version"
+          for target in linux-x86_64 macos-aarch64 windows-x86_64; do
+            test -s "dist/pica-desktop-$target.tar.gz"
           done
           curl -fsSL https://nsh.dev/install.sh | sh
-          "$HOME/.local/bin/nsh" update-manifest --entry desktop dist/Pica-* --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version" -o dist
+          "$HOME/.local/bin/nsh" update-manifest --entry desktop dist/Pica-* --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/desktop-v$version" -o dist
           jq -e --arg version "$version" '.id == "org.czyt.pica" and .version == $version and (.platforms | has("linux-x86_64") and has("macos-aarch64") and has("windows-x86_64"))' dist/latest.json
           (cd dist && sha256sum -- * > SHA256SUMS)
       - uses: actions/upload-artifact@v4
@@ -167,13 +172,16 @@ jobs:
         with:
           name: release-preflight
           path: dist/*
-      - if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+      - if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
+          # Legacy clients read /releases/latest and only understand combined vX.Y.Z tags.
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --generate-notes \
+            --title "Pica Desktop ${GITHUB_REF_NAME#*-v}" \
+            --notes 'Download pica-desktop-* for a standalone executable, or Pica-* for the packaged app. From v0.2.23 or earlier, install this release manually once or update pica-desktop-bin via AUR. CLI releases are separate.' dist/*
   aur:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
     needs: release
     uses: ./.github/workflows/publish-aur.yml
     with:

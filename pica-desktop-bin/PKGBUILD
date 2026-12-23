@@ -9,7 +9,7 @@ depends=('gtk4' 'gcc-libs' 'glibc' 'libx11' 'libxkbcommon' 'wayland')
 optdepends=('pica: terminal interface')
 provides=('pica-desktop')
 conflicts=('pica-desktop')
-source=("pica-desktop-$pkgver.tar.gz::$url/releases/download/v$pkgver/pica-desktop-linux-x86_64.tar.gz")
+source=("pica-desktop-$pkgver.tar.gz::$url/releases/download/desktop-v$pkgver/pica-desktop-linux-x86_64.tar.gz")
 sha256sums=('RELEASE_SHA256')
 
 package() {

@@ -6,7 +6,7 @@ use nsh_core::{
         set_updater_transport,
     },
 };
-use nsh_longbridge as lb;
+
 use pica::{CloseAction, Preferences, Theme, updates};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -46,53 +46,8 @@ fn startup_state(desired: Option<bool>, _invalid_path: &str) -> Result<bool> {
     Ok(path.try_exists()?)
 }
 
-fn startup_row(session: Session) -> AnyElement {
-    dynamic(move || {
-        let mut row = preference(t!("prefs.launch"));
-        match session.startup.get() {
-            Startup::Loading => {
-                row = row.child(text(t!("prefs.launchChecking")).text_sm());
-            }
-            Startup::Unknown => {
-                row = row
-                    .child(
-                        text(t!("prefs.launchUnknownState"))
-                            .text_sm()
-                            .text_color(|| theme().muted_foreground),
-                    )
-                    .child(icon_action(
-                        Lucide::RefreshCw,
-                        t!("prefs.launchRetry"),
-                        lb::ButtonVariant::Outline,
-                        move || session.refresh_startup(None),
-                    ));
-            }
-            Startup::Ready(enabled) => {
-                row = row.child(
-                    lb::switch()
-                        .checked(move || enabled)
-                        .accessibility_label(t!("prefs.launchToggle"))
-                        .on_change(move |checked: &bool| session.refresh_startup(Some(*checked))),
-                );
-            }
-        }
-        row.into_element()
-    })
-    .into_element()
-}
-
 pub fn appearance(prefs: Preferences) {
     use nsh_longbridge::labels::Label;
-    // The app's selection blue, light and dark: a selected option, tab or
-    // navigation row has to read at a glance, on the default neutral theme.
-    let selection = nsh_core::element::AdaptiveColor::rgb(0xDBEAFE, 0x1E3A8A);
-    let selection_foreground = nsh_core::element::AdaptiveColor::rgb(0x1E40AF, 0xDBEAFE);
-    let mut tokens = nsh_core::element::Tokens::default();
-    tokens.set_color("toggle-pressed", selection);
-    tokens.set_color("toggle-pressed-foreground", selection_foreground);
-    tokens.set_color("button-secondary", selection);
-    tokens.set_color("button-secondary-foreground", selection_foreground);
-    set_tokens(tokens);
     nsh_longbridge::set_translator(|label| {
         Some(
             match label {
@@ -157,61 +112,59 @@ impl Session {
             }
         });
     }
-    pub fn install_close_handler(self) {
-        let asking = signal(false);
-        let app_window = current_window();
-        app_window.clone().on_close_press(move |reason| {
-            if reason == nsh_core::desktop::CloseReason::System {
-                quit();
-                return;
-            }
-            if asking.get_untracked() {
-                return;
-            }
-            match self.prefs.get_untracked().close_action {
-                CloseAction::Tray => app_window.hide(),
-                CloseAction::Quit => quit(),
-                CloseAction::Ask => {
-                    let app_window = app_window.clone();
-                    asking.set(true);
-                    let answer = nsh_base::alert_dialog()
-                        .title(t!("close.title"))
-                        .description(t!("close.detail"))
-                        .action("quit", t!("app.quit"))
-                        .action("tray", t!("app.hide"))
-                        .cancel("cancel", t!("editor.cancel"))
-                        .close_on_escape(true)
-                        .show();
-                    self.task(async move {
-                        let result = answer.await;
-                        asking.set(false);
-                        let choice = match result {
-                            Ok(result) => result.action,
-                            Err(err) => {
-                                self.fail(err);
-                                return;
-                            }
-                        };
-                        let close_action = match choice.as_deref() {
-                            Some("tray") => CloseAction::Tray,
-                            Some("quit") => CloseAction::Quit,
-                            _ => return,
-                        };
-                        self.change(Preferences {
-                            close_action,
-                            ..self.prefs.get_untracked()
-                        });
-                        if close_action == CloseAction::Tray {
-                            app_window.hide()
-                        } else {
-                            quit()
+    pub fn close(self, system: bool) {
+        let asking = self.asking;
+        let app_window = self.owner.run(current_window);
+        if system {
+            quit();
+            return;
+        }
+        if asking.get_untracked() {
+            return;
+        }
+        match self.prefs.get_untracked().close_action {
+            CloseAction::Tray => app_window.hide(),
+            CloseAction::Quit => quit(),
+            CloseAction::Ask => {
+                let app_window = app_window.clone();
+                asking.set(true);
+                let answer = nsh_base::alert_dialog()
+                    .title(t!("close.title"))
+                    .description(t!("close.detail"))
+                    .action("quit", t!("app.quit"))
+                    .action("tray", t!("app.hide"))
+                    .cancel("cancel", t!("editor.cancel"))
+                    .close_on_escape(true)
+                    .show();
+                self.task(async move {
+                    let result = answer.await;
+                    asking.set(false);
+                    let choice = match result {
+                        Ok(result) => result.action,
+                        Err(err) => {
+                            self.fail(err);
+                            return;
                         }
+                    };
+                    let close_action = match choice.as_deref() {
+                        Some("tray") => CloseAction::Tray,
+                        Some("quit") => CloseAction::Quit,
+                        _ => return,
+                    };
+                    self.change(Preferences {
+                        close_action,
+                        ..self.prefs.get_untracked()
                     });
-                }
+                    if close_action == CloseAction::Tray {
+                        app_window.hide()
+                    } else {
+                        quit()
+                    }
+                });
             }
-        });
+        }
     }
-    fn change(self, prefs: Preferences) {
+    pub(super) fn change(self, prefs: Preferences) {
         if let Err(err) = home().and_then(|root| prefs.save(&root)) {
             self.fail(err.to_string());
             return;
@@ -275,9 +228,7 @@ impl Session {
             (Some("get"), update) => {
                 let opened = match update {
                     Some(update) => update.open_url().await,
-                    None => {
-                        open_url("https://github.com/ca-x/pica/releases/latest".to_owned()).await
-                    }
+                    None => open_url(release.page_url()).await,
                 };
                 if !opened {
                     self.fail(t!("update.error"));
@@ -301,7 +252,22 @@ impl Session {
             return;
         }
         let auto_install = quiet && settings.install;
+        // NSH registers a single process-wide transport. Point its GitHub
+        // manifest lookup at the desktop tag selected for this check.
+        static MANIFEST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
         set_updater_transport(|url, from, sink| {
+            let pinned;
+            let url = if url == "https://github.com/ca-x/pica/releases/latest/download/latest.json"
+            {
+                pinned = MANIFEST
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .ok_or("No desktop release selected")?;
+                &pinned
+            } else {
+                url
+            };
             home()
                 .and_then(|root| updates::Settings::load(&root))
                 .and_then(|settings| updates::download(&settings, url, from, sink))
@@ -323,8 +289,12 @@ impl Session {
                             .join("../Resources/nsh/assets/nsh-updater.json")
                             .is_file()
                 });
-                Ok(updates::check(&settings, updates::Edition::Desktop)?
-                    .map(|release| (package, bundled, release)))
+                Ok(updates::check(
+                    &settings,
+                    updates::Edition::Desktop,
+                    env!("CARGO_PKG_VERSION"),
+                )?
+                .map(|release| (package, bundled, release)))
             })
             .await;
             match result {
@@ -356,6 +326,7 @@ impl Session {
                     self.offer_update(release, None, true).await;
                 }
                 Ok(Ok(Some((None, true, release)))) => {
+                    *MANIFEST.lock().unwrap() = Some(release.manifest_url());
                     let pending = Rc::new(std::cell::RefCell::new(None));
                     let captured = pending.clone();
                     set_update_presenter(move |prompt| {
@@ -391,335 +362,4 @@ impl Session {
             self.checking.set(false);
         });
     }
-}
-fn section(title: String) -> nsh_core::element::View {
-    view().gap_2().child(
-        view()
-            .flex_row()
-            .items_center()
-            .gap_3()
-            .child(text(title).text_size(px(17.)))
-            .child(view().flex_1().h(px(1.)).bg(|| theme().border)),
-    )
-}
-
-fn preference(label: String) -> nsh_core::element::View {
-    toolbar().child(text(label).w(px(164.)))
-}
-
-pub fn page(session: Session) -> AnyElement {
-    let _ = session.prefs.get();
-    let closing = preference(t!("prefs.close")).child(choices(
-        t!("prefs.close"),
-        move || {
-            match session.prefs.get().close_action {
-                CloseAction::Ask => "ask",
-                CloseAction::Tray => "tray",
-                CloseAction::Quit => "quit",
-            }
-            .to_owned()
-        },
-        vec![
-            ("ask".into(), t!("prefs.ask")),
-            ("tray".into(), t!("app.hide")),
-            ("quit".into(), t!("app.quit")),
-        ],
-        move |value| {
-            let close_action = match value.as_str() {
-                "tray" => CloseAction::Tray,
-                "quit" => CloseAction::Quit,
-                _ => CloseAction::Ask,
-            };
-            session.change(Preferences {
-                close_action,
-                ..session.prefs.get_untracked()
-            });
-        },
-    ));
-    let modes = preference(t!("prefs.theme")).child(choices(
-        t!("prefs.theme"),
-        move || {
-            match session.prefs.get().theme {
-                Theme::System => "system",
-                Theme::Light => "light",
-                Theme::Dark => "dark",
-            }
-            .to_owned()
-        },
-        vec![
-            ("system".into(), t!("prefs.system")),
-            ("light".into(), t!("prefs.light")),
-            ("dark".into(), t!("prefs.dark")),
-        ],
-        move |value| {
-            let theme = match value.as_str() {
-                "light" => Theme::Light,
-                "dark" => Theme::Dark,
-                _ => Theme::System,
-            };
-            session.change(Preferences {
-                theme,
-                ..session.prefs.get_untracked()
-            });
-        },
-    ));
-    let languages = preference(t!("prefs.language")).child(choices(
-        t!("prefs.language"),
-        move || {
-            (if session.prefs.get().english {
-                "en"
-            } else {
-                "zh"
-            })
-            .to_owned()
-        },
-        vec![
-            ("zh".into(), "简体中文".into()),
-            ("en".into(), "English".into()),
-        ],
-        move |value| {
-            let english = value == "en";
-            let current = session.prefs.get_untracked();
-            if current.english != english {
-                session.change(Preferences { english, ..current });
-            }
-        },
-    ));
-    let sync_toggle = lb::switch()
-        .checked(move || session.prefs.get().sync_minutes != 0)
-        .on_change(move |enabled: &bool| {
-            let current = session.prefs.get_untracked();
-            session.change(Preferences {
-                sync_minutes: if *enabled {
-                    if current.sync_minutes == 0 {
-                        5
-                    } else {
-                        current.sync_minutes
-                    }
-                } else {
-                    0
-                },
-                ..current
-            });
-        })
-        .child(text(t!("prefs.syncEnable")));
-    let intervals = choices(
-        t!("prefs.sync"),
-        move || {
-            let minutes = session.prefs.get().sync_minutes;
-            if minutes == 0 {
-                "off".to_owned()
-            } else {
-                minutes.to_string()
-            }
-        },
-        [1u16, 5, 15, 30, 60]
-            .into_iter()
-            .map(|minutes| (minutes.to_string(), t!("prefs.minutes", count = minutes)))
-            .collect(),
-        move |value| {
-            let Ok(minutes) = value.parse::<u16>() else {
-                return;
-            };
-            session.change(Preferences {
-                sync_minutes: minutes,
-                ..session.prefs.get_untracked()
-            });
-        },
-    );
-    let syncs = section(t!("prefs.sync"))
-        .child(sync_toggle)
-        .child(intervals)
-        .child(
-            text(t!("prefs.syncHint"))
-                .text_sm()
-                .text_color(|| theme().muted_foreground),
-        );
-    let mode = preference(t!("skills.mode")).child(choices(
-        t!("skills.mode"),
-        move || {
-            (if session.prefs.get().link_skills {
-                "link"
-            } else {
-                "copy"
-            })
-            .to_owned()
-        },
-        vec![
-            ("copy".into(), t!("skills.copy")),
-            ("link".into(), t!("skills.link")),
-        ],
-        move |value| {
-            let link_skills = value == "link";
-            let current = session.prefs.get_untracked();
-            if current.link_skills != link_skills {
-                session.change(Preferences {
-                    link_skills,
-                    ..current
-                });
-            }
-        },
-    ));
-    let auto_update = lb::switch()
-        .checked(move || session.prefs.get().auto_update_skills)
-        .accessibility_label(t!("prefs.skillAutoUpdate"))
-        .on_change(move |enabled: &bool| {
-            let current = session.prefs.get_untracked();
-            if current.auto_update_skills != *enabled {
-                session.change(Preferences {
-                    auto_update_skills: *enabled,
-                    ..current
-                });
-            }
-        })
-        .child(text(t!("prefs.skillAutoUpdate")));
-    scroll()
-        .flex_1()
-        .child(
-            view()
-                .w_full()
-                .gap_6()
-                .max_w(px(760.))
-                .child(section(t!("prefs.interface")).child(languages).child(modes))
-                .child(
-                    section(t!("prefs.window"))
-                        .child(startup_row(session))
-                        .child(closing),
-                )
-                .child(syncs)
-                .child(
-                    section(t!("prefs.skills"))
-                        .child(mode)
-                        .child(auto_update)
-                        .child(
-                            text(t!("prefs.skillAutoUpdateHint"))
-                                .text_sm()
-                                .text_color(|| theme().muted_foreground),
-                        )
-                        .child(dynamic(move || {
-                            let prefs = session.prefs.get();
-                            let message = if prefs.link_skills {
-                                if home().is_ok_and(|root| pica::symlinks_available(&root)) {
-                                    t!("skills.modeHint")
-                                } else {
-                                    t!("skills.linkUnavailable")
-                                }
-                            } else {
-                                t!("skills.copyHint")
-                            };
-                            text(message)
-                                .text_sm()
-                                .text_color(|| theme().muted_foreground)
-                                .into_element()
-                        })),
-                ),
-        )
-        .into_element()
-}
-
-pub fn about(session: Session, logo: ImageSrc) -> AnyElement {
-    let settings = home()
-        .and_then(|root| updates::Settings::load(&root))
-        .unwrap_or_default();
-    let automatic = signal(settings.automatic);
-    let install = signal(settings.install);
-    let proxy = signal(settings.proxy);
-    let open_link = |url: &'static str| {
-        move || {
-            session.task(async move {
-                if !open_url(url).await && session.section.get_untracked() == "about" {
-                    session.fail(t!("about.failed"));
-                }
-            });
-        }
-    };
-    let github = image(ImageSrc::svg_markup(include_str!("../icons/github.svg")))
-        .w(px(14.))
-        .h(px(14.));
-    let links = toolbar()
-        .child(icon_element_action(
-            github,
-            "GitHub",
-            lb::ButtonVariant::Outline,
-            open_link("https://github.com/ca-x/pica"),
-        ))
-        .child(icon_action(
-            Lucide::ScrollText,
-            t!("about.releases"),
-            lb::ButtonVariant::Outline,
-            open_link("https://github.com/ca-x/pica/releases"),
-        ))
-        .child(icon_action(
-            Lucide::Bug,
-            t!("about.issues"),
-            lb::ButtonVariant::Outline,
-            open_link("https://github.com/ca-x/pica/issues"),
-        ));
-    scroll()
-        .flex_1()
-        .child(
-            view()
-                .gap_6()
-                .max_w(px(760.))
-                .child(
-                    view()
-                        .gap_3()
-                        .child(
-                            toolbar()
-                                .child(image(logo).w(px(64.)).h(px(64.)))
-                                .child(heading(concat!("Pica ", env!("CARGO_PKG_VERSION")))),
-                        )
-                        .child(
-                            text(t!("about.description")).text_color(|| theme().muted_foreground),
-                        )
-                        .child(toolbar().child(dynamic(move || {
-                            if session.checking.get() {
-                                text(t!("update.checking")).into_element()
-                            } else {
-                                icon_action(
-                                    Lucide::RefreshCw,
-                                    t!("prefs.update"),
-                                    lb::ButtonVariant::Default,
-                                    move || session.update(false),
-                                )
-                            }
-                        }))),
-                )
-                .child(
-                    section(t!("update.settings"))
-                        .child(toggle(t!("update.auto"), automatic))
-                        .child(dynamic(move || {
-                            if automatic.get() {
-                                toggle(t!("update.silent"), install)
-                            } else {
-                                view().into_element()
-                            }
-                        }))
-                        .child(field(t!("update.proxy"), proxy, false))
-                        .child(
-                            text(t!("update.hint"))
-                                .text_sm()
-                                .text_color(|| theme().muted_foreground),
-                        )
-                        .child(toolbar().child(action_icon(
-                            Lucide::Check,
-                            t!("update.save"),
-                            false,
-                            move || {
-                                let settings = updates::Settings {
-                                    automatic: automatic.get(),
-                                    install: automatic.get() && install.get(),
-                                    proxy: proxy.get().trim().to_owned(),
-                                };
-                                if home().and_then(|root| settings.save(&root)).is_ok() {
-                                    session.note(t!("prefs.saved"));
-                                } else {
-                                    session.fail(t!("update.invalid"));
-                                }
-                            },
-                        ))),
-                )
-                .child(section(t!("about.links")).child(links)),
-        )
-        .into_element()
 }

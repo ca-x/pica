@@ -1,6 +1,6 @@
 # Pica
 
-**English** · [简体中文](README.zh-CN.md) · [Download the latest release](https://github.com/ca-x/pica/releases/latest)
+**English** · [简体中文](README.zh-CN.md) · [Downloads](https://github.com/ca-x/pica/releases)
 
 Use Pica to choose a model for Codex, Claude Code, Gemini CLI or another agent. Preview the configuration before you save it. Connect to a remote Magpie server or use your own API key.
 
@@ -21,7 +21,7 @@ Open Pica from your application menu or run `pica` in a terminal. Update AUR ins
 
 ### Windows, macOS and Linux
 
-Open the [latest release](https://github.com/ca-x/pica/releases/latest). Under Assets, download the archive for your system.
+Select a [desktop release](https://github.com/ca-x/pica/releases?q=desktop-v) or [CLI release](https://github.com/ca-x/pica/releases?q=cli-v), then download the archive for your system under Assets. Until the first separate CLI release, use [v0.2.23](https://github.com/ca-x/pica/releases/tag/v0.2.23) for the terminal.
 
 | System | Desktop app | CLI |
 | --- | --- | --- |
@@ -31,7 +31,21 @@ Open the [latest release](https://github.com/ca-x/pica/releases/latest). Under A
 
 Extract the archive and open `pica-desktop`. For the CLI, run `./pica` in the extracted folder. On Windows, run `.\pica.exe` in PowerShell.
 
+### Build the desktop app
+
+Building requires Rust, NSH 0.10.1 and platform development libraries. The standalone executable embeds the compiled TSX. No Node.js, NSH CLI or separate JS files are needed at runtime. Linux still requires system libraries including GTK 4.
+
+```sh
+cd desktop
+nsh check
+nsh build --release
+cargo test --release --locked --features standalone
+cargo build --release --locked --features standalone
+```
+
 ## Update Pica
+
+Desktop (`desktop-vX.Y.Z` → `pica-desktop-bin`) and CLI (`cli-vX.Y.Z` → `pica-bin`) release independently and check their own stable versions. **If upgrading from v0.2.23 or an earlier combined release, download your client manually once or use AUR.**
 
 The desktop app and interactive terminal check at startup and ask before installing by default. In **About → Automatic updates**, disable checks or opt into automatic download, installation and restart. NSH handles packaged apps. Standalone builds verify the platform archive against SHA-256 before replacing the executable. Update package-managed installations using their original package manager.
 
