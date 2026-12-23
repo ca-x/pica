@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Lock,
   Plus,
   RefreshCw,
   Search,
@@ -35,6 +36,7 @@ import {
   enabled,
   key,
   toggle,
+  updateTargets,
   type Skill,
   type SkillsData,
   type SkillState,
@@ -43,14 +45,43 @@ export type { SkillsData };
 type Page = Screen<SkillsData> & { individual: boolean };
 type Context = { page: Page; state: SkillState };
 type Row = Context & { row: Skill };
+function AgentMark(p: { id: string; badge?: string }) {
+  return (
+    <View class="relative w-6 h-6 items-center justify-center">
+      <Mark name={p.id} agent size={16} />
+      <If when={p.badge}>
+        {(badge) => (
+          <View
+            class={
+              badge() === Check
+                ? "absolute bottom-0 right-0 rounded-full bg-primary text-primary-foreground"
+                : "absolute bottom-0 right-0 rounded-full bg-background text-foreground"
+            }
+          >
+            <Icon icon={badge()} size={11} />
+          </View>
+        )}
+      </If>
+    </View>
+  );
+}
 function LocalControls(p: Row & { agent: string; label: string }) {
   const manage = (action: string) => p.state.manage(p.row, p.agent, action);
   return (
     <Popover
       trigger={
-        <Button variant="outline" accessibilityLabel={p.label} tooltip={<Tooltip>{p.label}</Tooltip>}>
-          <Mark name={p.agent} agent />
-          <Text>{t("skills.local")}</Text>
+        <Button
+          variant={p.page.individual ? "outline" : "ghost"}
+          size={p.page.individual ? "md" : "xs"}
+          iconOnly={!p.page.individual}
+          class={p.page.individual ? "" : "w-6 h-6"}
+          accessibilityLabel={p.label}
+          tooltip={<Tooltip>{p.label}</Tooltip>}
+        >
+          <AgentMark id={p.agent} badge={Lock} />
+          <If when={p.page.individual}>
+            <Text>{t("skills.local")}</Text>
+          </If>
         </Button>
       }
     >
@@ -81,26 +112,18 @@ function Assignment(p: Row & { agent: Option }) {
     <If
       when={status() === "Local"}
       else={
-        <>
-          <Button
-            variant={active() ? "secondary" : "outline"}
-            accessibilityLabel={label()}
-            tooltip={<Tooltip>{label()}</Tooltip>}
-            onPress={() => p.state.batch([p.row], [id()], active())}
-          >
-            <Mark name={id()} agent />
-            <If when={active()}>
-              <Icon icon={Check} size={14} />
-            </If>
-          </Button>
-          <If when={status() === "UpdateAvailable"}>
-            <IconAction
-              icon={RefreshCw}
-              label={t("resource.update")}
-              onPress={() => p.state.manage(p.row, id(), "update")}
-            />
-          </If>
-        </>
+        <Button
+          variant={active() ? "secondary" : "ghost"}
+          selected={active()}
+          iconOnly
+          size="xs"
+          class={active() ? "w-6 h-6" : "w-6 h-6 opacity-35 hover:opacity-100 focus-visible:opacity-100"}
+          accessibilityLabel={label()}
+          tooltip={<Tooltip>{label()}</Tooltip>}
+          onPress={() => p.state.batch([p.row], [id()], active())}
+        >
+          <AgentMark id={id()} badge={active() ? Check : undefined} />
+        </Button>
       }
     >
       <LocalControls page={p.page} state={p.state} row={p.row} agent={id()} label={label()} />
@@ -138,10 +161,13 @@ function SkillRow(p: Row) {
   const s = p.state;
   const agents = () => p.page.data.agents;
   const count = () => agents().filter((a) => enabled(p.row.assignments?.[a.value])).length;
+  const pending = () => updateTargets(p.row);
+  const expanded = signal(false);
+  const summary = () => [s.grouped() ? "" : p.row.name, p.row.detail].filter(Boolean).join(" · ");
   const modify = (op: string) => s.send(op, { name: p.row.name, id: p.row.id });
   return (
-    <View class="gap-2 py-4 px-2 border-b border-border hover:bg-muted/40">
-      <View class="flex-row items-center gap-3 flex-wrap">
+    <View class="gap-0.5 py-1.5 px-1 border-b border-border hover:bg-muted/40">
+      <View class="flex-row items-center gap-2 flex-wrap">
         <If when={s.selecting()}>
           <Checkbox
             accessibilityLabel={p.row.id}
@@ -149,10 +175,37 @@ function SkillRow(p: Row) {
             onChange={() => s.marked.update((values) => toggle(values, key(p.row)))}
           />
         </If>
-        <View class="flex-1 min-w-[152px] gap-1">
-          <Text class="font-semibold">{p.row.id}</Text>
-          <Text class="text-sm text-muted-foreground">{p.row.name || t("skills.local")}</Text>
-        </View>
+        <If
+          when={p.page.individual}
+          else={
+            <Button
+              variant="ghost"
+              size="xs"
+              class="flex-1 min-w-[152px] px-0"
+              expandable
+              expanded={expanded()}
+              accessibilityLabel={`${expanded() ? t("skills.collapse") : t("skills.expand")} · ${p.row.id}`}
+              onPress={() => expanded.set(!expanded())}
+            >
+              <View class="flex-1 flex-row items-center gap-2">
+                <Icon
+                  icon={expanded() ? ChevronDown : ChevronRight}
+                  size={14}
+                  class="text-muted-foreground"
+                />
+                <Text class="text-sm font-semibold truncate max-w-[60%]">{p.row.id}</Text>
+                <Text class="flex-1 truncate text-sm text-muted-foreground">
+                  {expanded() ? p.row.name : summary()}
+                </Text>
+              </View>
+            </Button>
+          }
+        >
+          <View class="flex-1 min-w-[152px] gap-1">
+            <Text class="font-semibold">{p.row.id}</Text>
+            <Text class="text-sm text-muted-foreground">{p.row.name || t("skills.local")}</Text>
+          </View>
+        </If>
         <If when={p.page.individual && !s.selecting()}>
           <IndividualActions state={s} page={p.page} row={p.row} />
         </If>
@@ -160,17 +213,29 @@ function SkillRow(p: Row) {
           <Text class="text-sm text-muted-foreground">
             {t("skills.enabledCount", { enabled: count(), total: agents().length })}
           </Text>
+          <If when={!s.selecting() && pending().length > 0}>
+            <Button
+              variant="ghost"
+              size="xs"
+              class="text-primary px-1 gap-1"
+              disabled={p.page.ui.busy}
+              onPress={() => s.send("update", { name: p.row.name, id: p.row.id, targets: pending() })}
+            >
+              <Icon icon={RefreshCw} size={14} />
+              <Text class="text-sm">{t("resource.update")}</Text>
+            </Button>
+          </If>
           <If when={p.row.library && !s.selecting()}>
-            <IconAction icon={RefreshCw} label={t("skills.refresh")} onPress={() => modify("install")} />
+            <IconAction icon={Download} label={t("skills.refresh")} onPress={() => modify("install")} />
             <IconAction icon={Trash} label={t("skills.forget")} onPress={() => modify("forget")} />
           </If>
         </If>
       </View>
-      <If when={p.row.detail}>
+      <If when={p.row.detail && (p.page.individual || expanded())}>
         <Text class="text-sm">{p.row.detail}</Text>
       </If>
       <If when={!p.page.individual}>
-        <View class="flex-row flex-wrap gap-2 items-center">
+        <View class="flex-row flex-wrap gap-[1px] items-center">
           <Each of={agents()} key={(o) => o.value}>
             {(agent) => <Assignment page={p.page} state={s} row={p.row} agent={agent()} />}
           </Each>
@@ -442,7 +507,7 @@ export function Skills(p: Page) {
       <List
         class="flex-1"
         each={s.groups()}
-        estimatedItemSize={102}
+        estimatedItemSize={p.individual ? 96 : 65}
         keyExtractor={(r) => ("source" in r ? `group:${r.source}` : key(r))}
       >
         {(row) => (

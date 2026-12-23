@@ -50,6 +50,8 @@
   "skills.searchAgent":"Search by skill, description or provider",
   "skills.shared":"Shared directory",
   "skills.localDeleteHint":"Move the local skill for %{agent} to the backup directory. This affects all agents sharing this folder.",
+  "skills.expand":"Expand skill details", "skills.collapse":"Collapse skill details",
+  "skills.updateHint":"Update only outdated copies for the agents above. Pica backs up each copy first and skips local edits.",
   "resource.update":"Update skill", "resource.removeSkill":"Remove skill", "resource.backup":"Provider: %{source}. Pica backs up the current copy for %{agent} and stops if local edits are found.",
   "option.max_threads":"Subagent concurrency limit", "option.subagent_effort":"Subagent thinking level", "option.extract_model":"Memory extraction model", "option.consolidation_model":"Memory consolidation model",
   "option.fable":"Fable model", "option.haiku_name":"Haiku display name", "option.sonnet_name":"Sonnet display name", "option.opus_name":"Opus display name", "option.fable_name":"Fable display name",

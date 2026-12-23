@@ -136,7 +136,8 @@ impl Draft {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
 pub(super) enum ModelTest {
     Running,
     Complete { passed: bool, text: String },
@@ -562,11 +563,7 @@ impl Session {
                 }
                 CatalogRow::Model(i) => {
                     let r = &rows[i];
-                    let test = match tests.get(&(r.source.clone(), r.id.clone())) {
-                        Some(ModelTest::Running) => Some((true, t!("models.testing"))),
-                        Some(ModelTest::Complete { passed, text }) => Some((*passed, text.clone())),
-                        None => None,
-                    };
+                    let test = tests.get(&(r.source.clone(), r.id.clone()));
                     json!({
                         "name":r.source,"id":r.id,"label":r.label,"icon":r.icon,"vendor":r.vendor,
                         "star":r.favorite,"test":test,"ids":groups.get(r.source.as_str())

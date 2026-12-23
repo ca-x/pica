@@ -318,6 +318,57 @@ fn browse() -> Result<(), String> {
     app.wait_for("写入")?;
     app.press_key("mod+s")?;
     app.wait_for("已追加")?;
+
+    // The catalog has a newer revision than both managed copies.
+    let current = Store::load(temp.path()).unwrap().sources["test"].clone();
+    let mut previous = current.clone();
+    previous
+        .skills
+        .get_mut("review")
+        .unwrap()
+        .insert("SKILL.md".into(), "b2xk".into());
+    for id in ["codex", "claude"] {
+        previous.apply(temp.path(), id, "skill", "review").unwrap();
+    }
+    app.press("技能")?;
+    app.wait_for("更新技能")?;
+    assert_eq!(
+        app.screen()
+            .texts()
+            .iter()
+            .filter(|&&s| s == "更新技能")
+            .count(),
+        1
+    );
+    app.press("展开技能详情 · review")?;
+    app.wait_for("收起技能详情 · review")?;
+    app.press("收起技能详情 · review")?;
+    app.press("更新技能")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
+    for id in ["codex", "claude"] {
+        assert_eq!(
+            current
+                .assignment(temp.path(), id, "skill", "review")
+                .unwrap(),
+            pica::Assignment::UpdateAvailable
+        );
+    }
+    app.press("更新技能")?;
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("更新技能".into()))?;
+    app.wait_for("已更新 2 · 已保留 0 · 失败 0")?;
+    assert!(!app.shows("更新技能"));
+    for id in ["codex", "claude"] {
+        assert_eq!(
+            current
+                .assignment(temp.path(), id, "skill", "review")
+                .unwrap(),
+            pica::Assignment::Assigned
+        );
+        current
+            .apply(temp.path(), id, "remove-skill", "review")
+            .unwrap();
+    }
+    app.press("MCP")?;
     app.press("技能")?;
     app.press("test   1")?;
     app.wait_for_gone("review", Duration::from_secs(2))?;

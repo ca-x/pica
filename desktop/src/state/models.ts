@@ -26,7 +26,7 @@ export type Model = {
   icon: string;
   vendor: string;
   star: boolean;
-  test: [boolean, string] | null;
+  test: { status: "running" } | { status: "complete"; passed: boolean; text: string } | null;
   ids: string[] | null;
 };
 export type Folder = { path: Target; count: number; folded: boolean };

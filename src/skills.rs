@@ -43,6 +43,13 @@ pub fn symlinks_available(root: &Path) -> bool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SkillOperation {
+    Install,
+    Remove,
+    Update,
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub struct SkillBatch {
     pub targets: BTreeSet<String>,
@@ -73,6 +80,27 @@ impl SkillBatch {
         english: bool,
         remove: bool,
     ) -> Result<String> {
+        let op = if remove {
+            SkillOperation::Remove
+        } else {
+            SkillOperation::Install
+        };
+        self.execute(root, store, english, op)
+    }
+
+    pub fn execute(
+        &self,
+        root: &Path,
+        store: &crate::Store,
+        english: bool,
+        op: SkillOperation,
+    ) -> Result<String> {
+        use SkillOperation::{Install, Remove, Update};
+        let (kind, verb) = match op {
+            Install => ("skill", if english { "Installed" } else { "已安装" }),
+            Remove => ("remove-skill", if english { "Removed" } else { "已移除" }),
+            Update => ("update-skill", if english { "Updated" } else { "已更新" }),
+        };
         ensure!(
             !self.targets.is_empty() && !self.skills.is_empty(),
             "Select skills and agents / 请选择技能和 Agent"
@@ -92,42 +120,33 @@ impl SkillBatch {
         for agent in &self.targets {
             folders.insert(folder(agent)?, agent);
         }
-        let link_requested = !remove && crate::Preferences::load(root)?.link_skills;
+        let link_requested = op != Remove && crate::Preferences::load(root)?.link_skills;
         let mode = if link_requested && symlinks_available(root) {
             LinkMode::Link
         } else {
             LinkMode::Copy
         };
-        let (mut installed, mut skipped) = (0, 0);
+        let (mut changed, mut skipped) = (0, 0);
         let mut failures = BTreeMap::<String, (usize, String)>::new();
         for agent in folders.values() {
             for (name, id) in &self.skills {
                 let source = store.source(name).context("Missing source")?;
-                match source.skill_status(root, agent, id) {
-                    Ok(status)
-                        if if remove {
+                let result = source.skill_status(root, agent, id).and_then(|status| {
+                    let eligible = match op {
+                        Install => status == Assignment::Available,
+                        Remove => {
                             matches!(status, Assignment::Assigned | Assignment::UpdateAvailable)
-                        } else {
-                            status == Assignment::Available
-                        } =>
-                    {
-                        match source.apply_skill(
-                            root,
-                            agent,
-                            id,
-                            if remove { "remove-skill" } else { "skill" },
-                            mode,
-                        ) {
-                            Ok(_) => installed += 1,
-                            Err(error) => {
-                                let entry = failures
-                                    .entry(error.to_string())
-                                    .or_insert_with(|| (0, format!("{agent}/{id}")));
-                                entry.0 += 1;
-                            }
                         }
+                        Update => status == Assignment::UpdateAvailable,
+                    };
+                    if eligible {
+                        source.apply_skill(root, agent, id, kind, mode)?;
                     }
-                    Ok(_) => skipped += 1,
+                    Ok(eligible)
+                });
+                match result {
+                    Ok(true) => changed += 1,
+                    Ok(false) => skipped += 1,
                     Err(error) => {
                         let entry = failures
                             .entry(error.to_string())
@@ -145,15 +164,9 @@ impl SkillBatch {
             _ => "",
         };
         let report = if english {
-            format!(
-                "{} {installed} · Kept {skipped} · Failed {failed}{note}",
-                if remove { "Removed" } else { "Installed" }
-            )
+            format!("{verb} {changed} · Kept {skipped} · Failed {failed}{note}")
         } else {
-            format!(
-                "{} {installed} · 已保留 {skipped} · 失败 {failed}{note}",
-                if remove { "已移除" } else { "已安装" }
-            )
+            format!("{verb} {changed} · 已保留 {skipped} · 失败 {failed}{note}")
         };
         if failed > 0 {
             let mut details: Vec<_> = failures
@@ -606,6 +619,40 @@ mod tests {
     fn installed(root: &Path) -> Result<String> {
         fs::read_to_string(root.join(folder("codex")?).join("skills/review/SKILL.md"))
             .map_err(Into::into)
+    }
+
+    #[test]
+    fn update_rechecks_each_agent_and_never_installs_missing_copies() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let mut store = Store::default();
+        store.sources.insert("owner/repo".into(), source("v2"));
+        let initial = source("v1");
+        for agent in ["codex", "claude", "gemini"] {
+            initial.apply_skill(root, agent, "review", "skill", LinkMode::Copy)?;
+        }
+        let batch = SkillBatch {
+            targets: ["codex", "claude", "gemini", "opencode"]
+                .map(String::from)
+                .into(),
+            skills: [("owner/repo".into(), "review".into())].into(),
+        };
+        let path =
+            |id| -> Result<PathBuf> { Ok(root.join(folder(id)?).join("skills/review/SKILL.md")) };
+        fs::write(path("gemini")?, "local")?;
+        assert_eq!(
+            batch.execute(root, &store, true, SkillOperation::Update)?,
+            "Updated 2 · Kept 2 · Failed 0"
+        );
+        assert_eq!(
+            batch.execute(root, &store, true, SkillOperation::Update)?,
+            "Updated 0 · Kept 4 · Failed 0"
+        );
+        assert_eq!(installed(root)?, "v2");
+        assert_eq!(fs::read_to_string(path("claude")?)?, "v2");
+        assert_eq!(fs::read_to_string(path("gemini")?)?, "local");
+        assert!(!path("opencode")?.exists());
+        Ok(())
     }
 
     #[test]

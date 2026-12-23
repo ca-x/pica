@@ -11,6 +11,9 @@ pub struct MarkProps {
     /// Resolve an Agent alias rather than a provider name.
     #[prop(default = false)]
     pub agent: Prop<bool>,
+    /// Artwork edge in logical pixels.
+    #[prop(default = 24.)]
+    pub size: Prop<f32>,
     /// Cached PNG or ICO, encoded as base64.
     #[prop(default = "".into())]
     pub favicon: Prop<SharedString>,
@@ -26,27 +29,30 @@ pub fn Mark(props: MarkProps) -> impl IntoElement {
     let MarkProps {
         name,
         agent,
+        size,
         favicon,
     } = props;
     dynamic(move || {
+        let edge = px(size.get());
         if agent.get() {
-            agent_icon(&name.get())
+            agent_icon(&name.get(), edge)
         } else {
             artwork(
                 &name.get().to_ascii_lowercase(),
                 &STANDARD
                     .decode(favicon.get().as_bytes())
                     .unwrap_or_default(),
+                edge,
             )
         }
     })
 }
 /// Renders a bundled SVG/PNG icon by id, or a letter tile when none matches.
 /// Favicon bytes take precedence when provided.
-pub fn artwork(id: &str, bytes: &[u8]) -> AnyElement {
+fn artwork(id: &str, bytes: &[u8], edge: Points) -> AnyElement {
     let id = id.strip_suffix("-chat").unwrap_or(id);
     let id = if id == "chat" { "openai" } else { id };
-    if let Some(rendered) = raster_mark(bytes) {
+    if let Some(rendered) = raster_mark(bytes, edge) {
         return rendered;
     }
     macro_rules! icons{($($name:literal),*)=>{match id{$($name=>Some(include_str!(concat!("../../icons/",$name,".svg")))),*,_=>None}}}
@@ -79,7 +85,7 @@ pub fn artwork(id: &str, bytes: &[u8]) -> AnyElement {
         "zcode",
         "zoo-code"
     )
-    .and_then(raster_mark)
+    .and_then(|bytes| raster_mark(bytes, edge))
     {
         return rendered;
     }
@@ -176,11 +182,11 @@ pub fn artwork(id: &str, bytes: &[u8]) -> AnyElement {
         "zed",
         "zhipu"
     ) {
-        let logo = image(ImageSrc::svg_markup(svg)).w_6().h_6();
+        let logo = image(ImageSrc::svg_markup(svg)).w(edge).h(edge);
         if svg.contains("currentColor") {
             view()
-                .w_6()
-                .h_6()
+                .w(edge)
+                .h(edge)
                 .items_center()
                 .justify_center()
                 .rounded(px(5.))
@@ -192,8 +198,8 @@ pub fn artwork(id: &str, bytes: &[u8]) -> AnyElement {
         }
     } else {
         view()
-            .w_6()
-            .h_6()
+            .w(edge)
+            .h(edge)
             .items_center()
             .justify_center()
             .rounded(px(6.))
@@ -203,7 +209,7 @@ pub fn artwork(id: &str, bytes: &[u8]) -> AnyElement {
     }
 }
 
-fn raster_mark(bytes: &[u8]) -> Option<AnyElement> {
+fn raster_mark(bytes: &[u8], edge: Points) -> Option<AnyElement> {
     let mut reader = ::image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -215,8 +221,8 @@ fn raster_mark(bytes: &[u8]) -> Option<AnyElement> {
     let icon = reader.decode().ok()?.thumbnail(48, 48).into_rgba8();
     Some(
         image(ImageSrc::rgba(icon.width(), icon.height(), icon.into_raw()))
-            .w_6()
-            .h_6()
+            .w(edge)
+            .h(edge)
             .into_element(),
     )
 }
@@ -231,7 +237,7 @@ pub fn bind_shortcut(keys: &str, action: impl Fn() + 'static) {
     );
 }
 
-pub fn agent_icon(id: &str) -> AnyElement {
+fn agent_icon(id: &str, edge: Points) -> AnyElement {
     artwork(
         match id {
             "codex" => "codex-color",
@@ -346,5 +352,6 @@ pub fn agent_icon(id: &str) -> AnyElement {
             _ => "agent",
         },
         &[],
+        edge,
     )
 }

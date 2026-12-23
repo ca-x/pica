@@ -1,6 +1,7 @@
 import { computed, List, Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
+  Activity,
   ArrowLeft,
   Check,
   ChevronDown,
@@ -12,11 +13,10 @@ import {
   Settings2,
   SlidersHorizontal,
   Star,
-  TestTube,
   X,
 } from "nsh-icon-lucide";
 import { Icon } from "nsh-icon";
-import { Button, Popover, ToggleGroup, ToggleGroupItem } from "nsh-longbridge";
+import { Button, Popover, ToggleGroup, ToggleGroupItem, Tooltip } from "nsh-longbridge";
 import { Mark } from "pica/native";
 import { Action, Empty, options, Pane, Picker, SearchBox, Toggle, type Screen, type Session } from "./Common";
 import { IconAction } from "./Sidebar";
@@ -121,6 +121,7 @@ function ModelRow(p: { row: Model; favicon: string; agent?: Agent; ui: Session; 
   const command = (op: string) =>
     p.state.send(op, { name: p.row.name, id: selected().id, star: !p.row.star });
   const edit = () => p.state.edit(p.row.name, selected().id);
+  const testing = () => p.row.test?.status === "running";
   return (
     <View class="py-3 px-2 gap-2 border-b border-border hover:bg-muted/40">
       <View class="flex-row items-center gap-3 flex-wrap">
@@ -176,7 +177,19 @@ function ModelRow(p: { row: Model; favicon: string; agent?: Agent; ui: Session; 
             when={p.agent}
             else={
               <>
-                <IconAction icon={TestTube} label={t("models.test")} onPress={() => command("test")} />
+                <Button
+                  variant="ghost"
+                  iconOnly
+                  class="hover:text-primary"
+                  loading={testing()}
+                  accessibilityLabel={testing() ? t("models.testing") : t("models.test")}
+                  tooltip={<Tooltip>{testing() ? t("models.testing") : t("models.test")}</Tooltip>}
+                  onPress={() => command("test")}
+                >
+                  <If when={!testing()}>
+                    <Icon icon={Activity} size={18} />
+                  </If>
+                </Button>
                 <Action icon={Settings2} label={t("models.configure")} run={() => command("configure")} />
               </>
             }
@@ -205,8 +218,15 @@ function ModelRow(p: { row: Model; favicon: string; agent?: Agent; ui: Session; 
           </If>
         </View>
       </View>
-      <If when={p.row.test}>
-        {(test) => <Text class={test()[0] ? "text-sm" : "text-sm text-destructive"}>{test()[1]}</Text>}
+      <If when={p.row.test?.status === "complete" ? p.row.test : undefined}>
+        {(result) => (
+          <Text
+            class={result().passed ? "text-sm" : "text-sm text-destructive"}
+            accessibilityLiveRegion="polite"
+          >
+            {result().text}
+          </Text>
+        )}
       </If>
     </View>
   );

@@ -1,7 +1,7 @@
 use super::*;
 
 use pica::{
-    Assignment, SkillBatch,
+    Assignment, SkillBatch, SkillOperation,
     agents::{self, Agent},
     online,
 };
@@ -27,31 +27,32 @@ fn available() -> Vec<Agent> {
         .collect()
 }
 
-fn confirm(session: Session, batch: SkillBatch, remove: bool) {
+fn confirm(session: Session, batch: SkillBatch, op: SkillOperation) {
     if batch.targets.is_empty() || batch.skills.is_empty() {
         session.fail(t!("skills.target"));
         return;
     }
     let prefs = session.prefs.get_untracked();
-    let title = if remove {
-        t!("skills.remove")
-    } else {
-        t!(
-            "batch.assign",
-            skills = batch.skills.len(),
-            agents = batch.targets.len()
-        )
-    };
-    let detail = if remove {
-        t!("skills.protect")
-    } else {
-        let linked = prefs.link_skills && home().is_ok_and(|root| pica::symlinks_available(&root));
-        let mode = if linked {
-            t!("skills.link")
-        } else {
-            t!("skills.copy")
-        };
-        format!("{mode} · {}\n{}", t!("batch.keep"), t!("skills.trust"))
+    let (title, detail) = match op {
+        SkillOperation::Remove => (t!("skills.remove"), t!("skills.protect")),
+        SkillOperation::Update => (t!("resource.update"), t!("skills.updateHint")),
+        SkillOperation::Install => {
+            let linked =
+                prefs.link_skills && home().is_ok_and(|root| pica::symlinks_available(&root));
+            let mode = if linked {
+                t!("skills.link")
+            } else {
+                t!("skills.copy")
+            };
+            (
+                t!(
+                    "batch.assign",
+                    skills = batch.skills.len(),
+                    agents = batch.targets.len()
+                ),
+                format!("{mode} · {}\n{}", t!("batch.keep"), t!("skills.trust")),
+            )
+        }
     };
     let target_names = batch
         .targets
@@ -59,16 +60,17 @@ fn confirm(session: Session, batch: SkillBatch, remove: bool) {
         .map(|id| agent_title(id))
         .collect::<Vec<_>>()
         .join(", ");
-    let skill_names = if batch.skills.len() > 6 || batch.targets.len() > 8 {
-        t!("skills.count", count = batch.skills.len())
-    } else {
-        batch
-            .skills
-            .iter()
-            .map(|(provider, id)| format!("{provider}/{id}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let skill_names =
+        if batch.skills.len() > 6 || (batch.skills.len() > 1 && batch.targets.len() > 8) {
+            t!("skills.count", count = batch.skills.len())
+        } else {
+            batch
+                .skills
+                .iter()
+                .map(|(provider, id)| format!("{provider}/{id}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
     let summary = format!("{skill_names}\n{target_names}");
     let answer = nsh_base::alert_dialog()
         .title(title.clone())
@@ -84,7 +86,7 @@ fn confirm(session: Session, batch: SkillBatch, remove: bool) {
         {
             session.run(move || {
                 let root = home()?;
-                batch.apply(&root, &Store::load(&root)?, prefs.english, remove)
+                batch.execute(&root, &Store::load(&root)?, prefs.english, op)
             });
         }
     });
@@ -172,6 +174,11 @@ pub(super) enum Command {
         targets: BTreeSet<String>,
         skills: BTreeSet<Key>,
         remove: bool,
+    },
+    Update {
+        name: String,
+        id: String,
+        targets: BTreeSet<String>,
     },
     Archive {
         ids: BTreeSet<String>,
@@ -279,7 +286,23 @@ impl Session {
                 targets,
                 skills,
                 remove,
-            } => confirm(self, SkillBatch { targets, skills }, remove),
+            } => confirm(
+                self,
+                SkillBatch { targets, skills },
+                if remove {
+                    SkillOperation::Remove
+                } else {
+                    SkillOperation::Install
+                },
+            ),
+            Command::Update { name, id, targets } => confirm(
+                self,
+                SkillBatch {
+                    targets,
+                    skills: BTreeSet::from([(name, id)]),
+                },
+                SkillOperation::Update,
+            ),
             Command::Archive { ids } => confirm_local_delete(self, current, ids),
             Command::Manage {
                 agent,

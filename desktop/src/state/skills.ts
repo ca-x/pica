@@ -20,6 +20,8 @@ export type SkillsData = {
 };
 export const key = (r: Skill) => JSON.stringify([r.name, r.id]);
 export const enabled = (s?: Status) => s === "Assigned" || s === "UpdateAvailable";
+export const updateTargets = (row: Skill) =>
+  Object.keys(row.assignments ?? {}).filter((id) => row.assignments?.[id] === "UpdateAvailable");
 export const toggle = (values: string[], value: string) =>
   values.includes(value) ? values.filter((v) => v !== value) : [...values, value];
 export function skillState(ui: Session, data: () => SkillsData, individual: boolean) {
