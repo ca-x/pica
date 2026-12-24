@@ -3,8 +3,6 @@ import { Icon } from "nsh-icon";
 import { Search } from "nsh-icon-lucide";
 import {
   Button,
-  Field,
-  FieldLabel,
   Input,
   Select,
   Switch,
@@ -143,8 +141,8 @@ export function Entry(p: {
   submit?: () => void;
 }) {
   return (
-    <Field>
-      <FieldLabel>{p.label}</FieldLabel>
+    <View class="gap-1">
+      <Text class="text-sm font-medium text-foreground">{p.label}</Text>
       <Input
         value={p.value}
         masked={p.masked}
@@ -152,7 +150,7 @@ export function Entry(p: {
         onChange={({ value }) => p.change(value)}
         onSubmit={() => p.submit?.()}
       />
-    </Field>
+    </View>
   );
 }
 export function Empty(p: { label: string }) {

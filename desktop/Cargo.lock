@@ -2784,7 +2784,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-pica"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "anyhow",
  "auto-launch",

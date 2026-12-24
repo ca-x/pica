@@ -1,12 +1,12 @@
 {
   "name": "Pica",
   "id": "org.czyt.pica",
-  "version": "0.2.25",
+  "version": "0.2.26",
   "icon": "pica.png",
   "updater": {
     "github": "ca-x/pica"
   },
-  "build": 25,
+  "build": 26,
   "rust": ".",
   "entry": "App.tsx",
   "theme": "theme.json",

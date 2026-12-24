@@ -561,6 +561,17 @@ fn browse() -> Result<(), String> {
     app.press("提供商")?;
     app.press("编辑提供商")?;
     app.wait_for("API 密钥（地址不变时可留空沿用）")?;
+    for label in [
+        "API 基础地址，含 /v1",
+        "API 密钥（地址不变时可留空沿用）",
+        "模型 ID（留空自动获取）",
+    ] {
+        let caption = app
+            .screen()
+            .layout(&format!("text:{label}"))?
+            .ok_or_else(|| format!("missing visible caption: {label}"))?;
+        assert!(caption.bounds.size.height.0 > 0.0);
+    }
     app.type_text("API 密钥（地址不变时可留空沿用）", "new")?;
     app.wait_for("自动同步可用的 MCP、技能和提示词")?;
     // The listener deliberately never responds. Save and removal must still work.
