@@ -33,7 +33,7 @@ AUR 提供两个独立的包，按需安装。以下命令使用 `yay`，也可�
 
 ### 从源码构建桌面版
 
-构建时需要 Rust、NSH 0.10.1 和相应平台的开发库。独立程序内嵌 TSX 编译产物，运行时不需要 Node.js、NSH CLI 或单独的 JS 文件。Linux 仍需 GTK 4 等系统库。
+构建时需要 Rust、NSH 0.11.0 和相应平台的开发库。独立程序内嵌 TSX 编译产物，运行时不需要 Node.js、NSH CLI 或单独的 JS 文件。Linux 仍需 GTK 4 等系统库。
 
 ```sh
 cd desktop

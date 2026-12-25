@@ -160,8 +160,8 @@ impl App<'_> {
         }
         if protected {
             self.note(self.tr(
-                "本地副本受保护，按 Enter 查看或复制",
-                "Local copy protected. Enter to inspect or copy.",
+                "本地技能受保护 · 按 Enter 管理或删除",
+                "Local skill protected · Enter to manage or remove",
             ));
         }
         Ok(())

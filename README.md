@@ -33,7 +33,7 @@ Extract the archive and open `pica-desktop`. For the CLI, run `./pica` in the ex
 
 ### Build the desktop app
 
-Building requires Rust, NSH 0.10.1 and platform development libraries. The standalone executable embeds the compiled TSX. No Node.js, NSH CLI or separate JS files are needed at runtime. Linux still requires system libraries including GTK 4.
+Building requires Rust, NSH 0.11.0 and platform development libraries. The standalone executable embeds the compiled TSX. No Node.js, NSH CLI or separate JS files are needed at runtime. Linux still requires system libraries including GTK 4.
 
 ```sh
 cd desktop

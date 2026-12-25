@@ -2,7 +2,7 @@ import { computed, mount, signal, type Signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { Copy, RefreshCw, Undo2, X } from "nsh-icon-lucide";
-import { Spinner } from "nsh-longbridge";
+import { Spinner } from "nsh-ui";
 import { Workspace, type ShellState, type WorkspaceRef } from "pica/native";
 import { IconAction, Sidebar } from "./src/ui/Sidebar";
 
@@ -18,7 +18,7 @@ function App(workspace: Signal<WorkspaceRef | undefined>) {
 
   return (
     <View
-      class="flex-1 flex-row bg-background text-foreground font-sans text-[15px]"
+      class="flex-1 flex-row bg-background text-foreground font-sans text-base"
       onLayout={({ bounds }) => narrow.set(bounds.size.width < 800)}
     >
       <Sidebar
@@ -32,7 +32,7 @@ function App(workspace: Signal<WorkspaceRef | undefined>) {
       />
       <View class={narrow() ? "flex-1 p-3 gap-3" : "flex-1 p-6 gap-4"}>
         <View class="min-h-9 flex-row items-center gap-2">
-          <Text role="header" class="flex-1 text-[22px] font-semibold">
+          <Text role="header" class="flex-1 min-w-0 text-xl font-semibold">
             {state()?.title ?? "Pica"}
           </Text>
           <If
@@ -48,7 +48,7 @@ function App(workspace: Signal<WorkspaceRef | undefined>) {
         </View>
         <If when={state()?.error}>
           <View class="gap-2 p-3 bg-muted rounded-(--radius)">
-            <Text class="text-destructive" accessibilityLiveRegion="assertive">
+            <Text class="max-w-[34rem] text-pretty text-destructive" accessibilityLiveRegion="assertive">
               {state()?.error}
             </Text>
             <View class="flex-row gap-2">
@@ -79,7 +79,7 @@ function App(workspace: Signal<WorkspaceRef | undefined>) {
         />
         <If when={state()?.message || state()?.canUndo}>
           <View class="flex-row items-center gap-2">
-            <Text class="flex-1 text-sm" accessibilityLiveRegion="polite">
+            <Text class="flex-1 min-w-0 text-sm tabular-nums" accessibilityLiveRegion="polite">
               {state()?.message}
             </Text>
             <If when={state()?.canUndo}>

@@ -18,7 +18,7 @@ export function Resources(p: Screen<Library> & { prompt: boolean }) {
       <View class="flex-row items-center flex-wrap gap-3">
         <SearchBox label={t("resource.filter")} value={query()} change={(s) => query.set(s)} />
         <Mark name={p.data.agent} agent />
-        <View class="w-[192px]">
+        <View class="w-48">
           <Picker
             fixed
             label={t("skills.target")}
@@ -28,7 +28,7 @@ export function Resources(p: Screen<Library> & { prompt: boolean }) {
           />
         </View>
       </View>
-      <Text class="text-sm text-muted-foreground">{t("resource.trust")}</Text>
+      <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">{t("resource.trust")}</Text>
       <If when={!rows().length}>
         <Empty label={t("resource.none")} />
       </If>
@@ -43,7 +43,7 @@ export function Resources(p: Screen<Library> & { prompt: boolean }) {
                   onPress={() => expanded.update((s) => (s === key(r()) ? "" : key(r())))}
                 />
               </If>
-              <View class="flex-1 min-w-[140px] gap-1">
+              <View class="flex-1 min-w-36 gap-1">
                 <Text class="font-semibold">{r().id}</Text>
                 <Text class="text-sm text-muted-foreground">{r().name}</Text>
               </View>
@@ -59,11 +59,11 @@ export function Resources(p: Screen<Library> & { prompt: boolean }) {
               </If>
             </View>
             <If when={r().error}>
-              <Text class="text-sm text-muted-foreground">{r().error}</Text>
+              <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">{r().error}</Text>
             </If>
             <If when={p.prompt && expanded() === key(r())}>
               <View class="bg-muted rounded-(--radius) p-4">
-                <Text>{r().body}</Text>
+                <Text class="max-w-[34rem] text-pretty">{r().body}</Text>
               </View>
             </If>
           </View>

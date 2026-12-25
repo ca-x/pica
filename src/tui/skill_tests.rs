@@ -175,3 +175,156 @@ fn multi_target_filter_reset_and_no_implicit_target() -> Result<()> {
     assert_eq!(pica::local(root, "codex")?.len(), 45);
     Ok(())
 }
+
+fn select_row(app: &mut App<'_>, source: &str, id: &str) -> Result<()> {
+    app.index = app
+        .rows
+        .iter()
+        .position(|row| row.0 == source && row.1 == id)
+        .context("missing row")?;
+    Ok(())
+}
+
+fn protected_review(root: &Path) -> Result<()> {
+    let dir = root.join(".codex/skills/review");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("SKILL.md"), "local")?;
+    Store::change(root, |store| {
+        let mut source = pica::Source::default();
+        source.skills.insert(
+            "review".into(),
+            [("SKILL.md".into(), "cHJvdmlkZXI=".into())].into(),
+        );
+        store.library.insert("catalog".into(), source);
+        Ok(String::new())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn local_only_skill_is_backed_up_and_removed_from_terminal() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path();
+    let dir = root.join(".codex/skills/manual");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("SKILL.md"), "local")?;
+    let mut app = App::new(root, true)?;
+    press(&mut app, "4")?;
+    select_row(&mut app, "", "manual")?;
+    press(&mut app, "\n")?;
+    let menu = app.local_choice.as_ref().context("local menu")?;
+    assert_eq!(
+        menu.options,
+        vec![LocalAction::ShowPath, LocalAction::Delete]
+    );
+    press(&mut app, "j\n")?;
+    assert!(matches!(app.pending, Some(Pending::LocalSkill { .. })));
+    assert!(app.message.contains("Back up and remove local skill"));
+    press(&mut app, "y")?;
+    assert!(app.pending.is_none());
+    assert!(pica::local(root, "codex")?.is_empty());
+    let backups = root.join(".pica/skill-backups/codex");
+    let saved = std::fs::read_dir(&backups)?.next().context("backup")??.path();
+    assert_eq!(
+        std::fs::read_to_string(saved.join("manual/SKILL.md"))?,
+        "local"
+    );
+    Ok(())
+}
+
+#[test]
+fn protected_local_skill_can_be_adopted_from_terminal() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path();
+    protected_review(root)?;
+    let mut app = App::new(root, true)?;
+    press(&mut app, "4")?;
+    select_row(&mut app, "catalog", "review")?;
+    press(&mut app, "\n")?;
+    let menu = app.local_choice.as_ref().context("local menu")?;
+    assert_eq!(
+        menu.options,
+        vec![
+            LocalAction::ShowPath,
+            LocalAction::Adopt,
+            LocalAction::Replace,
+            LocalAction::Delete
+        ]
+    );
+    press(&mut app, "j\n")?;
+    assert!(matches!(app.pending, Some(Pending::LocalSkill { .. })));
+    press(&mut app, "y")?;
+    assert_eq!(
+        std::fs::read_to_string(root.join(".codex/skills/review/SKILL.md"))?,
+        "local"
+    );
+    let store = Store::load(root)?;
+    let source = store.source("catalog").context("source")?;
+    assert_eq!(
+        source.assignment(root, "codex", "skill", "review")?,
+        Assignment::UpdateAvailable
+    );
+    Ok(())
+}
+
+#[test]
+fn protected_local_skill_can_be_replaced_from_terminal() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path();
+    protected_review(root)?;
+    let mut app = App::new(root, true)?;
+    press(&mut app, "4")?;
+    select_row(&mut app, "catalog", "review")?;
+    press(&mut app, "\n")?;
+    press(&mut app, "jj\n")?;
+    assert!(matches!(app.pending, Some(Pending::LocalSkill { .. })));
+    press(&mut app, "y")?;
+    assert_eq!(
+        std::fs::read_to_string(root.join(".codex/skills/review/SKILL.md"))?,
+        "provider"
+    );
+    let backups = root.join(".pica/skill-backups/codex");
+    let saved = std::fs::read_dir(&backups)?.next().context("backup")??.path();
+    assert_eq!(
+        std::fs::read_to_string(saved.join("review/SKILL.md"))?,
+        "local"
+    );
+    let store = Store::load(root)?;
+    let source = store.source("catalog").context("source")?;
+    assert_eq!(
+        source.assignment(root, "codex", "skill", "review")?,
+        Assignment::Assigned
+    );
+    Ok(())
+}
+
+#[test]
+fn protected_local_skill_can_be_backed_up_and_removed_from_terminal() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path();
+    protected_review(root)?;
+    let mut app = App::new(root, true)?;
+    press(&mut app, "4")?;
+    select_row(&mut app, "catalog", "review")?;
+    press(&mut app, "d")?;
+    let menu = app.local_choice.as_ref().context("local menu")?;
+    assert_eq!(menu.options[menu.cursor], LocalAction::Delete);
+    press(&mut app, "\n")?;
+    assert!(matches!(app.pending, Some(Pending::LocalSkill { .. })));
+    press(&mut app, "y")?;
+    assert!(!root.join(".codex/skills/review").exists());
+    let store = Store::load(root)?;
+    let source = store.source("catalog").context("source")?;
+    assert_eq!(
+        source.assignment(root, "codex", "skill", "review")?,
+        Assignment::Available
+    );
+    let backups = root.join(".pica/skill-backups/codex");
+    let saved = std::fs::read_dir(&backups)?.next().context("backup")??.path();
+    assert_eq!(
+        std::fs::read_to_string(saved.join("review/SKILL.md"))?,
+        "local"
+    );
+    Ok(())
+}
+

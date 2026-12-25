@@ -16,7 +16,7 @@ import {
   X,
 } from "nsh-icon-lucide";
 import { Icon } from "nsh-icon";
-import { Button, Checkbox, Popover, Tooltip } from "nsh-longbridge";
+import { Button, Checkbox, Popover, Tooltip } from "nsh-ui";
 import { Mark } from "pica/native";
 import {
   Action,
@@ -166,7 +166,7 @@ function SkillRow(p: Row) {
   const summary = () => [s.grouped() ? "" : p.row.name, p.row.detail].filter(Boolean).join(" · ");
   const modify = (op: string) => s.send(op, { name: p.row.name, id: p.row.id });
   return (
-    <View class="gap-0.5 py-1.5 px-1 border-b border-border hover:bg-muted/40">
+    <View class="gap-0.5 py-1.5 px-1 border-b border-border">
       <View class="flex-row items-center gap-2 flex-wrap">
         <If when={s.selecting()}>
           <Checkbox
@@ -181,7 +181,7 @@ function SkillRow(p: Row) {
             <Button
               variant="ghost"
               size="xs"
-              class="flex-1 min-w-[152px] px-0"
+              class="flex-1 min-w-38 px-0"
               expandable
               expanded={expanded()}
               accessibilityLabel={`${expanded() ? t("skills.collapse") : t("skills.expand")} · ${p.row.id}`}
@@ -194,14 +194,14 @@ function SkillRow(p: Row) {
                   class="text-muted-foreground"
                 />
                 <Text class="text-sm font-semibold truncate max-w-[60%]">{p.row.id}</Text>
-                <Text class="flex-1 truncate text-sm text-muted-foreground">
+                <Text class="flex-1 min-w-0 truncate text-sm text-muted-foreground">
                   {expanded() ? p.row.name : summary()}
                 </Text>
               </View>
             </Button>
           }
         >
-          <View class="flex-1 min-w-[152px] gap-1">
+          <View class="flex-1 min-w-38 gap-1">
             <Text class="font-semibold">{p.row.id}</Text>
             <Text class="text-sm text-muted-foreground">{p.row.name || t("skills.local")}</Text>
           </View>
@@ -210,7 +210,7 @@ function SkillRow(p: Row) {
           <IndividualActions state={s} page={p.page} row={p.row} />
         </If>
         <If when={!p.page.individual}>
-          <Text class="text-sm text-muted-foreground">
+          <Text class="shrink-0 text-sm text-muted-foreground tabular-nums">
             {t("skills.enabledCount", { enabled: count(), total: agents().length })}
           </Text>
           <If when={!s.selecting() && pending().length > 0}>
@@ -232,10 +232,10 @@ function SkillRow(p: Row) {
         </If>
       </View>
       <If when={p.row.detail && (p.page.individual || expanded())}>
-        <Text class="text-sm">{p.row.detail}</Text>
+        <Text class="max-w-[34rem] text-pretty text-sm">{p.row.detail}</Text>
       </If>
       <If when={!p.page.individual}>
-        <View class="flex-row flex-wrap gap-[1px] items-center">
+        <View class="flex-row flex-wrap gap-1 items-center">
           <Each of={agents()} key={(o) => o.value}>
             {(agent) => <Assignment page={p.page} state={s} row={p.row} agent={agent()} />}
           </Each>
@@ -249,10 +249,10 @@ function Selection(p: Context) {
   const single = () => [p.page.data.agent];
   return (
     <View class="flex-row flex-wrap items-center gap-2 bg-muted/60 p-2 rounded-(--radius)">
-      <Button variant="outline" onPress={s.all}>
+      <Button variant="outline" labelClass="tabular-nums" onPress={s.all}>
         {p.page.individual ? t("skills.all") : `${t("skills.all")} ${s.items().length}`}
       </Button>
-      <Text class="text-sm">{t("skills.count", { count: s.selected().length })}</Text>
+      <Text class="shrink-0 text-sm tabular-nums">{t("skills.count", { count: s.selected().length })}</Text>
       <If
         when={p.page.individual}
         else={
@@ -265,8 +265,8 @@ function Selection(p: Context) {
                 </Button>
               }
             >
-              <View class="gap-3 p-2 w-[232px]">
-                <Scroll class="h-[238px]">
+              <View class="gap-3 p-2 w-58">
+                <Scroll class="h-60">
                   <View class="gap-3">
                     <Each of={p.page.data.targets} key={(a) => a.value}>
                       {(a) => (
@@ -354,7 +354,7 @@ function AgentTools(p: Context) {
       </View>
       <If when={open()}>
         <View class="flex-row flex-wrap gap-3 items-center">
-          <View class="w-[170px]">
+          <View class="w-42">
             <Picker
               label={t("resource.from")}
               options={p.page.data.origins}
@@ -365,7 +365,7 @@ function AgentTools(p: Context) {
               }}
             />
           </View>
-          <View class="w-[184px]">
+          <View class="w-46">
             <Picker
               label={t("resource.skill")}
               options={options(p.page.data.origins.find((a) => a.value === from())?.ids ?? [])}
@@ -435,13 +435,13 @@ function Discovery(p: Context) {
             <If
               when={!results().length}
               else={
-                <Scroll class="h-[168px]">
+                <Scroll class="h-42">
                   <Each of={results()} key={key}>
                     {(r) => (
                       <View class="flex-row items-center gap-3 py-2">
-                        <View class="flex-1">
+                        <View class="flex-1 min-w-0">
                           <Text class="font-semibold">{r().id}</Text>
-                          <Text class="text-sm text-muted-foreground">{`${r().name} · ${r().detail}`}</Text>
+                          <Text class="max-w-[34rem] text-sm text-muted-foreground">{`${r().name} · ${r().detail}`}</Text>
                         </View>
                         <Action
                           icon={exists(r()) ? RefreshCw : Plus}
@@ -476,7 +476,7 @@ export function Skills(p: Page) {
           change={(v) => s.query.set(v)}
         />
         <If when={!p.individual}>
-          <View class="w-[144px]">
+          <View class="w-36">
             <Picker
               label={t("skills.allAgents")}
               options={p.data.agents}

@@ -9,7 +9,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
   type InputRef,
-} from "nsh-longbridge";
+} from "nsh-ui";
 
 export type Option = { value: string; label: string };
 export type Session = {
@@ -25,9 +25,9 @@ export function Pane(p: { children: JSX.Element }) {
       ? {}
       : {
           enter: {
-            duration: 180,
+            duration: 150,
             easing: Easing.bezier(0.16, 1, 0.3, 1),
-            keyframes: { opacity: [0, 1], translateY: [6, 0] },
+            keyframes: { opacity: [0, 1], translateY: [8, 0] },
           },
         },
   );
@@ -67,11 +67,11 @@ export function SearchBox(p: {
   const input = signal<InputRef>();
   if (p.shortcut !== false) keymap.bind("mod+f", () => input()?.focus(), { when: "always" });
   return (
-    <View class="flex-1 min-w-[184px] max-w-[520px] flex-row items-center gap-2 px-3 border border-input rounded-(--radius)">
+    <View class="flex-1 min-w-44 max-w-128 flex-row items-center gap-2 px-3 border border-input rounded-(--radius)">
       <Icon icon={Search} class="text-muted-foreground" />
       <Input
         ref={input}
-        class="flex-1"
+        class="flex-1 min-w-0"
         variant="unstyled"
         value={p.value}
         placeholder={p.label}
@@ -121,7 +121,7 @@ export function Choices(p: {
       }}
     >
       <Each of={p.options} key={(o) => o[0]}>
-        {(o) => <ToggleGroupItem value={o()[0]}>{o()[1]}</ToggleGroupItem>}
+        {(o) => <ToggleGroupItem value={o()[0]} labelClass="tabular-nums">{o()[1]}</ToggleGroupItem>}
       </Each>
     </ToggleGroup>
   );

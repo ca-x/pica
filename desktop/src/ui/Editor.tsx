@@ -24,9 +24,9 @@ export function Profile(p: { data: ProfileData; target: Target; change: (v: Targ
   const source = () => p.data.sources.find((s) => s.name === p.target[0]);
   return (
     <View class="gap-3 p-4 rounded-(--radius) bg-muted/60">
-      <Text class="text-sm text-muted-foreground">{p.data.hint}</Text>
+      <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">{p.data.hint}</Text>
       <View class="flex-row flex-wrap gap-3">
-        <View class="flex-1 min-w-[160px] gap-1">
+        <View class="flex-1 min-w-40 gap-1">
           <Text class="text-sm font-medium">{t("nav.sources")}</Text>
           <Picker
             fixed
@@ -39,7 +39,7 @@ export function Profile(p: { data: ProfileData; target: Target; change: (v: Targ
             }}
           />
         </View>
-        <View class="flex-1 min-w-[190px] gap-1">
+        <View class="flex-1 min-w-48 gap-1">
           <Text class="text-sm font-medium">{t("profile.model")}</Text>
           <Picker
             fixed
@@ -52,7 +52,7 @@ export function Profile(p: { data: ProfileData; target: Target; change: (v: Targ
       </View>
       <If when={p.data.manual}>
         <View class="flex-row items-center">
-          <Text class="flex-1 truncate">{p.target[1]}</Text>
+          <Text class="flex-1 min-w-0 truncate">{p.target[1]}</Text>
           <CopyValue text={p.target[1]} label={t("models.copyId")} />
         </View>
       </If>
@@ -60,7 +60,7 @@ export function Profile(p: { data: ProfileData; target: Target; change: (v: Targ
         {(u) => (
           <View class="flex-row items-center gap-2">
             <Text class="text-sm text-muted-foreground">{u().label}</Text>
-            <Text class="flex-1 text-sm truncate">{u().url}</Text>
+            <Text class="flex-1 min-w-0 text-sm truncate">{u().url}</Text>
             <CopyValue text={u().url} label={t("models.copyUrl")} />
           </View>
         )}
@@ -123,7 +123,7 @@ export function EditorPage(p: Screen<FileDraft>) {
         when={file.form}
         else={
           <>
-            <Text class="text-sm text-muted-foreground">{t("editor.warning")}</Text>
+            <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">{t("editor.warning")}</Text>
             <If when={state.previous() !== undefined}>
               <Text class="font-medium">{t("editor.viewingBackup")}</Text>
             </If>
@@ -145,7 +145,7 @@ export function EditorPage(p: Screen<FileDraft>) {
         }
       >
         <Scroll class="flex-1">
-          <View class="gap-4 max-w-[900px] pb-6">
+          <View class="gap-4 max-w-225 pb-6">
             <If when={file.profile}>
               <Profile data={file.profile!} target={state.target()!} change={(v) => state.target.set(v)} />
             </If>
@@ -156,7 +156,7 @@ export function EditorPage(p: Screen<FileDraft>) {
                   <View class="flex-row flex-wrap gap-4">
                     <Each of={file.fields.filter((f) => groups[f.group] === group())} key={(f) => f.id}>
                       {(f) => (
-                        <View class="min-w-[220px] flex-1 gap-2">
+                        <View class="min-w-55 flex-1 gap-2">
                           <If
                             when={f().choices.length > 0}
                             else={
@@ -168,7 +168,7 @@ export function EditorPage(p: Screen<FileDraft>) {
                               />
                             }
                           >
-                            <Text class="text-sm">{f().label}</Text>
+                            <Text class="text-sm font-medium">{f().label}</Text>
                             <Picker
                               label={f().label}
                               options={f().choices}

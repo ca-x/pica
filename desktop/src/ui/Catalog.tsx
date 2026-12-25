@@ -16,7 +16,7 @@ import {
   X,
 } from "nsh-icon-lucide";
 import { Icon } from "nsh-icon";
-import { Button, Popover, ToggleGroup, ToggleGroupItem, Tooltip } from "nsh-longbridge";
+import { Button, Popover, ToggleGroup, ToggleGroupItem, Tooltip } from "nsh-ui";
 import { Mark } from "pica/native";
 import { Action, Empty, options, Pane, Picker, SearchBox, Toggle, type Screen, type Session } from "./Common";
 import { IconAction } from "./Sidebar";
@@ -55,7 +55,7 @@ function AgentBar(p: { ui: Session; agent: Agent; state: CatalogState }) {
             )}
           </Each>
         </ToggleGroup>
-        <View class="w-[154px]">
+        <View class="w-38">
           <Picker
             fixed
             label={t("form.more")}
@@ -67,7 +67,7 @@ function AgentBar(p: { ui: Session; agent: Agent; state: CatalogState }) {
       </View>
       <View class="bg-muted/60 rounded-(--radius) gap-2 p-3">
         <View class="flex-row items-center gap-2 flex-wrap">
-          <View class="flex-1 min-w-[132px] gap-1">
+          <View class="flex-1 min-w-32 gap-1">
             <Text class="font-semibold">{p.agent.name}</Text>
             <Text class="text-sm truncate text-muted-foreground">
               {t("form.current", { name: p.agent.current })}
@@ -123,23 +123,24 @@ function ModelRow(p: { row: Model; favicon: string; agent?: Agent; ui: Session; 
   const edit = () => p.state.edit(p.row.name, selected().id);
   const testing = () => p.row.test?.status === "running";
   return (
-    <View class="py-3 px-2 gap-2 border-b border-border hover:bg-muted/40">
+    <View class="py-3 px-2 gap-2 border-b border-border">
       <View class="flex-row items-center gap-3 flex-wrap">
         <View class="w-9 h-9 items-center justify-center bg-muted/60 rounded-(--radius)">
           <Mark name={p.row.icon} favicon={p.favicon} />
         </View>
-        <View class="flex-1 gap-1 min-w-[170px]">
+        <View class="flex-1 gap-1 min-w-42">
           <If
             when={p.row.ids}
             else={
               <>
                 <Button
                   variant="ghost"
-                  class="px-0 h-6 justify-start"
+                  class="min-w-0 px-0 min-h-6 justify-start"
+                  labelClass="flex-1 min-w-0 text-wrap text-base font-semibold"
                   accessibilityLabel={p.row.id}
                   onPress={() => (p.agent ? edit() : command("configure"))}
                 >
-                  <Text class="flex-1 text-[15px] font-semibold truncate">{p.row.id}</Text>
+                  {p.row.id}
                 </Button>
                 <Text class="text-sm text-muted-foreground truncate">
                   {[p.row.name, p.row.vendor, p.row.label]
@@ -150,8 +151,8 @@ function ModelRow(p: { row: Model; favicon: string; agent?: Agent; ui: Session; 
             }
           >
             <View class="flex-row gap-2 items-center">
-              <Text class="font-semibold truncate">{p.row.name}</Text>
-              <Text class="text-muted-foreground text-sm">
+              <Text class="flex-1 min-w-0 font-semibold truncate">{p.row.name}</Text>
+              <Text class="shrink-0 text-muted-foreground text-sm tabular-nums">
                 {t("profile.count", { count: p.row.ids!.length })}
               </Text>
             </View>
@@ -221,7 +222,7 @@ function ModelRow(p: { row: Model; favicon: string; agent?: Agent; ui: Session; 
       <If when={p.row.test?.status === "complete" ? p.row.test : undefined}>
         {(result) => (
           <Text
-            class={result().passed ? "text-sm" : "text-sm text-destructive"}
+            class={result().passed ? "max-w-[34rem] text-pretty text-sm" : "max-w-[34rem] text-pretty text-sm text-destructive"}
             accessibilityLiveRegion="polite"
           >
             {result().text}
@@ -270,7 +271,7 @@ export function Catalog(p: Screen<Models>) {
             value={p.data.query}
             change={(query) => state.filter({ query })}
           />
-          <View class="w-[132px]">
+          <View class="w-32">
             <Picker
               label={t("models.source")}
               value={p.data.provider}
@@ -278,7 +279,7 @@ export function Catalog(p: Screen<Models>) {
               change={(provider) => state.filter({ provider, vendor: "" })}
             />
           </View>
-          <View class="w-[118px]">
+          <View class="w-30">
             <Picker
               label={t("models.vendor")}
               value={p.data.vendor}
@@ -288,7 +289,7 @@ export function Catalog(p: Screen<Models>) {
           </View>
           <If when={p.data.agent?.effort}>
             {(effort) => (
-              <View class="w-[118px]">
+              <View class="w-30">
                 <Picker
                   label={t("option.effort")}
                   value={effort().value}
@@ -300,7 +301,7 @@ export function Catalog(p: Screen<Models>) {
           </If>
         </View>
         <View class="flex-row items-center flex-wrap gap-3 min-h-9">
-          <Text class="flex-1 min-w-[130px] text-sm text-muted-foreground">
+          <Text class="flex-1 min-w-32 text-sm text-muted-foreground tabular-nums">
             {t("models.count", { hits: p.data.hits, total: p.data.total })}
           </Text>
           <If when={p.data.agent}>

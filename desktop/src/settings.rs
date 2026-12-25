@@ -47,8 +47,8 @@ fn startup_state(desired: Option<bool>, _invalid_path: &str) -> Result<bool> {
 }
 
 pub fn appearance(prefs: Preferences) {
-    use nsh_longbridge::labels::Label;
-    nsh_longbridge::set_translator(|label| {
+    use nsh_ui::labels::Label;
+    nsh_ui::set_translator(|label| {
         Some(
             match label {
                 Label::Search => t!("select.search"),

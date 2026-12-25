@@ -2,7 +2,7 @@ import { Scroll, signal, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import { AppWindow, Bug, Check, ExternalLink, Monitor, Puzzle, RefreshCw, ScrollText } from "nsh-icon-lucide";
-import { Switch } from "nsh-longbridge";
+import { Switch } from "nsh-ui";
 import { Brand } from "pica/native";
 import { Action, Choices, Entry, Pane, Toggle, type Screen } from "./Common";
 
@@ -37,7 +37,7 @@ function Section(p: { label: string; icon: string; children: JSX.Element }) {
 function Row(p: { label: string; children: JSX.Element }) {
   return (
     <View class="flex-row flex-wrap gap-2 justify-between items-center">
-      <Text class="text-sm">{p.label}</Text>
+      <Text class="text-sm font-medium">{p.label}</Text>
       {p.children}
     </View>
   );
@@ -49,7 +49,7 @@ export function Settings(p: Screen<Preferences>) {
   return (
     <Pane>
       <Scroll class="flex-1">
-        <View class="gap-6 max-w-[760px] pb-6">
+        <View class="gap-6 max-w-190 pb-6">
           <Section label={t("prefs.interface")} icon={Monitor}>
             <Row label={t("prefs.language")}>
               <Choices
@@ -127,7 +127,7 @@ export function Settings(p: Screen<Preferences>) {
                 )}
               </Each>
             </View>
-            <Text class="text-sm text-muted-foreground">{t("prefs.syncHint")}</Text>
+            <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">{t("prefs.syncHint")}</Text>
           </Section>
           <Section label={t("prefs.skills")} icon={Puzzle}>
             <Row label={t("skills.mode")}>
@@ -141,7 +141,7 @@ export function Settings(p: Screen<Preferences>) {
                 change={(v) => set({ link_skills: v === "link" })}
               />
             </Row>
-            <Text class="text-sm text-muted-foreground">
+            <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">
               {prefs().link_skills
                 ? p.data.linkAvailable
                   ? t("skills.modeHint")
@@ -153,7 +153,7 @@ export function Settings(p: Screen<Preferences>) {
               value={prefs().auto_update_skills}
               change={(auto_update_skills) => set({ auto_update_skills })}
             />
-            <Text class="text-sm text-muted-foreground">{t("prefs.skillAutoUpdateHint")}</Text>
+            <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">{t("prefs.skillAutoUpdateHint")}</Text>
           </Section>
         </View>
       </Scroll>
@@ -168,10 +168,10 @@ export function About(p: Screen<Release>) {
   return (
     <Pane>
       <Scroll class="flex-1">
-        <View class="max-w-[700px] gap-6">
+        <View class="max-w-175 gap-6">
           <View class="flex-row flex-wrap items-center gap-3">
             <Brand />
-            <Text class="text-xl font-semibold">{`Pica ${p.data.version}`}</Text>
+            <Text class="text-xl font-semibold tabular-nums">{`Pica ${p.data.version}`}</Text>
             <Action
               primary
               disabled={p.data.checking}
@@ -180,7 +180,7 @@ export function About(p: Screen<Release>) {
               run={() => p.ui.send({ type: "checkUpdate" })}
             />
           </View>
-          <Text class="text-muted-foreground">{t("about.description")}</Text>
+          <Text class="max-w-[34rem] text-pretty text-muted-foreground">{t("about.description")}</Text>
           <Section label={t("update.settings")} icon={RefreshCw}>
             <Toggle
               label={t("update.auto")}
@@ -200,7 +200,7 @@ export function About(p: Screen<Release>) {
               change={(proxy) => change({ proxy })}
               submit={save}
             />
-            <Text class="text-sm text-muted-foreground">{t("update.hint")}</Text>
+            <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">{t("update.hint")}</Text>
             <View class="flex-row">
               <Action label={t("update.save")} icon={Check} run={save} />
             </View>

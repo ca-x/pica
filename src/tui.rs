@@ -782,6 +782,9 @@ impl App<'_> {
         if let Some(choice) = &self.effort {
             self.draw_effort(choice, frame, area);
         }
+        if let Some(choice) = &self.local_choice {
+            self.draw_local_choice(choice, frame, area);
+        }
         if self.no_color {
             for cell in &mut frame.buffer_mut().content {
                 cell.set_fg(Color::Reset).set_bg(Color::Reset);
@@ -836,6 +839,68 @@ impl App<'_> {
             .highlight_symbol("› ");
         let mut state =
             ListState::default().with_selected(Some(choice.cursor.saturating_sub(start)));
+        frame.render_widget(Clear, popup);
+        frame.render_stateful_widget(list, popup, &mut state);
+    }
+
+    fn local_action_label(&self, choice: &LocalChoice, action: LocalAction) -> String {
+        match action {
+            LocalAction::ShowPath => self.tr("查看本地路径", "Show local path").to_owned(),
+            LocalAction::Copy => match choice.from {
+                Some(from) if self.english => format!("Copy from {from} to {}", choice.agent),
+                Some(from) => format!("从 {from} 复制到 {}", choice.agent),
+                None => self.tr("复制到当前 Agent", "Copy to this agent").to_owned(),
+            },
+            LocalAction::Adopt => self
+                .tr(
+                    "接管现有副本（保留本地文件）",
+                    "Manage existing copy (keep local files)",
+                )
+                .to_owned(),
+            LocalAction::Replace => self
+                .tr(
+                    "用提供商版本替换（先备份）",
+                    "Replace with provider version (backup first)",
+                )
+                .to_owned(),
+            LocalAction::Delete => self
+                .tr("备份并移除本地技能", "Back up and remove local skill")
+                .to_owned(),
+        }
+    }
+
+    fn draw_local_choice(&self, choice: &LocalChoice, frame: &mut Frame, area: Rect) {
+        let height = (choice.options.len() as u16 + 2).min(area.height);
+        let width = area.width.saturating_sub(6).clamp(40, 76);
+        let popup = Rect::new(
+            area.x + (area.width - width) / 2,
+            area.y + area.height.saturating_sub(height) * 2 / 5,
+            width,
+            height,
+        );
+        let scope = if choice.source.is_empty() {
+            format!("{}/{}", choice.agent, choice.id)
+        } else {
+            format!("{}/{}", choice.source, choice.id)
+        };
+        let title = format!(" {} · {scope} ", self.tr("本地技能", "Local skill"));
+        let block = Block::bordered()
+            .border_style(accent_style())
+            .title(title)
+            .title_bottom(self.tr(
+                " ↑↓ 选择 · Enter 执行 · Esc 取消 ",
+                " ↑↓ Select · Enter Run · Esc Cancel ",
+            ));
+        let items: Vec<ListItem> = choice
+            .options
+            .iter()
+            .map(|action| ListItem::new(self.local_action_label(choice, *action)))
+            .collect();
+        let list = List::new(items)
+            .block(block)
+            .highlight_style(selected_style())
+            .highlight_symbol("› ");
+        let mut state = ListState::default().with_selected(Some(choice.cursor));
         frame.render_widget(Clear, popup);
         frame.render_stateful_widget(list, popup, &mut state);
     }
@@ -1326,6 +1391,12 @@ enum Pending {
     Update(updates::Release),
     Files(Vec<agents::Change>),
     Skill(&'static str),
+    LocalSkill {
+        agent: &'static str,
+        source: String,
+        id: String,
+        kind: &'static str,
+    },
     Remove,
     Copy(&'static str, String),
     Changes(selection::Draft),
@@ -1412,6 +1483,24 @@ struct ModelChoice {
     index: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LocalAction {
+    ShowPath,
+    Copy,
+    Adopt,
+    Replace,
+    Delete,
+}
+
+struct LocalChoice {
+    agent: &'static str,
+    source: String,
+    id: String,
+    from: Option<&'static str>,
+    options: Vec<LocalAction>,
+    cursor: usize,
+}
+
 struct App<'home> {
     root: &'home Path,
     english: bool,
@@ -1439,6 +1528,7 @@ struct App<'home> {
     effort: Option<EffortChoice>,
     agent_settings: Option<AgentSettings>,
     model_choice: Option<ModelChoice>,
+    local_choice: Option<LocalChoice>,
     inventory: inventory::Inventory,
     return_page: usize,
     worker: Option<Worker>,
@@ -1477,6 +1567,7 @@ impl<'home> App<'home> {
             effort: None,
             agent_settings: None,
             model_choice: None,
+            local_choice: None,
             inventory: Default::default(),
             return_page: 0,
             worker: None,
@@ -1627,6 +1718,249 @@ impl<'home> App<'home> {
         }
         Ok(())
     }
+    fn local_provider(&self, id: &str, agent: &'static str) -> Option<String> {
+        self.store
+            .sources
+            .iter()
+            .chain(self.store.library.iter())
+            .find(|(_, source)| {
+                source.skills.contains_key(id)
+                    && source.assignment(self.root, agent, "skill", id).ok()
+                        == Some(Assignment::Local)
+            })
+            .map(|(name, _)| name.clone())
+    }
+
+    fn open_local_choice(
+        &mut self,
+        source: &str,
+        id: &str,
+        focus_delete: bool,
+    ) -> Result<()> {
+        let agent = self.agent;
+        ensure!(
+            agents::get(agent)?.skills,
+            self.tr("不支持技能", "Skills not supported")
+        );
+        let owners = self
+            .inventory
+            .local
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        let owns = owners.contains(&agent);
+        let source = if source.is_empty() {
+            self.local_provider(id, agent).unwrap_or_default()
+        } else {
+            source.to_owned()
+        };
+        let mut options = Vec::new();
+        if source.is_empty() {
+            if owns {
+                options.push(LocalAction::ShowPath);
+                options.push(LocalAction::Delete);
+            } else {
+                ensure!(
+                    owners.first().is_some(),
+                    self.tr("本地技能不存在", "Local skill unavailable")
+                );
+                options.push(LocalAction::Copy);
+            }
+        } else {
+            if owns {
+                options.push(LocalAction::ShowPath);
+            }
+            options.push(LocalAction::Adopt);
+            options.push(LocalAction::Replace);
+            options.push(LocalAction::Delete);
+        }
+        let cursor = if focus_delete {
+            options
+                .iter()
+                .position(|action| *action == LocalAction::Delete)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        self.message.clear();
+        self.local_choice = Some(LocalChoice {
+            agent,
+            source,
+            id: id.to_owned(),
+            from: owners.first().copied(),
+            options,
+            cursor,
+        });
+        Ok(())
+    }
+
+    fn local_choice_key(&mut self, key: event::KeyCode) -> Result<()> {
+        let Some(choice) = &mut self.local_choice else {
+            return Ok(());
+        };
+        match key {
+            Up | Char('k') => choice.cursor = choice.cursor.saturating_sub(1),
+            Down | Char('j') => {
+                let last = choice.options.len().saturating_sub(1);
+                choice.cursor = (choice.cursor + 1).min(last);
+            }
+            Home => choice.cursor = 0,
+            End => choice.cursor = choice.options.len().saturating_sub(1),
+            Esc | Char('q') => self.local_choice = None,
+            Enter => {
+                let choice = self.local_choice.take().context("本地技能菜单已关闭")?;
+                let action = *choice
+                    .options
+                    .get(choice.cursor)
+                    .context("本地技能操作无效")?;
+                self.run_local_action(choice, action)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn shared_skill_folder(&self, agent: &'static str) -> Result<bool> {
+        let folder = agents::get(agent)?.skill_dir()?;
+        Ok(agents::all()?
+            .iter()
+            .any(|other| other.id != agent && other.skill_dir().ok() == Some(folder)))
+    }
+
+    fn local_action_pending(
+        &mut self,
+        agent: &'static str,
+        source: &str,
+        id: &str,
+        action: LocalAction,
+    ) -> Result<()> {
+        let shared = if self.shared_skill_folder(agent)? {
+            self.tr(
+                "\n共用目录，其他共用此目录的 Agent 也会受影响。",
+                "\nShared folder. Other agents using it are affected.",
+            )
+        } else {
+            ""
+        };
+        let (kind, label, detail) = match action {
+            LocalAction::Adopt => (
+                "adopt-skill",
+                self.tr("接管现有副本", "Manage existing copy"),
+                self.tr(
+                    "关联到当前提供商并交由 Pica 管理，保留现有本地文件。",
+                    "Associate with the provider and manage it with Pica, keeping local files.",
+                ),
+            ),
+            LocalAction::Replace => (
+                "replace-skill",
+                self.tr("用提供商版本替换", "Replace with provider version"),
+                self.tr(
+                    "先备份本地副本，再安装提供商版本。",
+                    "Back up the local copy, then install the provider version.",
+                ),
+            ),
+            LocalAction::Delete if source.is_empty() => (
+                "archive",
+                self.tr("备份并移除本地技能", "Back up and remove local skill"),
+                self.tr(
+                    "将本地技能移到备份目录 .pica/skill-backups。",
+                    "Move the local skill to the backup folder .pica/skill-backups.",
+                ),
+            ),
+            LocalAction::Delete => (
+                "delete-local-skill",
+                self.tr("备份并移除本地技能", "Back up and remove local skill"),
+                self.tr(
+                    "先备份本地副本，再移除；提供商版本保持可用。",
+                    "Back up the local copy, then remove it; the provider version stays available.",
+                ),
+            ),
+            LocalAction::ShowPath | LocalAction::Copy => unreachable!(),
+        };
+        let notice = if source.is_empty() {
+            format!("{label} · {id} · {agent}")
+        } else {
+            format!("{label} · {source}/{id} → {agent}")
+        };
+        self.message = format!("{notice}\n{detail}{shared}");
+        self.pending = Some(Pending::LocalSkill {
+            agent,
+            source: source.to_owned(),
+            id: id.to_owned(),
+            kind,
+        });
+        Ok(())
+    }
+
+    fn run_local_action(&mut self, choice: LocalChoice, action: LocalAction) -> Result<()> {
+        let LocalChoice {
+            agent,
+            source,
+            id,
+            from,
+            ..
+        } = choice;
+        match action {
+            LocalAction::ShowPath => {
+                let owners = self
+                    .inventory
+                    .local
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_default();
+                let path = self
+                    .root
+                    .join(agents::get(agent)?.skill_dir()?)
+                    .join("skills")
+                    .join(&id);
+                let owner = if owners.is_empty() {
+                    agent.to_owned()
+                } else {
+                    owners.join(", ")
+                };
+                self.message = format!("{id} · {owner}\n{}", path.display());
+            }
+            LocalAction::Copy => {
+                let from = from.context("Missing local skill owner")?;
+                ensure!(
+                    agents::get(agent)?.skills,
+                    self.tr("不支持技能", "Skills not supported")
+                );
+                self.message = format!("{} {id} · {from} → {agent}", self.tr("复制", "Copy"));
+                self.pending = Some(Pending::Copy(from, id));
+            }
+            action => self.local_action_pending(agent, &source, &id, action)?,
+        }
+        Ok(())
+    }
+
+    fn selected_local_skill(&self) -> Result<Option<(String, String)>> {
+        let (name, id, _) = self.selected()?;
+        if name.is_empty() {
+            return Ok(Some((name, id)));
+        }
+        let Some(source) = self.store.source(&name) else {
+            return Ok(None);
+        };
+        Ok(match source.assignment(self.root, self.agent, "skill", &id) {
+            Ok(Assignment::Local) => Some((name, id)),
+            _ => None,
+        })
+    }
+
+    fn delete_local_skill(&self, agent: &'static str, id: &str) -> Result<String> {
+        let store = Store::load(self.root)?;
+        if let Some(source) = store
+            .sources
+            .values()
+            .chain(store.library.values())
+            .find(|source| source.skills.contains_key(id))
+        {
+            return source.apply(self.root, agent, "delete-local-skill", id);
+        }
+        store.archive_local_skill(self.root, agent, id)
+    }
+
     fn open_agent_settings(&mut self) -> Result<()> {
         let (_, id, _) = self.selected()?;
         let agent = agents::get(&id)?;
@@ -1778,6 +2112,7 @@ impl<'home> App<'home> {
             && self.effort.is_none()
             && self.agent_settings.is_none()
             && self.model_choice.is_none()
+            && self.local_choice.is_none()
             && self.message.is_empty()
             && self.pending.is_none()
             && self.worker.is_none()
@@ -1950,37 +2285,7 @@ impl<'home> App<'home> {
             return self.request_model(self.agent, &source, &id);
         }
         if kind == "skill" && source.is_empty() {
-            ensure!(!remove, self.tr("保留本地副本", "Local copy protected"));
-            let owners = self
-                .inventory
-                .local
-                .get(&id)
-                .context("Missing local skill")?;
-            if owners.contains(&self.agent) {
-                self.message = format!(
-                    "{id} · {}\n{}",
-                    owners.join(", "),
-                    self.root
-                        .join(agents::get(self.agent)?.skill_dir()?)
-                        .join("skills")
-                        .join(&id)
-                        .display()
-                );
-            } else {
-                ensure!(
-                    agents::get(self.agent)?.skills,
-                    self.tr("不支持技能", "Skills not supported")
-                );
-                let from = *owners.first().context("Missing local skill owner")?;
-                self.message = format!(
-                    "{} {id} · {} → {}",
-                    self.tr("复制", "Copy"),
-                    from,
-                    self.agent
-                );
-                self.pending = Some(Pending::Copy(from, id));
-            }
-            return Ok(());
+            return self.open_local_choice("", &id, false);
         }
         let provider = self
             .store
@@ -2005,18 +2310,23 @@ impl<'home> App<'home> {
                 return Ok(());
             }
             "skill" => {
-                kind = match (
+                match (
                     provider.assignment(self.root, self.agent, kind, &id)?,
                     remove,
                 ) {
-                    (Assignment::Available, false) => "skill",
-                    (Assignment::UpdateAvailable, false) => "update-skill",
-                    (Assignment::Assigned | Assignment::UpdateAvailable, true) => "remove-skill",
-                    (Assignment::Local, _) => {
+                    (Assignment::Available, false) => kind = "skill",
+                    (Assignment::UpdateAvailable, false) => kind = "update-skill",
+                    (Assignment::Assigned | Assignment::UpdateAvailable, true) => {
+                        kind = "remove-skill";
+                    }
+                    (Assignment::Local, false) => {
+                        return self.open_local_choice(&source, &id, false);
+                    }
+                    (Assignment::Local, true) => {
                         anyhow::bail!(self.tr("保留本地副本", "Local copy protected"))
                     }
                     _ => anyhow::bail!(self.tr("无需更改", "No change needed")),
-                };
+                }
                 Pending::Skill(kind)
             }
             _ => {
@@ -2100,6 +2410,21 @@ impl<'home> App<'home> {
                     .context(self.tr("提供商不存在", "Provider unavailable"))?
                     .apply(self.root, self.agent, kind, &id)?;
                 done.into()
+            }
+            Pending::LocalSkill {
+                agent,
+                source,
+                id,
+                kind,
+            } => {
+                if source.is_empty() {
+                    self.delete_local_skill(agent, &id)?
+                } else {
+                    self.store
+                        .source(&source)
+                        .context(self.tr("提供商不存在", "Provider unavailable"))?
+                        .apply(self.root, agent, kind, &id)?
+                }
             }
             Pending::Remove => {
                 let (name, _, _) = self.selected()?;
@@ -2216,6 +2541,10 @@ impl<'home> App<'home> {
                     self.confirm(action)?;
                 }
             }
+            return Ok(true);
+        }
+        if self.local_choice.is_some() {
+            self.local_choice_key(key)?;
             return Ok(true);
         }
         if self.model_choice.is_some() {
@@ -2391,13 +2720,21 @@ impl<'home> App<'home> {
                     self.note(self.tr("没有待应用的改动", "No pending changes"));
                 }
             }
-            Enter if kind == "skill" && self.draft().is_some() => self.preview_draft()?,
+            Enter if kind == "skill" => {
+                if let Some((source, id)) = self.selected_local_skill()? {
+                    self.open_local_choice(&source, &id, false)?;
+                } else if self.draft().is_some() {
+                    self.preview_draft()?;
+                } else {
+                    self.plan(false)?;
+                }
+            }
             Char('d') if kind == "skill" => {
-                ensure!(
-                    !self.selected()?.0.is_empty(),
-                    self.tr("保留本地副本", "Local copy protected")
-                );
-                self.mark_skills(key)?;
+                if let Some((source, id)) = self.selected_local_skill()? {
+                    self.open_local_choice(&source, &id, true)?;
+                } else {
+                    self.mark_skills(key)?;
+                }
             }
             Char('u') if kind == "skill" => {
                 let mut prefs = pica::Preferences::load(self.root)?;
@@ -2471,14 +2808,18 @@ fn local_skills_follow_target_without_providers() -> Result<()> {
     assert!(app.selected()?.2.contains("Audit dependencies"));
     app.query.clear();
     app.filter();
-    assert!(app.key(Char('d'), 10).is_err());
+    app.key(Char('d'), 10)?;
+    let menu = app.local_choice.as_ref().context("local menu")?;
+    assert_eq!(menu.cursor, 1);
+    app.key(Esc, 10)?;
+    assert!(app.local_choice.is_none());
     app.key(Char('a'), 10)?;
     assert!(app.selected()?.2.contains("my-model"));
     app.key(Down, 10)?;
     app.key(Enter, 10)?;
     assert_eq!((app.page, app.agent), (3, "claude"));
     assert!(!app.inventory.checked.contains(&key));
-    for code in [Enter, Esc, Enter, Char('y')] {
+    for code in [Enter, Esc, Enter, Enter, Char('y')] {
         app.key(code, 10)?;
     }
     assert!(app.inventory.checked.contains(&key));

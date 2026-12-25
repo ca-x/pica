@@ -1,7 +1,7 @@
 import { keymap, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { ArrowLeft, Check, Pencil, Plus, RefreshCw, Trash, X } from "nsh-icon-lucide";
-import { Button } from "nsh-longbridge";
+import { Button } from "nsh-ui";
 import { Mark } from "pica/native";
 import { Action, Entry, Pane, Picker, Toggle, type Screen, type Option } from "./Common";
 import { IconAction } from "./Sidebar";
@@ -39,7 +39,7 @@ export function Sources(p: Props) {
   return (
     <Pane>
       <Scroll class="flex-1">
-        <View class="gap-4 max-w-[940px]">
+        <View class="gap-4 max-w-236">
           <If
             when={(p.adding || editing()) && p.data.templates.length}
             else={
@@ -59,12 +59,12 @@ export function Sources(p: Props) {
                   {(s) => (
                     <View class="flex-row flex-wrap items-center gap-2 py-3 border-b border-border">
                       <Mark name={s().icon} favicon={s().favicon} />
-                      <View class="flex-1 min-w-[130px] gap-1">
+                      <View class="flex-1 min-w-32 gap-1">
                         <View class="flex-row gap-2 items-center">
                           <Button variant="ghost" onPress={() => action("browse", s().name)}>
                             {s().name}
                           </Button>
-                          <Text class="text-sm text-muted-foreground">
+                          <Text class="shrink-0 text-sm text-muted-foreground tabular-nums">
                             {t("profile.count", { count: s().count })}
                           </Text>
                         </View>
@@ -154,7 +154,7 @@ function Connection(p: { page: Props; source?: Source; back: () => void }) {
   };
   keymap.bind("mod+s", save, { when: "always" });
   return (
-    <View class="max-w-[640px] gap-4 pb-6">
+    <View class="max-w-160 gap-4 pb-6">
       <View class="flex-row gap-3 items-center">
         <IconAction icon={ArrowLeft} label={t("source.back")} onPress={p.back} />
         <Mark name={selected().value} />
@@ -188,7 +188,7 @@ function Connection(p: { page: Props; source?: Source; back: () => void }) {
         submit={save}
       />
       <If when={draft().address.trim() && !/^https:\/\//i.test(draft().address.trim())}>
-        <Text class="text-destructive text-sm">{t("source.warning")}</Text>
+        <Text class="max-w-[34rem] text-pretty text-destructive text-sm">{t("source.warning")}</Text>
       </If>
       <Entry
         label={p.source ? t("source.reuse") : t("source.key")}

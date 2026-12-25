@@ -1,4 +1,4 @@
-import { reduceMotion, Scroll, Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import {
@@ -13,10 +13,8 @@ import {
   Puzzle,
   Settings,
 } from "nsh-icon-lucide";
-import { Button, Tooltip } from "nsh-longbridge";
+import { Button, Tooltip } from "nsh-ui";
 import { Brand } from "pica/native";
-
-const hoverMotion = "transition-transform duration-140 ease-out group-hover:scale-110";
 
 export function IconAction(props: { label: string; icon: string; selected?: boolean; onPress: () => void }) {
   return (
@@ -53,11 +51,9 @@ export function Sidebar(props: {
           onPress={() => props.navigate(item.id)}
         >
           <View class={props.compact ? "" : "flex-1 flex-row items-center gap-3"}>
-            <View class={reduceMotion() ? "" : hoverMotion}>
-              <Icon icon={item.icon} size={18} />
-            </View>
+            <Icon icon={item.icon} size={18} />
             <If when={!props.compact}>
-              <Text class={selected() ? "text-sm font-semibold" : "text-sm"}>{item.label}</Text>
+              <Text class={selected() ? "min-w-0 truncate text-sm font-semibold" : "min-w-0 truncate text-sm"}>{item.label}</Text>
             </If>
           </View>
         </Button>
@@ -66,11 +62,11 @@ export function Sidebar(props: {
   }
 
   return (
-    <View class="bg-sidebar border-r border-border" style={{ width: props.compact ? 64 : 204 }}>
-      <View class="h-20 flex-row items-center justify-center px-3 gap-2">
+    <View class={props.compact ? "bg-sidebar border-e border-border w-16" : "bg-sidebar border-e border-border w-51"}>
+      <View class="min-h-20 flex-row items-center justify-center px-3 gap-2">
         <If when={!props.compact}>
           <Brand />
-          <Text class="flex-1 text-xl font-semibold">Pica</Text>
+          <Text class="flex-1 min-w-0 text-lg font-semibold">Pica</Text>
         </If>
         <IconAction
           icon={props.compact ? PanelLeftOpen : PanelLeftClose}
