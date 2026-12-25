@@ -21,7 +21,7 @@ AUR 提供两个独立的包，按需安装。以下命令使用 `yay`，也可�
 
 ### Windows、macOS 和 Linux
 
-打开[桌面版发布页](https://github.com/ca-x/pica/releases?q=desktop-v)或[CLI 发布页](https://github.com/ca-x/pica/releases?q=cli-v)，在 Assets 中选择对应的压缩包。首个独立 CLI 版本发布前，终端版请下载 [v0.2.23](https://github.com/ca-x/pica/releases/tag/v0.2.23)。
+打开[桌面版发布页](https://github.com/ca-x/pica/releases?q=desktop-v)或[CLI 发布页](https://github.com/ca-x/pica/releases?q=cli-v)，在 Assets 中选择对应的压缩包。
 
 | 系统 | 桌面版 | 终端版 |
 | --- | --- | --- |

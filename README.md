@@ -21,7 +21,7 @@ Open Pica from your application menu or run `pica` in a terminal. Update AUR ins
 
 ### Windows, macOS and Linux
 
-Select a [desktop release](https://github.com/ca-x/pica/releases?q=desktop-v) or [CLI release](https://github.com/ca-x/pica/releases?q=cli-v), then download the archive for your system under Assets. Until the first separate CLI release, use [v0.2.23](https://github.com/ca-x/pica/releases/tag/v0.2.23) for the terminal.
+Select a [desktop release](https://github.com/ca-x/pica/releases?q=desktop-v) or [CLI release](https://github.com/ca-x/pica/releases?q=cli-v), then download the archive for your system under Assets.
 
 | System | Desktop app | CLI |
 | --- | --- | --- |
