@@ -3,7 +3,7 @@ import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import {
   Bot,
-  Boxes,
+  LayoutGrid,
   Database,
   Info,
   MessageSquare,
@@ -12,7 +12,7 @@ import {
   Plug,
   Puzzle,
   Settings,
-} from "nsh-icon-lucide";
+} from "nsh-icon-kubai";
 import { Button, Tooltip } from "nsh-ui";
 import { Brand } from "pica/native";
 
@@ -76,7 +76,7 @@ export function Sidebar(props: {
       </View>
       <Scroll class="flex-1">
         <View class="px-3 pb-3 gap-2">
-          <Destination id="model" icon={Boxes} label={t("nav.models")} />
+          <Destination id="model" icon={LayoutGrid} label={t("nav.models")} />
           <Destination id="agents" icon={Bot} label={t("nav.agents")} />
           <Destination id="sources" icon={Database} label={t("nav.sources")} />
           <View class="border-b border-border mx-2 my-3" />

@@ -41,7 +41,7 @@ pub fn ui_sets() -> Vec<Registry> {
         nsh_base::registry(),
         registry(),
         nsh_icon::registry(),
-        nsh_icon_lucide::registry(),
+        nsh_icon_kubai::registry(),
         nsh_ui::registry(),
     ]
 }

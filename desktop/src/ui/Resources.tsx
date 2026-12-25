@@ -1,6 +1,6 @@
 import { computed, List, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import { ChevronDown, ChevronRight, Plus, Minus } from "nsh-icon-lucide";
+import { ChevronDown, ChevronRight, Plus, Minus } from "nsh-icon-kubai";
 import { Mark } from "pica/native";
 import { Action, Empty, Pane, Picker, SearchBox, type Option, type Screen } from "./Common";
 import { IconAction } from "./Sidebar";

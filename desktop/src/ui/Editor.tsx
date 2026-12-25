@@ -1,7 +1,7 @@
 import { Clipboard, keymap, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Editor } from "nsh/base";
 import { t } from "nsh/i18n";
-import { ArrowLeft, Check, Copy, History, Save } from "nsh-icon-lucide";
+import { ArrowLeft, Check, Copy, History, Save } from "nsh-icon-kubai";
 import { Action, Entry, options, Pane, Picker, type Screen } from "./Common";
 import { IconAction } from "./Sidebar";
 import { editorState, type FileDraft } from "../state/draft";

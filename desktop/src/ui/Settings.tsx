@@ -1,7 +1,7 @@
 import { Scroll, signal, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
-import { AppWindow, Bug, Check, ExternalLink, Monitor, Puzzle, RefreshCw, ScrollText } from "nsh-icon-lucide";
+import { AppWindow, Bug, Check, ExternalLink, Monitor, Puzzle, RotateCw, Scroll as ScrollIcon } from "nsh-icon-kubai";
 import { Switch } from "nsh-ui";
 import { Brand } from "pica/native";
 import { Action, Choices, Entry, Pane, Toggle, type Screen } from "./Common";
@@ -84,7 +84,7 @@ export function Settings(p: Screen<Preferences>) {
                 <Text>{t("prefs.launchUnknownState")}</Text>
                 <Action
                   label={t("prefs.launchRetry")}
-                  icon={RefreshCw}
+                  icon={RotateCw}
                   run={() => p.ui.send({ type: "startup" })}
                 />
               </If>
@@ -109,7 +109,7 @@ export function Settings(p: Screen<Preferences>) {
               />
             </Row>
           </Section>
-          <Section label={t("prefs.sync")} icon={RefreshCw}>
+          <Section label={t("prefs.sync")} icon={RotateCw}>
             <Toggle
               label={t("prefs.syncEnable")}
               value={!!prefs().sync_minutes}
@@ -176,12 +176,12 @@ export function About(p: Screen<Release>) {
               primary
               disabled={p.data.checking}
               label={p.data.checking ? t("update.checking") : t("prefs.update")}
-              icon={RefreshCw}
+              icon={RotateCw}
               run={() => p.ui.send({ type: "checkUpdate" })}
             />
           </View>
           <Text class="max-w-[34rem] text-pretty text-muted-foreground">{t("about.description")}</Text>
-          <Section label={t("update.settings")} icon={RefreshCw}>
+          <Section label={t("update.settings")} icon={RotateCw}>
             <Toggle
               label={t("update.auto")}
               value={settings().automatic}
@@ -214,7 +214,7 @@ export function About(p: Screen<Release>) {
               />
               <Action
                 label={t("about.releases")}
-                icon={ScrollText}
+                icon={ScrollIcon}
                 run={() => p.ui.send({ type: "link", target: "releases" })}
               />
               <Action

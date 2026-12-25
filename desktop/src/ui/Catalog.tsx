@@ -6,15 +6,15 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  FilePen,
+  SquarePen,
   Folder,
   Plus,
   Puzzle,
-  Settings2,
-  SlidersHorizontal,
+  Settings,
+  Sliders,
   Star,
   X,
-} from "nsh-icon-lucide";
+} from "nsh-icon-kubai";
 import { Icon } from "nsh-icon";
 import { Button, Popover, ToggleGroup, ToggleGroupItem, Tooltip } from "nsh-ui";
 import { Mark } from "pica/native";
@@ -81,15 +81,15 @@ function AgentBar(p: { ui: Session; agent: Agent; state: CatalogState }) {
             />
           </If>
           <If when={p.agent.settings}>
-            <Action icon={SlidersHorizontal} label={t("form.settings")} run={() => open(0, true)} />
+            <Action icon={Sliders} label={t("form.settings")} run={() => open(0, true)} />
           </If>
           <If when={p.agent.files.length}>
-            <IconAction icon={FilePen} label={t("form.editConfig")} onPress={() => open(0)} />
+            <IconAction icon={SquarePen} label={t("form.editConfig")} onPress={() => open(0)} />
           </If>
           <Popover
             trigger={
               <Button variant="ghost" iconOnly accessibilityLabel={t("form.advanced")}>
-                <Icon icon={Settings2} />
+                <Icon icon={Settings} />
               </Button>
             }
           >
@@ -191,7 +191,7 @@ function ModelRow(p: { row: Model; favicon: string; agent?: Agent; ui: Session; 
                     <Icon icon={Activity} size={18} />
                   </If>
                 </Button>
-                <Action icon={Settings2} label={t("models.configure")} run={() => command("configure")} />
+                <Action icon={Settings} label={t("models.configure")} run={() => command("configure")} />
               </>
             }
           >
@@ -201,7 +201,7 @@ function ModelRow(p: { row: Model; favicon: string; agent?: Agent; ui: Session; 
                   <Button variant="ghost" onPress={edit}>
                     {t("profile.edit")}
                   </Button>
-                  <IconAction label={t("models.preview")} icon={FilePen} onPress={() => command("preview")} />
+                  <IconAction label={t("models.preview")} icon={SquarePen} onPress={() => command("preview")} />
                 </If>
                 <If
                   when={selected().active && !agent().profile.manual}

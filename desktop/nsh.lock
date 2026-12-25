@@ -10,14 +10,14 @@
       "module": "nsh-icon"
     },
     {
-      "name": "nsh-icon-lucide",
+      "name": "nsh-icon-kubai",
       "version": "0.2.6",
       "source": "crates.io",
-      "checksum": "sha256-32a6a4051ced517f624a938b486a449019c02c10aa2d427666cff272f145dec9",
-      "dir": "nsh-icon-lucide/0.2.6",
-      "module": "nsh-icon-lucide/native",
+      "checksum": "sha256-aab3c1701a7750aaa0dd5d0c84d9f4ac902ffd2890ffe70775b461c3474070ba",
+      "dir": "nsh-icon-kubai/0.2.6",
+      "module": "nsh-icon-kubai/native",
       "exports": {
-        "nsh-icon-lucide": "tsx/index.ts"
+        "nsh-icon-kubai": "tsx/index.ts"
       },
       "dependencies": [
         "nsh-icon"

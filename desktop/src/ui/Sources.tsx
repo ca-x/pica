@@ -1,6 +1,6 @@
 import { keymap, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import { ArrowLeft, Check, Pencil, Plus, RefreshCw, Trash, X } from "nsh-icon-lucide";
+import { ArrowLeft, Check, Pencil, Plus, RotateCw, Trash, X } from "nsh-icon-kubai";
 import { Button } from "nsh-ui";
 import { Mark } from "pica/native";
 import { Action, Entry, Pane, Picker, Toggle, type Screen, type Option } from "./Common";
@@ -84,7 +84,7 @@ export function Sources(p: Props) {
                               />
                             </If>
                             <IconAction
-                              icon={RefreshCw}
+                              icon={RotateCw}
                               label={t("source.refresh")}
                               onPress={() => action("refresh", s().name)}
                             />

@@ -1,7 +1,7 @@
 import { computed, mount, signal, type Signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
-import { Copy, RefreshCw, Undo2, X } from "nsh-icon-lucide";
+import { Copy, RotateCw, Undo2, X } from "nsh-icon-kubai";
 import { Spinner } from "nsh-ui";
 import { Workspace, type ShellState, type WorkspaceRef } from "pica/native";
 import { IconAction, Sidebar } from "./src/ui/Sidebar";
@@ -39,7 +39,7 @@ function App(workspace: Signal<WorkspaceRef | undefined>) {
             when={state()?.busy}
             else={
               <If when={state()?.canSync}>
-                <IconAction icon={RefreshCw} label={t("app.sync")} onPress={() => workspace()?.sync()} />
+                <IconAction icon={RotateCw} label={t("app.sync")} onPress={() => workspace()?.sync()} />
               </If>
             }
           >

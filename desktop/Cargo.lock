@@ -2784,7 +2784,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-app-pica"
-version = "0.2.27"
+version = "0.2.28"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -2795,7 +2795,7 @@ dependencies = [
  "nsh-core",
  "nsh-engine",
  "nsh-icon",
- "nsh-icon-lucide",
+ "nsh-icon-kubai",
  "nsh-platform-linux",
  "nsh-platform-macos",
  "nsh-platform-windows",
@@ -2918,10 +2918,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "nsh-icon-lucide"
+name = "nsh-icon-kubai"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32a6a4051ced517f624a938b486a449019c02c10aa2d427666cff272f145dec9"
+checksum = "aab3c1701a7750aaa0dd5d0c84d9f4ac902ffd2890ffe70775b461c3474070ba"
 dependencies = [
  "nsh-core",
  "nsh-icon",

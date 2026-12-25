@@ -1,6 +1,6 @@
 import { createMotion, Easing, keymap, reduceMotion, signal, Text, View, type JSX } from "nsh";
 import { Icon } from "nsh-icon";
-import { Search } from "nsh-icon-lucide";
+import { Search } from "nsh-icon-kubai";
 import {
   Button,
   Input,

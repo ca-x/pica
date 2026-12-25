@@ -9,12 +9,12 @@ import {
   Download,
   Lock,
   Plus,
-  RefreshCw,
+  RotateCw,
   Search,
   Trash,
   Users,
   X,
-} from "nsh-icon-lucide";
+} from "nsh-icon-kubai";
 import { Icon } from "nsh-icon";
 import { Button, Checkbox, Popover, Tooltip } from "nsh-ui";
 import { Mark } from "pica/native";
@@ -142,7 +142,7 @@ function IndividualActions(p: Row) {
       </If>
       <If when={p.row.status === "UpdateAvailable"}>
         <Action
-          icon={RefreshCw}
+          icon={RotateCw}
           label={t("resource.update")}
           run={() => p.state.manage(p.row, agent(), "update")}
         />
@@ -221,7 +221,7 @@ function SkillRow(p: Row) {
               disabled={p.page.ui.busy}
               onPress={() => s.send("update", { name: p.row.name, id: p.row.id, targets: pending() })}
             >
-              <Icon icon={RefreshCw} size={14} />
+              <Icon icon={RotateCw} size={14} />
               <Text class="text-sm">{t("resource.update")}</Text>
             </Button>
           </If>
@@ -444,7 +444,7 @@ function Discovery(p: Context) {
                           <Text class="max-w-[34rem] text-sm text-muted-foreground">{`${r().name} · ${r().detail}`}</Text>
                         </View>
                         <Action
-                          icon={exists(r()) ? RefreshCw : Plus}
+                          icon={exists(r()) ? RotateCw : Plus}
                           label={exists(r()) ? t("skills.refresh") : t("skills.add")}
                           run={() => p.state.send("install", { name: r().name, id: r().id })}
                         />
