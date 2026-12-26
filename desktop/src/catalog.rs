@@ -4,6 +4,7 @@ mod form;
 use form::{apply_thinking, choice_label};
 use pica::{
     agents::{self, Agent, ModelAction},
+    plugins::codex::{RestartError, StaleCatalog},
     search,
 };
 use std::{
@@ -108,17 +109,17 @@ impl Draft {
         selection: Option<(String, String)>,
         edit: &agents::OptionsEdit<'_>,
     ) -> Result<(String, Vec<agents::Change>)> {
-        let Some((provider, model)) = selection else {
-            return Ok((edit(&self.content)?, self.companions.clone()));
-        };
-        let mut updated = Session::model_files(
-            agent,
-            &provider,
-            &model,
-            t!("profile.choose"),
-            t!("source.missing"),
-            edit,
-        )?
+        let mut updated = match selection {
+            Some((provider, model)) => Session::model_files(
+                agent,
+                &provider,
+                &model,
+                t!("profile.choose"),
+                t!("source.missing"),
+                edit,
+            )?,
+            None => agent.option_changes(&home()?, Some(edit))?,
+        }
         .into_iter();
         let (path, original, bytes) = updated.next().context(t!("editor.missingOptions"))?;
         let companions: Vec<_> = updated.collect();
@@ -284,6 +285,43 @@ fn confirm_discard(session: Session, done: impl FnOnce() + 'static) {
     });
 }
 
+fn confirm_codex_restart(session: Session, stale: StaleCatalog) {
+    let answer = nsh_base::alert_dialog()
+        .title(t!("codex.confirm"))
+        .description(t!("codex.warning"))
+        .action("restart", t!("codex.restart"))
+        .cancel("cancel", t!("editor.cancel"))
+        .close_on_escape(true)
+        .show();
+    session.task(async move {
+        if let Ok(result) = answer.await
+            && result.action.as_deref() == Some("restart")
+            && !session.busy.get_untracked()
+            && session.agent.get_untracked() == "codex"
+        {
+            let done = t!("codex.restarted");
+            let changed = t!("codex.changed");
+            let unavailable = t!("codex.unavailable");
+            let failed = t!("codex.failed");
+            let timeout = t!("codex.timeout");
+            session.run_then(
+                move || {
+                    stale.restart().map_err(|err| {
+                        anyhow::anyhow!(match err {
+                            RestartError::Changed => changed,
+                            RestartError::Unavailable => unavailable,
+                            RestartError::Failed => failed,
+                            RestartError::Timeout => timeout,
+                        })
+                    })?;
+                    Ok(done)
+                },
+                move || session.config_revision.update(|revision| *revision += 1),
+            );
+        }
+    });
+}
+
 fn test_model(session: Session, name: String, id: String) {
     let data = session.data.get_untracked();
     let Some(source) = data.sources.get(&name) else {
@@ -392,6 +430,7 @@ pub(super) enum Command {
         name: String,
         id: String,
     },
+    RestartCodex,
     Effort {
         value: String,
     },
@@ -603,6 +642,7 @@ impl Session {
             data["agent"] = json!({
                 "id":agent.id,"name":agent.title,"current":current,"active":active,"effort":effort,
                 "files":agent.files,"settings":!agent.options().is_empty(),
+                "codexStale":agent.id == "codex" && StaleCatalog::detect(&root).is_some(),
                 "installed":if agent.skills {Some(pica::local(&root,agent.id)?.len())} else {None},
                 "profile":self.profile(agent),"choices":choices
             });
@@ -654,11 +694,24 @@ impl Session {
             }
             Command::Apply { name, id } => self.apply_model(agent, name, id, || {}),
             Command::Edit { name, id } => self.prepare_model(agent, name, id),
+            Command::RestartCodex => {
+                if agent.id == "codex" && !self.busy.get_untracked() {
+                    if let Some(stale) = StaleCatalog::detect(&home()?) {
+                        confirm_codex_restart(self, stale);
+                    } else {
+                        self.config_revision.update(|revision| *revision += 1);
+                        self.note(t!("codex.changed"));
+                    }
+                }
+            }
             Command::Effort { value } => apply_thinking(self, agent.id, value),
             Command::Open { index, form } => {
                 let index = if form { agent.option_file() } else { index };
                 anyhow::ensure!(index < agent.files.len(), "{}", t!("editor.noFiles"));
                 self.open(form, "editor.save", None, move || {
+                    if form {
+                        return agent.option_changes(&home()?, None);
+                    }
                     let path = agent.path(&home()?, index)?;
                     let bytes = pica::read(&path)?;
                     Ok(vec![(path, bytes.clone(), bytes)])

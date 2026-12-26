@@ -3,7 +3,7 @@ use crate::{
     apply::object,
     read,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::path::Path;
 use toml_edit::{DocumentMut, value};
@@ -102,7 +102,14 @@ pub fn companion(
             _ => {
                 doc["defaultProvider"] = json!("pica");
                 doc["defaultModel"] = json!(id);
-                if let Some(enabled) = doc["enabledModels"].as_array_mut()
+                let settings = doc.as_object_mut().context("settings.json 不是对象")?;
+                // Older releases inserted null when the list was absent.
+                if settings.get("enabledModels").is_some_and(Value::is_null) {
+                    settings.remove("enabledModels");
+                }
+                if let Some(enabled) = settings
+                    .get_mut("enabledModels")
+                    .and_then(Value::as_array_mut)
                     && !enabled.is_empty()
                     && !enabled.iter().any(|entry| entry == &reference)
                 {

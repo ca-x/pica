@@ -112,6 +112,14 @@ function AgentBar(p: { ui: Session; agent: Agent; state: CatalogState }) {
             </View>
           </Popover>
         </View>
+        <If when={p.agent.codexStale}>
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Text class="flex-1 min-w-40 text-sm">{t("codex.stale")}</Text>
+            <Button variant="outline" disabled={p.ui.busy} onPress={() => p.state.send("restartCodex")}>
+              {t("codex.restart")}
+            </Button>
+          </View>
+        </If>
       </View>
     </View>
   );

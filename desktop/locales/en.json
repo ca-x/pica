@@ -1,4 +1,12 @@
 {
+  "codex.stale":"The Codex daemon may have an old model list. Start codex --no-daemon and check /model without interrupting other tasks.",
+  "codex.restart":"Restart Codex daemon", "codex.confirm":"Restart the shared Codex daemon?",
+  "codex.warning":"Connected sessions may disconnect and running or queued tasks may be interrupted. Wait for them to finish first, or cancel and start a separate session with codex --no-daemon.",
+  "codex.restarted":"Daemon restarted. Reopen Codex and check /model.",
+  "codex.changed":"Daemon or configuration changed. Restart skipped.",
+  "codex.unavailable":"Could not verify a running Codex daemon. Restart skipped. Check that the codex command is available.",
+  "codex.failed":"Could not restart the Codex daemon. Start a separate session with codex --no-daemon.",
+  "codex.timeout":"Codex timed out. Check the daemon with codex app-server daemon version.",
   "models.foldPaths":"Collapse all paths", "models.expandPaths":"Expand all paths",
   "profile.group":"Group by provider", "profile.addSource":"Add provider", "profile.count":"%{count} models", "profile.empty":"No compatible models match. Clear the filters or add a provider supported by this agent.",
   "profile.url":"API URL", "profile.id":"Model ID", "profile.registryError":"Cannot load agents. Restart Pica and try again.", "profile.noSource":"Provider unavailable",

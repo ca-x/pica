@@ -25,13 +25,14 @@ impl<const INDEX: usize> Plugin for Provider<INDEX> {
     }
 }
 mod anthropic;
-pub(crate) mod codex;
+pub mod codex;
 pub(crate) mod defaults;
 mod gemini;
 mod magpie;
 pub(crate) mod models;
 mod openai;
 pub mod options;
+pub(crate) mod pi;
 pub(crate) mod profiles;
 pub(crate) mod toml_models;
 

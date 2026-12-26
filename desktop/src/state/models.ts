@@ -15,6 +15,7 @@ export type Agent = {
   effort: { value: string; choices: Option[] } | null;
   files: string[];
   settings: boolean;
+  codexStale: boolean;
   installed: number | null;
   profile: ProfileData;
   choices: Option[];

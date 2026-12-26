@@ -73,13 +73,23 @@ pica update --auto off                      # 关闭启动检查
 
 1. 在「模型」中搜索模型名、别名或提供商。模型较多时，先限定来源，再输入关键词。常用模型可以收藏。
 2. 点击模型旁的「配置 Agent」，选择目标 Agent。Codex 需要 Responses 接口。要验证模型能否回复，点击「测试」并确认协议。这会发送一次简短请求，可能产生费用。
-3. 核对 Agent、来源和模型后点「切换」。Pica 会备份已有配置并写入新模型。对于 Codex、OpenCode、Pi 等支持本地模型目录的客户端，Pica 会同步当前来源的模型列表，并将所选模型设为默认值。Codex 通过 `model_catalog_json` 读取 `~/.codex/pica-model-catalog.json`。升级后，在当前模型旁点「配置」→「保存并切换」，重启 Codex，输入 `/model` 查看列表。已有的用户自定义目录不会被覆盖。VS Code、JetBrains Copilot、WorkBuddy 和 ZCode 还需在应用内选中新增的模型。
+3. 核对 Agent、来源和模型后点「切换」。Pica 会备份已有配置并写入新模型。对于 Codex、OpenCode、Pi 等支持本地模型目录的客户端，Pica 会同步当前来源的模型列表，并将所选模型设为默认值。VS Code、JetBrains Copilot、WorkBuddy 和 ZCode 还需在应用内选中新增的模型。
 4. 「Agent 配置」默认按来源分组。在来源旁选择模型，点「配置」可同时修改主模型和该 Agent 支持的推理、角色或权限选项。当前模型卡片会显示「思考等级」，选择后立即保存并备份；更多参数可点「模型设置」。点「编辑当前配置」修改已识别的来源和模型。搜索模型或关闭「按来源分组」可查看逐条结果。
 5. 只显示「连接信息」的客户端需手动填写模型 ID、对应协议的接口地址和密钥。显示「生成导入文件」的客户端还需导入文件。要检查配置原文，请打开「高级配置」，点模型旁的「预览配置」。
+
+**Codex 列表没更新？** 升级后先在当前模型旁点「配置」→「保存并切换」，让 `model_catalog_json` 指向完整的 `~/.codex/pica-model-catalog.json`。已有的自定义目录不会被覆盖。
+
+- 共享后台可能仍持有启动时的列表，重开普通终端不一定生效。运行 `codex --no-daemon`，输入 `/model`（不是 `/models`）即可独立查看，不影响其他任务。
+- 检测到列表可能过期时，桌面端可点「重启 Codex 后台」，TUI 可在 Agent → Codex 中选择该项，阅读提示后按大写 `R` 确认。Pica 不会自动重启。`codex app-server daemon restart` 只重启对应 `CODEX_HOME` 的共享后台，不是结束所有 Codex 进程，但连接它的会话可能断开，运行中或排队的任务可能中断。请等任务结束再操作，然后重新打开 Codex。使用独立后台的 IDE 需单独重启。
 
 | 为 Codex 选择模型 | 保存前核对配置，图中密钥为示例 |
 | --- | --- |
 | ![选择 GPT-5.4](docs/screenshots/agent.zh-CN.png) | ![Codex 配置预览](docs/screenshots/preview.zh-CN.png) |
+
+**其他客户端的模型设置**
+
+- **Pi**：开启思考时，Pica 会同步所选模型在 `models.json` 中的 `reasoning`，并按需补充 `xhigh` 或 `max` 的 `thinkingLevelMap`。实际支持的等级由模型和接口决定。若本地配置显式禁用了该能力或等级，Pica 会提示检查，不会覆盖。
+- **OpenCode**：若 `enabled_providers` 或 `disabled_providers` 排除了 `pica`，请先检查提供商限制。已有 `opencode.jsonc` 时请手动编辑，避免丢失注释。
 
 ## 查找和分配技能
 

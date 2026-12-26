@@ -246,6 +246,7 @@ impl Source {
             changes.swap(0, index);
             changes[0].2 = edit(std::str::from_utf8(&changes[0].2)?)?.into_bytes();
         }
+        plugins::pi::sync_thinking(plugin, root, &mut changes)?;
         if let Some(extra) =
             plugins::codex::catalog_change(plugin, self, id, &changes[0].0, &changes[0].2)?
             && (edit_options.is_some() || extra.1 != extra.2)
@@ -314,12 +315,7 @@ impl Source {
         } else {
             plugin.mcp_path(root)?
         };
-        if plugin.model == "opencode" && plugin.path(root, 1)?.exists() {
-            anyhow::bail!(
-                "已有 {}，请在 Agent 页手动编辑，避免覆盖注释",
-                plugin.files[1]
-            )
-        }
+        plugin.check_config_path(root)?;
         let original = read(&path)?;
         if model && plugin.model == "dsh" {
             let updated = plugins::profiles::dsh(&original, &endpoint, self, id)?;
@@ -469,6 +465,7 @@ impl Source {
                     servers[name] = server;
                 }
             } else if plugin.model == "opencode" {
+                plugins::options::check_opencode_model(&doc, id)?;
                 let npm = self.opencode_sdk();
                 let provider = object(object(&mut doc, "provider")?, "pica")?;
                 if provider["options"]["baseURL"] != endpoint || provider["npm"] != npm {

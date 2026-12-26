@@ -165,6 +165,16 @@ fn browse() -> Result<(), String> {
     assert!(!app.shows("mock"));
     app.press("返回模型列表")?;
     app.wait_for("当前模型：before")?;
+    assert!(!app.shows("重启 Codex 后台"));
+    let pid = temp.path().join(".codex/app-server-daemon/daemon.pid");
+    std::fs::create_dir_all(pid.parent().unwrap()).unwrap();
+    std::fs::write(&pid, r#"{"pid":1234}"#).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&pid)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
     app.press("切换")?;
     app.wait_for("使用中")?;
     assert!(
@@ -179,8 +189,19 @@ fn browse() -> Result<(), String> {
     let first = catalog();
     assert_eq!(first["models"].as_array().unwrap().len(), 1400);
     assert_eq!(first["models"][0]["slug"], "demo-1399");
+    app.wait_for("重启 Codex 后台")?;
+    app.press("重启 Codex 后台")?;
+    let warning = app
+        .pending_dialog()
+        .and_then(|dialog| dialog.message.as_deref())
+        .unwrap();
+    assert!(warning.contains("排队") && warning.contains("codex --no-daemon"));
+    app.answer_dialog(nsh_testing::DialogAnswer::Press("取消".into()))?;
+    assert_eq!(catalog(), first);
+    std::fs::remove_file(pid).unwrap();
     app.press("撤销模型切换")?;
     app.wait_for("已撤销模型切换")?;
+    assert!(!app.shows("重启 Codex 后台"));
     assert!(!catalog_path.exists());
     assert_eq!(
         std::fs::read_to_string(&config).unwrap(),
@@ -260,6 +281,10 @@ fn browse() -> Result<(), String> {
     app.press("保存并切换")?;
     app.wait_for("使用中")?;
     assert_eq!(catalog()["models"].as_array().unwrap().len(), 1400);
+    app.press("思考等级")?;
+    app.press("低")?;
+    app.wait_for("Codex · 思考等级 低")?;
+    assert_eq!(catalog()["models"][0]["default_reasoning_level"], "low");
     let saved = std::fs::read_to_string(&config).unwrap();
     assert_eq!(catalog()["models"][0]["context_window"], 12345);
     assert!(

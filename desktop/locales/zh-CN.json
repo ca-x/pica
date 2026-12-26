@@ -1,4 +1,12 @@
 {
+  "codex.stale":"Codex 后台可能仍在使用旧模型列表。用 codex --no-daemon 启动，输入 /model 查看新列表，不影响其他任务。",
+  "codex.restart":"重启 Codex 后台", "codex.confirm":"重启 Codex 共享后台？",
+  "codex.warning":"依赖这个后台的会话可能断开，运行中或排队的任务可能中断。建议等任务结束后再重启。也可以取消，用 codex --no-daemon 启动独立会话。",
+  "codex.restarted":"后台已重启，重新打开 Codex 后用 /model 查看模型。",
+  "codex.changed":"后台或配置已变化，未重启。",
+  "codex.unavailable":"无法确认 Codex 后台正在运行，未重启。请检查 codex 命令是否可用。",
+  "codex.failed":"Codex 后台重启失败。可用 codex --no-daemon 启动独立会话。",
+  "codex.timeout":"等待 Codex 超时。请用 codex app-server daemon version 检查后台状态。",
   "models.foldPaths":"折叠全部路径", "models.expandPaths":"展开全部路径",
   "profile.group":"按提供商分组", "profile.addSource":"添加提供商", "profile.count":"%{count} 个模型", "profile.empty":"没有匹配的兼容模型。请清空筛选或添加支持此 Agent 的提供商。",
   "profile.url":"接口地址", "profile.id":"模型 ID", "profile.registryError":"无法加载 Agent 列表。请重启 Pica 后重试。", "profile.noSource":"提供商不可用",

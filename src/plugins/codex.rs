@@ -1,3 +1,6 @@
+mod daemon;
+pub use daemon::{RestartError, StaleCatalog};
+
 use crate::Source;
 use crate::agents::{Agent, Change};
 use anyhow::{Context, Result};
@@ -53,6 +56,76 @@ pub(crate) fn ensure_pointer(table: &mut Table, config_dir: &Path) {
     }
 }
 
+fn catalog_defaults(doc: &DocumentMut) -> (u64, &str, Option<&str>) {
+    let context_window = doc
+        .get("model_context_window")
+        .and_then(Item::as_integer)
+        .and_then(|window| u64::try_from(window).ok())
+        .filter(|window| *window > 0)
+        .unwrap_or(DEFAULT_CONTEXT_WINDOW);
+    let default_level = doc
+        .get("model_reasoning_effort")
+        .and_then(Item::as_str)
+        .filter(|level| REASONING_LEVELS.iter().any(|(name, _)| name == level))
+        .unwrap_or("high");
+    // Codex ignores model_verbosity unless the selected model opts in.
+    let verbosity = doc.get("model_verbosity").and_then(Item::as_str);
+    (context_window, default_level, verbosity)
+}
+
+/// A settings-only edit has no selected source. Keep the existing catalog's
+/// slugs, order and other metadata rather than guessing which source to use.
+pub(crate) fn option_catalog((config, original, updated): &Change) -> Result<Option<Change>> {
+    let dir = config.parent().context("配置路径无效")?;
+    let parse = |bytes: &[u8]| -> Result<DocumentMut> {
+        std::str::from_utf8(bytes)?
+            .parse()
+            .map_err(|_| anyhow::anyhow!("无法解析 TOML"))
+    };
+    let doc = parse(updated)?;
+    if !doc
+        .get(MODEL_CATALOG_JSON)
+        .and_then(Item::as_str)
+        .is_some_and(|pointer| is_managed_pointer(pointer, dir))
+    {
+        return Ok(None);
+    }
+    let path = dir.join(CATALOG_FILENAME);
+    let before = crate::read(&path)?;
+    if before.is_empty() {
+        return Ok(None);
+    }
+    let (window, level, verbosity) = catalog_defaults(&doc);
+    let old = parse(original)?;
+    let (old_window, old_level, old_verbosity) = catalog_defaults(&old);
+    let after = if window != old_window || level != old_level || verbosity != old_verbosity {
+        let mut catalog: Value = serde_json::from_slice(&before)?;
+        let models = catalog
+            .get_mut("models")
+            .and_then(Value::as_array_mut)
+            .context("Codex 模型目录格式错误")?;
+        for entry in models {
+            anyhow::ensure!(entry.is_object(), "Codex 模型目录格式错误");
+            if window != old_window {
+                entry["context_window"] = json!(window);
+                entry["max_context_window"] = json!(window);
+            }
+            if level != old_level {
+                entry["default_reasoning_level"] = json!(level);
+            }
+            if verbosity != old_verbosity {
+                entry["support_verbosity"] = json!(verbosity.is_some());
+            }
+        }
+        let mut after = serde_json::to_vec(&catalog)?;
+        after.push(b'\n');
+        after
+    } else {
+        before.clone()
+    };
+    Ok(Some((path, before, after)))
+}
+
 /// Builds the catalog update that keeps Codex's own model picker in sync with Pica.
 pub(crate) fn catalog_change(
     agent: Agent,
@@ -75,17 +148,7 @@ pub(crate) fn catalog_change(
     if !is_managed_pointer(pointer, config_dir) {
         return Ok(None);
     }
-    let context_window = doc
-        .get("model_context_window")
-        .and_then(Item::as_integer)
-        .and_then(|window| u64::try_from(window).ok())
-        .filter(|window| *window > 0)
-        .unwrap_or(DEFAULT_CONTEXT_WINDOW);
-    let default_level = doc
-        .get("model_reasoning_effort")
-        .and_then(Item::as_str)
-        .filter(|level| REASONING_LEVELS.iter().any(|(name, _)| name == level))
-        .unwrap_or("high");
+    let (context_window, default_level, verbosity) = catalog_defaults(&doc);
     let supported: Vec<Value> = REASONING_LEVELS
         .iter()
         .map(|(effort, description)| json!({ "effort": effort, "description": description }))
@@ -99,7 +162,7 @@ pub(crate) fn catalog_change(
         "supported_in_api": true,
         "supports_reasoning_summaries": true,
         "default_reasoning_summary": "none",
-        "support_verbosity": false,
+        "support_verbosity": verbosity.is_some(),
         "truncation_policy": { "mode": "bytes", "limit": 10000 },
         "supports_parallel_tool_calls": false,
         "supports_image_detail_original": false,

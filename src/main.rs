@@ -212,6 +212,17 @@ fn main() -> Result<()> {
         .map(|locale| locale.starts_with("en"))
         .unwrap_or_else(|_| pica::Preferences::load(&root).unwrap_or_default().english);
     let tr = |zh: &'static str, en: &'static str| if english { en } else { zh };
+    let warn_codex = |agent: &str| {
+        if agent == "codex" && plugins::codex::StaleCatalog::detect(&root).is_some() {
+            eprintln!(
+                "{}",
+                tr(
+                    "Codex 后台可能仍在使用旧列表。用 codex --no-daemon 启动并输入 /model 查看。重启共享后台可能中断其他任务，请等任务结束后再运行 codex app-server daemon restart。",
+                    "Codex may still have the old list. Start codex --no-daemon and check /model. Restarting the shared daemon can interrupt other tasks; wait for them to finish before running codex app-server daemon restart.",
+                )
+            );
+        }
+    };
     let action = match args(english).command {
         Some(action) => action,
         None if io::stdin().is_terminal() && io::stdout().is_terminal() => {
@@ -438,14 +449,11 @@ fn main() -> Result<()> {
             option,
             value,
         } => {
-            let plugin = pica::agents::get(&agent)?;
-            if plugin.model == "opencode" && plugin.path(&root, 1)?.exists() {
-                anyhow::bail!("已有 JSONC 配置，请使用 pica edit {agent} 1 手动编辑");
+            let result = pica::agents::get(&agent)?.save_option(&root, &option, &value)?;
+            if matches!(option.as_str(), "effort" | "context" | "verbosity") {
+                warn_codex(&agent);
             }
-            let path = plugin.path(&root, plugin.option_file())?;
-            let original = pica::read(&path)?;
-            let updated = plugin.set_option(std::str::from_utf8(&original)?, &option, &value)?;
-            pica::agents::save(&path, &original, updated.as_bytes())?
+            result
         }
         Action::Restore { agent, file } => {
             let path = pica::agents::get(&agent)?.path(&root, file)?;
@@ -627,10 +635,16 @@ fn main() -> Result<()> {
             agent,
             kind,
             id,
-        } => Store::load(&root)?
-            .source(&source)
-            .context("来源不存在")?
-            .apply(&root, &agent, &kind, &id)?,
+        } => {
+            let message = Store::load(&root)?
+                .source(&source)
+                .context("来源不存在")?
+                .apply(&root, &agent, &kind, &id)?;
+            if kind == "model" {
+                warn_codex(&agent);
+            }
+            message
+        }
     };
     println!("{message}");
     Ok(())

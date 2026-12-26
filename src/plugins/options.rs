@@ -1,6 +1,10 @@
-use crate::{agents::Agent, apply::object};
+use crate::{
+    agents::{Agent, Change, OptionsEdit},
+    apply::object,
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
+use std::path::Path;
 use toml_edit::{DocumentMut, Item, Table, value};
 
 #[derive(Clone, Copy)]
@@ -109,7 +113,72 @@ const PI: &[OptionField] = &[
     field("subagent_effort", "subagents.defaultThinking", THINKING),
 ];
 
+/// Respect provider restrictions rather than silently writing a hidden default.
+pub(crate) fn check_opencode_model(doc: &Value, id: &str) -> Result<()> {
+    for (key, enabled) in [("disabled_providers", false), ("enabled_providers", true)] {
+        if let Some(list) = doc.get(key) {
+            let providers = list.as_array().with_context(|| format!("{key} 不是数组"))?;
+            ensure!(
+                providers.iter().any(|p| p == "pica") == enabled,
+                "{key} 阻止了 Pica 提供商，请先检查该设置"
+            );
+        }
+    }
+    ensure!(
+        doc["provider"]["pica"]["models"][id]["status"] != "deprecated",
+        "所选模型已标为 deprecated，请先检查模型目录"
+    );
+    Ok(())
+}
+
 impl Agent {
+    pub(crate) fn check_config_path(self, root: &Path) -> Result<()> {
+        if self.model == "opencode" && self.path(root, 1)?.try_exists()? {
+            anyhow::bail!(
+                "已有 {}，请在 Agent 页手动编辑，避免覆盖注释",
+                self.files[1]
+            )
+        }
+        Ok(())
+    }
+
+    /// Snapshot the form and its dependent files together. Quick edits and the
+    /// desktop form use the same validation and transactional save as switches.
+    pub fn option_changes(
+        self,
+        root: &Path,
+        edit: Option<&OptionsEdit<'_>>,
+    ) -> Result<Vec<Change>> {
+        self.check_config_path(root)?;
+        let path = self.path(root, self.option_file())?;
+        let original = crate::read(&path)?;
+        let updated = match edit {
+            Some(edit) => edit(std::str::from_utf8(&original)?)?.into_bytes(),
+            None => original.clone(),
+        };
+        let mut changes = vec![(path, original, updated)];
+        if self.model == "pi" && !self.options().is_empty() {
+            let path = self.path(root, 0)?;
+            let bytes = crate::read(&path)?;
+            if !bytes.is_empty() {
+                changes.push((path, bytes.clone(), bytes));
+            }
+            if edit.is_some() {
+                super::pi::sync_thinking(self, root, &mut changes)?;
+            }
+        } else if self.model == "codex"
+            && let Some(catalog) = super::codex::option_catalog(&changes[0])?
+        {
+            changes.push(catalog);
+        }
+        Ok(changes)
+    }
+
+    pub fn save_option(self, root: &Path, id: &str, input: &str) -> Result<String> {
+        let changes = self.option_changes(root, Some(&|text| self.set_option(text, id, input)))?;
+        crate::agents::save_all(&changes)
+    }
+
     pub fn option_file(self) -> usize {
         match self.id {
             "pi" | "mu" | "omo" | "feynman" | "omp" | "copilot" => 2,
@@ -641,6 +710,11 @@ impl Agent {
         } else {
             let mut doc = self.document(content)?;
             ensure!(doc.is_object(), "配置不是对象");
+            if self.model == "opencode"
+                && let Some(model) = input.strip_prefix("pica/")
+            {
+                check_opencode_model(&doc, model)?;
+            }
             let mut path: Vec<_> = field.key.split('.').collect();
             let model = doc["model"].as_str().unwrap_or_default().to_owned();
             let provider = doc["lastUsedProvider"]
@@ -707,22 +781,39 @@ impl Agent {
                     settings.insert("enabled".into(), json!(input != "off"));
                 }
             }
-            if input.is_empty() || matches!(id, "ultracode" | "advisor_review") && input == "off" {
-                parent.as_object_mut().context("格式错误")?.remove(key);
-            } else if self.id == "cline" {
-                parent[key] = if input == "none" {
-                    json!({"enabled":false})
+            if matches!(self.id, "cline" | "snow") && id == "effort" {
+                // Only these two properties belong to the effort picker. Preserve
+                // unrelated provider settings (e.g. a custom token budget).
+                let effort = if self.id == "cline" {
+                    "effort"
                 } else {
-                    json!({"enabled":true,"effort":input})
+                    "reasoning_effort"
                 };
-            } else if self.id == "snow" && id == "effort" {
-                parent[key] = json!({"enabled":true,"reasoning_effort":input});
-            } else if id == "ultracode" {
-                parent[key] = json!(true);
-            } else if matches!(id, "checkpoints" | "memory_usage") {
+                let settings = object(parent, key)?.as_object_mut().context("格式错误")?;
+                if input.is_empty() {
+                    settings.remove("enabled");
+                    settings.remove(effort);
+                    if settings.is_empty() {
+                        parent.as_object_mut().context("格式错误")?.remove(key);
+                    }
+                } else {
+                    settings.insert("enabled".into(), json!(input != "none"));
+                    if input == "none" {
+                        settings.remove(effort);
+                    } else {
+                        settings.insert(effort.into(), json!(input));
+                    }
+                }
+            } else if input.is_empty() || id == "advisor_review" && input == "off" {
+                parent.as_object_mut().context("格式错误")?.remove(key);
+            } else if matches!(id, "ultracode" | "checkpoints" | "memory_usage") {
                 parent[key] = json!(input == "on");
             } else if let Some(number) = number {
-                parent[key] = json!(number);
+                parent[key] = if field.key.starts_with("env.") {
+                    json!(number.to_string())
+                } else {
+                    json!(number)
+                };
             } else {
                 parent[key] = json!(input);
             }

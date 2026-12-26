@@ -3,6 +3,7 @@ mod provider;
 mod selection;
 use anyhow::{Context, Result, ensure};
 use crossterm::event::{self, Event, KeyCode::*, KeyEvent, KeyEventKind, KeyModifiers};
+use pica::plugins::codex::{RestartError, StaleCatalog};
 use pica::{Assignment, SkillBatch, Store, agents, search, updates};
 use ratatui::{
     prelude::*,
@@ -808,12 +809,13 @@ impl App<'_> {
                     self.tr(" Esc 后台 · Ctrl+C 退出 ", " Esc Background · Ctrl+C Quit ")
                 }
             } else if self.pending.is_some() {
-                if matches!(self.pending, Some(Pending::Files(_))) && self.scroll < self.max_scroll
-                {
+                if self.must_scroll() {
                     self.tr(
                         " 滚动到底部后确认 · n 取消 ",
                         " Scroll to end to confirm · n Cancel ",
                     )
+                } else if matches!(self.pending, Some(Pending::RestartCodex(_))) {
+                    self.tr(" R 重启后台 · n 暂不重启 ", " R Restart · n Not now ")
                 } else {
                     self.tr(" y 确认 · n 取消 ", " y Confirm · n Cancel ")
                 }
@@ -992,12 +994,19 @@ impl App<'_> {
             || self.tr("不支持", "Unsupported").to_owned(),
             |level| self.thinking_label(level.as_deref()),
         );
-        let options = [
+        let mut options = vec![
             (self.tr("切换模型", "Switch model"), current),
             (self.tr("思考等级", "Thinking level"), thinking),
         ];
+        if settings.stale.is_some() {
+            options.push((
+                self.tr("重启 Codex 后台", "Restart Codex daemon"),
+                self.tr("模型列表可能已过期", "Model list may be outdated")
+                    .into(),
+            ));
+        }
         let width = area.width.saturating_sub(8).clamp(36, 64);
-        let height = 6.min(area.height);
+        let height = (options.len() as u16 + 4).min(area.height);
         let popup = Rect::new(
             area.x + (area.width - width) / 2,
             area.y + area.height.saturating_sub(height) * 2 / 5,
@@ -1459,7 +1468,11 @@ enum Pending {
     Quit,
     DiscardProvider,
     Update(updates::Release),
-    Files(Vec<agents::Change>),
+    Files {
+        files: Vec<agents::Change>,
+        codex_model: bool,
+    },
+    RestartCodex(StaleCatalog),
     Skill(&'static str),
     LocalSkill {
         agent: &'static str,
@@ -1542,6 +1555,7 @@ struct EffortChoice {
 
 struct AgentSettings {
     agent: &'static str,
+    stale: Option<StaleCatalog>,
     cursor: usize,
 }
 
@@ -1769,15 +1783,16 @@ impl<'home> App<'home> {
                         .and_then(|current| current.as_deref())
                         == Some(value.as_str());
                 if !custom_current {
-                    let path = agent.path(self.root, agent.option_file())?;
-                    let original = pica::read(&path)?;
-                    let content = std::str::from_utf8(&original)?;
-                    let updated = agent.set_option(content, "effort", &value)?;
-                    if updated.as_bytes() != original.as_slice() {
-                        agents::save_all(&[(path, original, updated.into_bytes())])?;
-                    }
+                    agent.save_option(self.root, "effort", &value)?;
                 }
                 self.reload()?;
+                if !custom_current
+                    && agent.id == "codex"
+                    && let Some(stale) = StaleCatalog::detect(self.root)
+                {
+                    self.offer_codex_restart(stale, true);
+                    return Ok(());
+                }
                 self.note(format!(
                     "{} · {} {label}",
                     agent.title,
@@ -2038,6 +2053,11 @@ impl<'home> App<'home> {
         self.scan()?;
         self.agent_settings = Some(AgentSettings {
             agent: agent.id,
+            stale: if agent.id == "codex" {
+                StaleCatalog::detect(self.root)
+            } else {
+                None
+            },
             cursor: 0,
         });
         Ok(())
@@ -2046,24 +2066,45 @@ impl<'home> App<'home> {
         let Some(settings) = &mut self.agent_settings else {
             return Ok(());
         };
+        let last = if settings.stale.is_some() { 2 } else { 1 };
         match key {
             Up | Char('k') => settings.cursor = settings.cursor.saturating_sub(1),
-            Down | Char('j') => settings.cursor = (settings.cursor + 1).min(1),
+            Down | Char('j') => settings.cursor = (settings.cursor + 1).min(last),
             Home => settings.cursor = 0,
-            End => settings.cursor = 1,
+            End => settings.cursor = last,
             Esc | Char('q') | Left => self.agent_settings = None,
             Enter => {
                 let agent = settings.agent;
                 let cursor = settings.cursor;
+                let stale = settings.stale.take();
                 self.agent_settings = None;
                 match cursor {
                     0 => self.open_model_choice(agent)?,
-                    _ => self.open_effort_for(agent)?,
+                    1 => self.open_effort_for(agent)?,
+                    _ => {
+                        if let Some(stale) = stale {
+                            self.offer_codex_restart(stale, false);
+                        }
+                    }
                 }
             }
             _ => {}
         }
         Ok(())
+    }
+    fn offer_codex_restart(&mut self, stale: StaleCatalog, saved: bool) {
+        let prefix = if saved {
+            self.tr("设置已保存。", "Settings saved. ")
+        } else {
+            ""
+        };
+        let warning = self.tr(
+            "Codex 共享后台可能仍在使用旧模型列表。\n不打断其他任务：运行 codex --no-daemon，用 /model 查看新列表。\n\n现在重启共享后台？依赖它的会话可能断开，运行中或排队的任务可能中断。建议等任务结束后再重启。",
+            "The shared Codex daemon may still have the old model list.\nTo leave other tasks running, start codex --no-daemon and check /model.\n\nRestart the shared daemon now? Connected sessions may disconnect and running or queued tasks may be interrupted. Wait for them to finish first.",
+        );
+        self.message = format!("{prefix}{warning}");
+        self.scroll = 0;
+        self.pending = Some(Pending::RestartCodex(stale));
     }
     fn model_rows(&self, agent_id: &str, query: &str) -> Result<Vec<Row>> {
         let agent = agents::get(agent_id)?;
@@ -2172,7 +2213,10 @@ impl<'home> App<'home> {
             ));
         }
         self.message = format!("{notice}\n{detail}");
-        self.pending = Some(Pending::Files(files));
+        self.pending = Some(Pending::Files {
+            files,
+            codex_model: agent.id == "codex",
+        });
         Ok(())
     }
     fn idle(&self) -> bool {
@@ -2413,7 +2457,10 @@ impl<'home> App<'home> {
                 } else {
                     detail = preview_changes(&files, "");
                 }
-                Pending::Files(files)
+                Pending::Files {
+                    files,
+                    codex_model: false,
+                }
             }
         };
         let label = match kind {
@@ -2469,9 +2516,54 @@ impl<'home> App<'home> {
                 self.note(result?);
                 return Ok(());
             }
-            Pending::Files(files) => {
+            Pending::Files { files, codex_model } => {
                 agents::save_all(&files)?;
+                if codex_model && let Some(stale) = StaleCatalog::detect(self.root) {
+                    self.reload()?;
+                    self.offer_codex_restart(stale, true);
+                    return Ok(());
+                }
                 done.into()
+            }
+            Pending::RestartCodex(stale) => {
+                ensure!(
+                    self.worker.is_none(),
+                    self.tr("请等待当前任务完成", "Wait for the current task to finish")
+                );
+                let done = self.tr(
+                    "后台已重启，重新打开 Codex 后用 /model 查看",
+                    "Daemon restarted. Reopen Codex and check /model",
+                );
+                let changed = self.tr(
+                    "后台或配置已变化，未重启",
+                    "Daemon or configuration changed. Restart skipped",
+                );
+                let unavailable = self.tr(
+                    "无法确认 Codex 后台正在运行，未重启",
+                    "Could not verify a running Codex daemon. Restart skipped",
+                );
+                let failed = self.tr("Codex 后台重启失败", "Codex daemon restart failed");
+                let timeout = self.tr(
+                    "等待 Codex 超时，请检查后台状态",
+                    "Codex timed out. Check daemon status",
+                );
+                self.worker = Some(Worker::start(
+                    self.tr("重启 Codex 后台", "Restart Codex daemon").into(),
+                    move |write| {
+                        write.begin()?;
+                        stale.restart().map_err(|err| {
+                            let reason = match err {
+                                RestartError::Changed => changed,
+                                RestartError::Unavailable => unavailable,
+                                RestartError::Failed => failed,
+                                RestartError::Timeout => timeout,
+                            };
+                            anyhow::anyhow!("{reason} · codex --no-daemon")
+                        })?;
+                        Ok(done.into())
+                    },
+                ));
+                return Ok(());
             }
             Pending::Skill(kind) => {
                 let (name, id, _) = self.selected()?;
@@ -2560,16 +2652,25 @@ impl<'home> App<'home> {
         self.notice = Some((message.into(), Instant::now() + Duration::from_secs(3)));
     }
 
+    fn must_scroll(&self) -> bool {
+        matches!(
+            self.pending,
+            Some(Pending::Files { .. } | Pending::RestartCodex(_))
+        ) && self.scroll < self.max_scroll
+    }
     fn key(&mut self, key: event::KeyCode, height: usize) -> Result<bool> {
         self.notice = None;
         if self.effort.is_some() {
             self.effort_key(key)?;
             return Ok(true);
         }
-        if key == Char('y')
-            && matches!(self.pending, Some(Pending::Files(_)))
-            && self.scroll < self.max_scroll
-        {
+        // A repeated 'y' from saving the files must never restart a daemon.
+        let confirm = if matches!(self.pending, Some(Pending::RestartCodex(_))) {
+            Char('R')
+        } else {
+            Char('y')
+        };
+        if key == confirm && self.must_scroll() {
             return Ok(true);
         }
         if self.help || !self.message.is_empty() {
@@ -2600,10 +2701,10 @@ impl<'home> App<'home> {
             }
         }
         if self.pending.is_some() {
-            if matches!(key, Char('y') | Char('n') | Esc) {
+            if key == confirm || matches!(key, Char('n') | Esc) {
                 self.message.clear();
                 if let Some(action) = self.pending.take()
-                    && key == Char('y')
+                    && key == confirm
                 {
                     if matches!(action, Pending::Quit) {
                         return Ok(false);
@@ -3181,6 +3282,34 @@ fn agent_settings_switch_model_and_thinking_for_one_agent() -> Result<()> {
     app.key(Enter, 10)?;
     assert!(app.effort.is_none());
     assert!(std::fs::read_to_string(&config)?.contains("model_reasoning_effort = \"high\""));
+    let pid = root.join(".codex/app-server-daemon/daemon.pid");
+    std::fs::create_dir_all(pid.parent().unwrap())?;
+    std::fs::write(&pid, r#"{"pid":1234}"#)?;
+    std::fs::File::options()
+        .write(true)
+        .open(&pid)?
+        .set_modified(std::time::UNIX_EPOCH)?;
+    app.request_model("codex", "magpie", "vendor/gpt-a")?;
+    app.key(Char('y'), 10)?;
+    assert!(app.message.contains("Settings saved") && app.message.contains("codex --no-daemon"));
+    assert!(app.message.contains("queued tasks"));
+    app.key(Char('y'), 10)?;
+    app.key(Enter, 10)?;
+    assert!(matches!(app.pending, Some(Pending::RestartCodex(_))));
+    app.key(Char('n'), 10)?;
+    assert!(app.pending.is_none() && app.worker.is_none());
+    assert!(std::fs::read_to_string(&config)?.contains("vendor/gpt-a"));
+    for key in [Enter, End, Enter] {
+        app.key(key, 10)?;
+    }
+    assert!(matches!(app.pending, Some(Pending::RestartCodex(_))));
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(40, 10))?;
+    terminal.draw(|frame| app.draw(frame))?;
+    assert!(app.max_scroll > 0);
+    app.key(Char('R'), 10)?;
+    assert!(app.worker.is_none());
+    app.key(Esc, 10)?;
+    assert!(app.pending.is_none());
     Ok(())
 }
 
@@ -3296,7 +3425,7 @@ fn filtered_marks_and_quick_target_preserve_search() -> Result<()> {
     for code in [Down, Char('@'), Char('c'), Char('o'), Char('d'), Enter] {
         app.key(code, 10)?;
     }
-    assert!(matches!(app.pending, Some(Pending::Files(_))));
+    assert!(matches!(app.pending, Some(Pending::Files { .. })));
     assert_eq!(app.query, "al");
     assert_eq!(app.selected()?.1, "alpha-two");
     app.key(Esc, 10)?;
@@ -3479,7 +3608,10 @@ fn long_config_preview_requires_scrolling_and_masks_credentials() -> Result<()> 
     let changes = vec![(path.clone(), Vec::new(), bytes)];
     app.message = preview_changes(&changes, "");
     assert!(app.message.contains("+ model: after") && !app.message.contains("private-token"));
-    app.pending = Some(Pending::Files(changes));
+    app.pending = Some(Pending::Files {
+        files: changes,
+        codex_model: false,
+    });
     let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 12))?;
     terminal.draw(|frame| app.draw(frame))?;
     assert!(app.max_scroll > 0);

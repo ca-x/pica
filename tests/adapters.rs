@@ -213,6 +213,7 @@ fn every_form_field_can_be_saved_and_reset() -> Result<()> {
         "",
     )?;
     source.models.insert("test-model".into(), "vendor".into());
+    source.models.insert("other-model".into(), "vendor".into());
     for agent in agents::all()?
         .iter()
         .filter(|agent| !agent.options().is_empty())
@@ -232,24 +233,58 @@ fn every_form_field_can_be_saved_and_reset() -> Result<()> {
         }
         for field in agent.options() {
             let label = format!("{} / {}", agent.id, field.id);
-            let value = match field.id {
+            let fallback = match field.id {
                 "context" | "compact" => "10000",
                 _ if field.numeric() => "4",
                 "subagent" if agent.id == "kimi" => "pica/test-model",
-                _ => field.choices.first().copied().unwrap_or("test-model"),
+                _ => "test-model",
             };
-            let changed = agent
-                .set_option(&initial, field.id, value)
-                .context(label.clone())?;
-            assert_eq!(
-                agent.option_value(&changed, field.id)?.as_deref(),
-                Some(value),
-                "{label}"
-            );
-            let reset = agent
-                .set_option(&changed, field.id, "")
-                .context(label.clone())?;
-            assert_eq!(agent.option_value(&reset, field.id)?, None, "{label}");
+            let values = if field.choices.is_empty() {
+                std::slice::from_ref(&fallback)
+            } else {
+                field.choices
+            };
+            let mut content = initial.clone();
+            for &value in values {
+                content = agent
+                    .set_option(&content, field.id, value)
+                    .context(label.clone())?;
+                assert_eq!(
+                    agent.option_value(&content, field.id)?.as_deref(),
+                    Some(value),
+                    "{label}"
+                );
+                let reset = agent
+                    .set_option(&content, field.id, "")
+                    .context(label.clone())?;
+                assert_eq!(agent.option_value(&reset, field.id)?, None, "{label}");
+            }
+            if !agent.model.is_empty() {
+                // Exercise both quick settings and the multi-file form. Per-model
+                // preferences must still be present when we switch back.
+                fs::write(&path, &initial)?;
+                agent
+                    .save_option(temp.path(), field.id, values.last().unwrap())
+                    .context(label.clone())?;
+                source
+                    .apply(temp.path(), agent.id, "model", "other-model")
+                    .context(label.clone())?;
+                let files = source
+                    .model_changes(
+                        temp.path(),
+                        agent.id,
+                        "test-model",
+                        Some(&|text| Ok(text.to_owned())),
+                    )
+                    .context(label.clone())?;
+                assert_eq!(files[0].0, path, "{label}");
+                assert_eq!(
+                    agent.option_value(std::str::from_utf8(&files[0].2)?, field.id)?,
+                    agent.option_value(&content, field.id)?,
+                    "{label}"
+                );
+                fs::write(&path, &initial)?;
+            }
         }
     }
     Ok(())
@@ -510,6 +545,29 @@ fn json_form_preserves_native_types_and_sibling_settings() -> Result<()> {
     let changed = claw.set_option("", "concurrency", "3")?;
     let doc: serde_json::Value = serde_json::from_str(&changed)?;
     assert_eq!(doc["agents"]["defaults"]["maxConcurrent"], 3);
+    let claude = agents::get("claude")?;
+    let content = claude.set_option("", "context", "32000")?;
+    let content = claude.set_option(&content, "compact", "22000")?;
+    let content = claude.set_option(&content, "ultracode", "off")?;
+    let doc: serde_json::Value = serde_json::from_str(&content)?;
+    assert_eq!(doc["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "32000");
+    assert_eq!(doc["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "22000");
+    assert_eq!(doc["ultracode"], false);
+    for (id, text) in [
+        (
+            "cline",
+            r#"{"lastUsedProvider":"p","providers":{"p":{"settings":{"reasoning":{"budget":4096}}}}}"#,
+        ),
+        ("snow", r#"{"snowcfg":{"chatThinking":{"budget":4096}}}"#),
+    ] {
+        let agent = agents::get(id)?;
+        let changed = agent.set_option(text, "effort", "high")?;
+        let reset = agent.set_option(&changed, "effort", "")?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&reset)?,
+            serde_json::from_str::<serde_json::Value>(text)?
+        );
+    }
     Ok(())
 }
 
@@ -1056,6 +1114,138 @@ fn agy_keeps_the_default_visible_in_a_truncated_menu() -> Result<()> {
         assert_eq!(models["defaultModelId"], chosen);
         assert_eq!(models["list"][0]["modelId"], chosen);
         assert_eq!(models["list"].as_array().unwrap().len(), 100);
+    }
+    Ok(())
+}
+
+#[test]
+fn quick_codex_settings_sync_only_the_managed_catalog() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let agent = agents::get("codex")?;
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "key".into(),
+        "",
+    )?;
+    for id in ["a", "b"] {
+        source.models.insert(id.into(), "vendor".into());
+    }
+    source.apply(root, "codex", "model", "b")?;
+    agent.save_option(root, "context", "32000")?;
+    agent.save_option(root, "effort", "low")?;
+    agent.save_option(root, "verbosity", "high")?;
+    let files = agent.option_changes(root, None)?;
+    assert_eq!(files.len(), 2);
+    let catalog: serde_json::Value = serde_json::from_slice(&files[1].1)?;
+    assert_eq!(catalog["models"][0]["slug"], "b");
+    for model in catalog["models"].as_array().unwrap() {
+        assert_eq!(model["default_reasoning_level"], "low");
+        assert_eq!(model["support_verbosity"], true);
+        assert_eq!(model["context_window"], 32000);
+        assert_eq!(model["max_context_window"], 32000);
+    }
+    assert_eq!(source.changes(root, "codex", "model", "b")?.len(), 1);
+    for key in ["effort", "verbosity", "context"] {
+        agent.save_option(root, key, "")?;
+    }
+    assert_eq!(source.changes(root, "codex", "model", "b")?.len(), 1);
+    let before = fs::read(&files[1].0)?;
+    fs::write(&files[0].0, "model_catalog_json = 'custom.json'\n")?;
+    agent.save_option(root, "context", "45678")?;
+    assert_eq!(fs::read(&files[1].0)?, before);
+    assert!(!root.join(".codex/custom.json").exists());
+    Ok(())
+}
+
+#[test]
+fn pi_thinking_follows_the_selection_without_overriding_local_capabilities() -> Result<()> {
+    use serde_json::{Value, json};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let agent = agents::get("pi")?;
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "key".into(),
+        "",
+    )?;
+    for id in ["a", "b"] {
+        source.models.insert(id.into(), "vendor".into());
+    }
+    let path = agent.path(root, 0)?;
+    let settings = agent.path(root, 2)?;
+    let catalog = || -> Result<Value> { Ok(serde_json::from_slice(&fs::read(&path)?)?) };
+    // Saving an untouched form on a new installation has no files to patch.
+    let untouched = agent.option_changes(root, Some(&|text| Ok(text.to_owned())))?;
+    assert_eq!(untouched.len(), 1);
+    assert_eq!(untouched[0].1, untouched[0].2);
+    assert!(!path.exists() && !settings.exists());
+    fs::create_dir_all(settings.parent().unwrap())?;
+    fs::write(&settings, r#"{"enabledModels":null}"#)?;
+    source.apply(root, "pi", "model", "b")?;
+    assert!(!fs::read_to_string(&settings)?.contains("enabledModels"));
+    agent.save_option(root, "effort", "high")?;
+    let doc = catalog()?;
+    let models = &doc["providers"]["pica"]["models"];
+    assert!(models[0].get("reasoning").is_none());
+    assert_eq!(models[1]["reasoning"], true);
+    let edit = |s: &str| agent.set_option(s, "effort", "xhigh");
+    let changes = source.model_changes(root, "pi", "a", Some(&edit))?;
+    agents::save_all(&changes)?;
+    let mut doc = catalog()?;
+    let a = &mut doc["providers"]["pica"]["models"][0];
+    assert_eq!(a["reasoning"], true);
+    assert_eq!(a["thinkingLevelMap"]["xhigh"], "xhigh");
+    a["thinkingLevelMap"] = json!({"max":"very-high", "low":null});
+    fs::write(&path, serde_json::to_vec(&doc)?)?;
+    agent.save_option(root, "effort", "max")?;
+    assert_eq!(catalog()?, doc);
+    let before = fs::read(&settings)?;
+    assert!(agent.save_option(root, "effort", "low").is_err());
+    assert_eq!(fs::read(&settings)?, before);
+    doc["providers"]["pica"]["models"][1]["reasoning"] = json!(false);
+    fs::write(&path, serde_json::to_vec(&doc)?)?;
+    assert!(source.apply(root, "pi", "model", "b").is_err());
+    assert_eq!(fs::read(&settings)?, before);
+    assert_eq!(catalog()?, doc);
+    agent.save_option(root, "effort", "off")?;
+    source.apply(root, "pi", "model", "b")?;
+    assert_eq!(catalog()?, doc);
+    Ok(())
+}
+
+#[test]
+fn opencode_respects_jsonc_and_provider_filters() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "key".into(),
+        "",
+    )?;
+    source.models.insert("a".into(), "vendor".into());
+    for id in ["opencode", "mimocode", "deveco"] {
+        let agent = agents::get(id)?;
+        let path = agent.path(root, 0)?;
+        fs::create_dir_all(path.parent().unwrap())?;
+        for text in [
+            r#"{"disabled_providers":["pica"]}"#,
+            r#"{"enabled_providers":[]}"#,
+        ] {
+            fs::write(&path, text)?;
+            assert!(source.apply(root, id, "model", "a").is_err());
+            assert!(agent.save_option(root, "small", "pica/a").is_err());
+            assert_eq!(fs::read_to_string(&path)?, text);
+        }
+        fs::write(&path, r#"{"enabled_providers":["pica"]}"#)?;
+        source.apply(root, id, "model", "a")?;
+        fs::write(agent.path(root, 1)?, "// custom\n{}")?;
+        assert!(agent.option_changes(root, None).is_err());
+        assert!(agent.save_option(root, "small", "pica/a").is_err());
+        assert!(source.apply(root, id, "model", "a").is_err());
     }
     Ok(())
 }

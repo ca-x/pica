@@ -73,13 +73,23 @@ Select **Save provider** to save locally. Pica fetches the website icon and disc
 
 1. In **Models**, search by model name, alias or provider. For a large catalog, pick a source first. Mark frequent choices as favorites.
 2. Select **Configure agent** next to the model and choose your agent. Codex needs a Responses endpoint. To verify that a model can reply, select **Test** and confirm the protocol. This sends one short request and may incur charges.
-3. Check the agent, source and model. Select **Switch** to back up the existing configuration and write the model. For clients with a local catalog, including Codex, OpenCode and Pi, Pica syncs the active source’s models and sets your selection as the default. Codex reads `~/.codex/pica-model-catalog.json` via `model_catalog_json`. After upgrading, choose **Configure** → **Save and switch** for the current model, restart Codex and type `/model` to see the list. Pica leaves a user-managed catalog untouched. In VS Code, JetBrains Copilot, WorkBuddy and ZCode, select the new model in the app as well.
+3. Check the agent, source and model. Select **Switch** to back up the existing configuration and write the model. For clients with a local catalog, including Codex, OpenCode and Pi, Pica syncs the active source’s models and sets your selection as the default. In VS Code, JetBrains Copilot, WorkBuddy and ZCode, select the new model in the app as well.
 4. Agents group models by source by default. Pick a model and select **Configure** to edit the model and supported reasoning, role or permission settings together. The current-model card shows **Thinking level** and saves a change immediately with a backup; select **Model settings** for the remaining options. Select **Edit current configuration** for the detected source. Search or turn off **Group by source** for individual results.
 5. For manual clients, open **Connection details** and enter the model ID, matching endpoint and key in the client. For export-only clients, import the generated file. To inspect files before switching, open **Advanced configuration** and select **Preview** next to the model.
+
+**Codex list out of date?** After upgrading, choose **Configure** → **Save and switch** for the current model to populate `~/.codex/pica-model-catalog.json` via `model_catalog_json`. Pica leaves a user-managed catalog untouched.
+
+- Reopening a terminal may reuse the shared daemon’s startup list. Run `codex --no-daemon` and type `/model` (not `/models`) to check the new list without disturbing other tasks.
+- When Pica detects a potentially stale list, choose **Restart Codex daemon** in the desktop app or under **Agents → Codex** in the TUI. Read the warning and confirm (uppercase `R` in the TUI). Pica never restarts it automatically. `codex app-server daemon restart` targets only the shared daemon for that `CODEX_HOME`, not every Codex process, but connected sessions may disconnect and running or queued tasks may be interrupted. Wait for them to finish, then restart and reopen Codex. IDEs using their own backend need a separate restart.
 
 | Choose a model for Codex | Review the configuration with a placeholder key |
 | --- | --- |
 | ![Select GPT-5.4](docs/screenshots/agent.en.png) | ![Codex configuration preview](docs/screenshots/preview.en.png) |
+
+**Model settings for other clients**
+
+- **Pi**: Enabling thinking also sets `reasoning` on the selected model in `models.json` and adds `thinkingLevelMap` entries for `xhigh` or `max` as needed. The model and endpoint must support the requested level. Pica reports a conflict rather than overriding an explicit opt-out.
+- **OpenCode**: Check whether `enabled_providers` or `disabled_providers` excludes `pica`. If you use `opencode.jsonc`, edit it manually to keep your comments.
 
 ## Find and assign skills
 

@@ -10,12 +10,7 @@ pub(super) fn apply_thinking(session: Session, agent_id: &'static str, value: St
     session.run_then(
         move || {
             let agent = agents::get(agent_id)?;
-            let path = agent.path(&home()?, agent.option_file())?;
-            let original = pica::read(&path)?;
-            let updated = agent.set_option(std::str::from_utf8(&original)?, "effort", &value)?;
-            if updated.as_bytes() != original.as_slice() {
-                agents::save_all(&[(path, original, updated.into_bytes())])?;
-            }
+            agent.save_option(&home()?, "effort", &value)?;
             Ok(format!("{} · {} {label}", agent.title, field_label))
         },
         move || {
@@ -92,6 +87,12 @@ impl Session {
             if options.contains_key("context") && options.contains_key("compact") {
                 content = agent.set_option(&content, "compact", "")?;
             }
+            if agent.id == "kimi"
+                && options.contains_key("subagent")
+                && options.contains_key("subagent_effort")
+            {
+                content = agent.set_option(&content, "subagent_effort", "")?;
+            }
             for field in agent.options() {
                 if let Some(value) = options.get(field.id) {
                     content = agent.set_option(&content, field.id, value).map_err(|e| {
@@ -101,7 +102,10 @@ impl Session {
             }
             Ok(content)
         })?;
-        if file.target.is_some() || content != file.content {
+        if file.target.is_some()
+            || content != file.content
+            || changes.iter().any(|(_, before, after)| before != after)
+        {
             changes.push((
                 file.path.clone(),
                 file.original.clone(),
