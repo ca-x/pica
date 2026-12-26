@@ -1,4 +1,8 @@
-use crate::apply::object;
+use crate::{
+    Source,
+    agents::{Agent, ModelAction},
+    apply::object,
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
@@ -32,14 +36,44 @@ pub(super) fn pi_api(protocol: &str) -> &'static str {
     }
 }
 
-pub fn merge(
-    doc: &mut Value,
-    adapter: &str,
-    base: &str,
-    key: &str,
-    id: &str,
-    protocol: &str,
+fn model_list(provider: &mut Value) -> Result<&mut Vec<Value>> {
+    list(provider, "models")
+        .as_array_mut()
+        .context("models 不是数组")
+}
+
+// Reconcile only the Pica-owned list. Keep per-model tuning on matching IDs and
+// index once rather than scanning the growing list for every catalog entry.
+fn sync_models<'a>(
+    items: &mut Vec<Value>,
+    catalog: impl Iterator<Item = (&'a str, &'a str)>,
+    id_key: &str,
+    name_key: &str,
+    defaults: Value,
 ) -> Result<()> {
+    let mut previous = std::collections::HashMap::with_capacity(items.len());
+    for row in items.drain(..) {
+        let id = row[id_key].as_str().context("模型缺少 ID")?.to_owned();
+        previous.insert(id, row);
+    }
+    for (id, name) in catalog {
+        let mut row = previous.remove(id).unwrap_or_else(|| {
+            let mut row = defaults.clone();
+            row[id_key] = json!(id);
+            row
+        });
+        if row.get(name_key).is_none() || row[name_key] == id {
+            row[name_key] = json!(name);
+        }
+        items.push(row);
+    }
+    Ok(())
+}
+
+pub fn merge(doc: &mut Value, agent: Agent, base: &str, source: &Source, id: &str) -> Result<()> {
+    let adapter = agent.model;
+    let key = &source.key;
+    let protocol = source.kind.as_str();
     let reference = format!("pica/{id}");
     match adapter {
         "claude-desktop" => {
@@ -47,7 +81,18 @@ pub fn merge(
             doc["inferenceGatewayAuthScheme"] = json!("bearer");
             doc["inferenceGatewayBaseUrl"] = json!(base);
             doc["inferenceProvider"] = json!("gateway");
-            doc["inferenceModels"] = json!([id]);
+            // Desktop limits inferenceModels to 200 and uses Claude route IDs for its menu.
+            doc["inferenceModels"] = source
+                .selected_first(id)
+                .map(|(slug, _)| slug)
+                .filter(|slug| {
+                    *slug == id
+                        || slug.starts_with("claude-")
+                        || slug.starts_with("anthropic/claude-")
+                })
+                .take(200)
+                .map(Value::from)
+                .collect();
         }
         "cc-haha" => {
             if doc.get("schemaVersion").is_none() {
@@ -87,8 +132,25 @@ pub fn merge(
             if genai {
                 gateway["customHeaders"] = json!({"x-goog-api-key":key});
             }
+            let reset = doc["gateway"]["url"] != url
+                || doc["gateway"]["wireProtocol"] != gateway["wireProtocol"];
             doc["gateway"] = gateway;
-            doc["models"] = json!({"defaultModelId":id,"list":[{"modelId":id}]});
+            let models = object(doc, "models")?;
+            models["defaultModelId"] = json!(id);
+            if reset {
+                models["list"] = json!([]);
+            }
+            let entries = list(models, "list")
+                .as_array_mut()
+                .context("models.list 不是数组")?;
+            // agy 1.6.4 lists only the first 32 entries, even with defaultModelId set.
+            sync_models(
+                entries,
+                source.selected_first(id),
+                "modelId",
+                "displayName",
+                json!({}),
+            )?;
         }
         "zoo-code" => {
             let profiles = object(doc, "providerProfiles")?;
@@ -339,9 +401,12 @@ pub fn merge(
             }
             provider["baseUrl"] = json!(base);
             provider["apiKey"] = json!(key);
-            append(
-                list(provider, "models"),
-                json!({"id":id,"name":id,"contextWindow":128000,"maxTokens":8192}),
+            sync_models(
+                model_list(provider)?,
+                source.catalog(),
+                "id",
+                "name",
+                json!({"contextWindow":128000,"maxTokens":8192}),
             )?;
             if adapter == "mothx" {
                 provider["api"] = json!("openai-chat");
@@ -377,12 +442,13 @@ pub fn merge(
             provider["baseUrl"] = json!(base);
             provider["apiKey"] = json!(key);
             provider["model"] = json!(id);
-            let models = list(provider, "models")
-                .as_array_mut()
-                .context("models 不是数组")?;
-            if !models.iter().any(|entry| entry["model"] == id) {
-                models.push(json!({"model":id,"displayName":id,"capabilities":{"tools":true}}))
-            }
+            sync_models(
+                model_list(provider)?,
+                source.catalog(),
+                "model",
+                "displayName",
+                json!({"capabilities":{"tools":true}}),
+            )?;
             object(doc, "model")?["name"] = json!(reference);
         }
         "copilot" => {
@@ -408,18 +474,25 @@ pub fn merge(
             } else {
                 providers.push(provider)
             }
-            let models = list(doc, "models")
-                .as_array_mut()
-                .context("models 不是数组")?;
-            if reset {
-                models.retain(|entry| entry["provider"] != "pica");
-            }
-            if !models
-                .iter()
-                .any(|entry| entry["provider"] == "pica" && entry["id"] == id)
-            {
-                models.push(json!({"provider":"pica","id":id,"name":id}));
-            }
+            let models = model_list(doc)?;
+            let mut managed = Vec::new();
+            models.retain_mut(|entry| {
+                if entry["provider"] != "pica" {
+                    return true;
+                }
+                if !reset {
+                    managed.push(entry.take());
+                }
+                false
+            });
+            sync_models(
+                &mut managed,
+                source.catalog(),
+                "id",
+                "name",
+                json!({"provider":"pica"}),
+            )?;
+            models.append(&mut managed);
         }
         "nanobot" => {
             let provider = object(object(doc, "providers")?, "pica")?;
@@ -448,12 +521,11 @@ pub fn merge(
                     "openai" => "codex_responses",
                     _ => "chat_completions",
                 });
-                let models = list(provider, "models")
-                    .as_array_mut()
-                    .context("models 不是数组")?;
-                if !models.iter().any(|entry| entry == id) {
-                    models.push(json!(id))
+                // Hermes uses an ID-keyed YAML map. Migrate the previous Pica string list.
+                if provider["models"].is_array() {
+                    provider["models"] = json!({});
                 }
+                source.sync_model_map(provider, false)?;
                 if doc["model"].is_string() {
                     doc["model"] = json!({})
                 }
@@ -462,9 +534,12 @@ pub fn merge(
                 model["default"] = json!(id);
             } else {
                 provider["type"] = json!("openai");
-                append(
-                    list(provider, "models"),
-                    json!({"id":id,"name":id,"context_window":128000,"default_max_tokens":8192}),
+                sync_models(
+                    model_list(provider)?,
+                    source.catalog(),
+                    "id",
+                    "name",
+                    json!({"context_window":128000,"default_max_tokens":8192}),
                 )?;
                 let model = object(object(doc, "models")?, "large")?;
                 model["provider"] = json!("pica");
@@ -473,23 +548,45 @@ pub fn merge(
         }
         "buddy" => {
             let models = if doc.is_array() {
-                doc
+                &mut *doc
             } else {
                 list(doc, "models")
             };
             let url = format!("{base}/chat/completions");
+            let mut removed = std::collections::HashSet::new();
             {
                 let items = models.as_array_mut().context("已有的模型列表不是数组")?;
                 if items.iter().any(|item| {
                     item["vendor"] == "pica" && item["url"].as_str() != Some(url.as_str())
                 }) {
-                    items.retain(|item| item["vendor"] != "pica");
+                    items.retain(|item| {
+                        if item["vendor"] != "pica" {
+                            return true;
+                        }
+                        if let Some(old) = item["id"].as_str() {
+                            removed.insert(old.to_owned());
+                        }
+                        false
+                    });
                 }
             }
             append(
                 models,
                 json!({"id":id,"name":id,"vendor":"pica","apiKey":key,"url":url,"supportsToolCall":true}),
             )?;
+            // An absent or empty list means unrestricted. Never turn it into a filter.
+            if let Some(allowed) = doc.get_mut("availableModels").and_then(Value::as_array_mut)
+                && !allowed.is_empty()
+            {
+                allowed.retain(|value| {
+                    value
+                        .as_str()
+                        .is_none_or(|old| old == id || !removed.contains(old))
+                });
+                if !allowed.iter().any(|value| value == id) {
+                    allowed.push(json!(id));
+                }
+            }
         }
         "droid" => {
             let provider = match protocol {
@@ -535,19 +632,38 @@ pub fn merge(
             provider["apiKey"] = json!(key);
             if adapter == "qwen" {
                 provider["model"] = json!(id);
-                append(list(provider, "models"), json!({"id":id,"displayName":id}))?;
+                sync_models(
+                    model_list(provider)?,
+                    source.catalog(),
+                    "id",
+                    "displayName",
+                    json!({}),
+                )?;
                 object(doc, "model")?["name"] = json!(reference);
             } else {
                 provider["api"] = json!(pi_api(protocol));
-                append(list(provider, "models"), json!({"id":id,"name":id}))?;
+                if agent.model_action() == ModelAction::Switch {
+                    sync_models(
+                        model_list(provider)?,
+                        source.catalog(),
+                        "id",
+                        "name",
+                        json!({}),
+                    )?;
+                } else {
+                    append(list(provider, "models"), json!({"id":id,"name":id}))?;
+                }
                 if adapter == "openclaw" {
                     let defaults = object(object(doc, "agents")?, "defaults")?;
                     if defaults["model"].is_string() {
                         defaults["model"] = json!({})
                     }
                     object(defaults, "model")?["primary"] = json!(reference);
-                    if defaults.get("models").is_some() {
-                        object(object(defaults, "models")?, &reference)?;
+                    // An empty map does not restrict the picker. Do not turn it into a single-model list.
+                    if let Some(allowed) = defaults.get_mut("models")
+                        && !allowed.as_object().context("models 不是对象")?.is_empty()
+                    {
+                        object(allowed, &reference)?;
                     }
                 }
             }

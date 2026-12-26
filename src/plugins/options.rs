@@ -323,6 +323,7 @@ impl Agent {
         content: &str,
         store: &'store crate::Store,
     ) -> impl Iterator<Item = (&'store String, &'store crate::Source)> {
+        let mut opencode_sdk = None;
         let connection = match self.model {
             "claude" => serde_json::from_str::<Value>(content).ok().and_then(|doc| {
                 let env = &doc["env"];
@@ -350,6 +351,7 @@ impl Agent {
                 if !doc["model"].as_str()?.starts_with("pica/") {
                     return None;
                 }
+                opencode_sdk = doc["provider"]["pica"]["npm"].as_str().map(str::to_owned);
                 let options = &doc["provider"]["pica"]["options"];
                 Some((
                     options["baseURL"].as_str()?.to_owned(),
@@ -361,6 +363,9 @@ impl Agent {
         store.sources.iter().filter(move |(_, source)| {
             connection.as_ref().is_some_and(|(url, token)| {
                 &source.key == token
+                    && opencode_sdk
+                        .as_ref()
+                        .is_none_or(|sdk| sdk == source.opencode_sdk())
                     && self
                         .model_endpoint(source)
                         .is_ok_and(|endpoint| endpoint == url.trim_end_matches('/'))
@@ -464,6 +469,18 @@ impl Agent {
                 value.to_owned()
             }
         };
+        // A picker can change the active model without regenerating its catalog. Match
+        // the actual connection, not the order or freshness of thousands of entries.
+        if matches!(self.model, "codex" | "opencode") {
+            let mut matches = self
+                .connected_sources(&content, store)
+                .filter(|(_, source)| source.models.contains_key(&model));
+            let name = matches
+                .next()
+                .map(|(name, _)| name.clone())
+                .filter(|_| matches.next().is_none());
+            return Some((name, model));
+        }
         let mut sources = store.sources.iter().filter(|(_, source)| {
             source.models.contains_key(&model)
                 && self.accepts(&source.kind)

@@ -340,6 +340,10 @@ fn validate(path: &Path, original: &[u8], updated: &[u8]) -> Result<()> {
             json5::from_str::<Value>(content)
                 .map_err(|_| anyhow::anyhow!("JSONC / JSON5 格式错误"))?;
         }
+        _ if path.ends_with(plugins::codex::CATALOG_FILENAME) => {
+            // Validate the generated JSON without materializing thousands of entries again.
+            serde_json::from_slice::<serde::de::IgnoredAny>(updated)?;
+        }
         _ => {
             serde_json::from_slice::<Value>(updated)?;
         }
@@ -362,6 +366,8 @@ pub fn save(path: &Path, original: &[u8], updated: &[u8]) -> Result<String> {
 }
 
 pub type Change = (PathBuf, Vec<u8>, Vec<u8>);
+pub type OptionsEdit<'a> = dyn Fn(&str) -> Result<String> + 'a;
+
 pub fn save_all(files: &[Change]) -> Result<String> {
     let mut existed = vec![];
     for (path, before, after) in files {

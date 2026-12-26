@@ -553,6 +553,11 @@ fn codex_generates_a_model_catalog_for_its_own_selector() -> Result<()> {
     source
         .labels
         .insert("vendor/first".into(), "First Model".into());
+    source.labels.insert("vendor/second".into(), "  ".into());
+    for invalid in ["", "  ", "bad\nentry"] {
+        source.models.insert(invalid.into(), "vendor".into());
+        assert!(source.changes(root, "codex", "model", invalid).is_err());
+    }
     let changes = source.changes(root, "codex", "model", "vendor/first")?;
     assert_eq!(changes.len(), 2, "config.toml 和模型目录");
     let catalog_path = root.join(".codex").join("pica-model-catalog.json");
@@ -567,7 +572,15 @@ fn codex_generates_a_model_catalog_for_its_own_selector() -> Result<()> {
 
     let catalog: serde_json::Value = serde_json::from_slice(&fs::read(&catalog_path)?)?;
     let models = catalog["models"].as_array().context("models 不是数组")?;
-    assert_eq!(models.len(), 1);
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[1]["slug"], "vendor/second");
+    assert_eq!(models[1]["display_name"], "vendor/second");
+    assert_eq!(models[1]["visibility"], "list");
+    assert_eq!(
+        models[1]["priority"],
+        models[0]["priority"].as_u64().unwrap() + 1
+    );
+    assert!(!catalog.to_string().contains("demo-key"));
     let entry = &models[0];
     assert_eq!(entry["slug"], "vendor/first");
     assert_eq!(entry["display_name"], "First Model");
@@ -609,6 +622,54 @@ fn codex_generates_a_model_catalog_for_its_own_selector() -> Result<()> {
     source.apply(root, "codex", "model", "vendor/second")?;
     let catalog: serde_json::Value = serde_json::from_slice(&fs::read(&catalog_path)?)?;
     assert_eq!(catalog["models"][0]["slug"], "vendor/second");
+    assert_eq!(catalog["models"][1]["slug"], "vendor/first");
+    let path = &changes[0].0;
+    let mut config: toml_edit::DocumentMut = fs::read_to_string(path)?.parse()?;
+    assert_eq!(config["model"].as_str(), Some("vendor/second"));
+    // A switch inside Codex changes config.toml but does not reorder Pica's file.
+    config["model"] = toml_edit::value("vendor/first");
+    fs::write(path, config.to_string())?;
+    let mut store = pica::Store::default();
+    store.sources.insert("work".into(), source);
+    assert_eq!(
+        agents::get("codex")?.configured_model(root, &store),
+        Some((Some("work".into()), "vendor/first".into()))
+    );
+    let source = store.sources.get_mut("work").unwrap();
+    source.models.remove("vendor/second");
+    source.apply(root, "codex", "model", "vendor/first")?;
+    let catalog: serde_json::Value = serde_json::from_slice(&fs::read(&catalog_path)?)?;
+    assert_eq!(catalog["models"].as_array().unwrap().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn codex_form_snapshots_the_catalog_and_uses_final_options() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "key".into(),
+        "",
+    )?;
+    for id in ["first", "second"] {
+        source.models.insert(id.into(), "vendor".into());
+    }
+    source.apply(root, "codex", "model", "first")?;
+    let snapshot = source.model_changes(root, "codex", "first", Some(&|text| Ok(text.into())))?;
+    assert_eq!(snapshot[1].1, snapshot[1].2);
+    let edit = |text: &str| agents::get("codex")?.set_option(text, "context", "23456");
+    let changes = source.model_changes(root, "codex", "second", Some(&edit))?;
+    assert_eq!(changes[1].0, snapshot[1].0);
+    assert_eq!(changes[1].1, snapshot[1].1);
+    let catalog: serde_json::Value = serde_json::from_slice(&changes[1].2)?;
+    assert_eq!(catalog["models"][0]["slug"], "second");
+    assert_eq!(catalog["models"][0]["context_window"], 23456);
+    assert_eq!(catalog["models"][1]["context_window"], 23456);
+    fs::write(&changes[1].0, b"{}")?;
+    assert!(agents::save_all(&changes).is_err());
+    assert_eq!(fs::read(&changes[0].0)?, changes[0].1);
     Ok(())
 }
 
@@ -633,6 +694,18 @@ fn codex_keeps_user_model_catalog_and_undoes_generated_files() -> Result<()> {
     assert_eq!(
         config["model_catalog_json"].as_str(),
         Some("/custom/models.json")
+    );
+    assert!(!root.join(".codex").join("pica-model-catalog.json").exists());
+
+    fs::write(
+        &config_path,
+        "model_catalog_json = '/custom/pica-model-catalog.json'\n",
+    )?;
+    source.apply(root, "codex", "model", "vendor/model")?;
+    let config: toml_edit::DocumentMut = fs::read_to_string(&config_path)?.parse()?;
+    assert_eq!(
+        config["model_catalog_json"].as_str(),
+        Some("/custom/pica-model-catalog.json")
     );
     assert!(!root.join(".codex").join("pica-model-catalog.json").exists());
 
@@ -766,5 +839,223 @@ fn same_source_models_accumulate_while_user_entries_survive() -> Result<()> {
             .iter()
             .any(|model| model == "keep-model")
     );
+    Ok(())
+}
+
+#[test]
+fn picker_catalogs_follow_the_source_not_the_last_selection() -> Result<()> {
+    use serde_json::Value;
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "key".into(),
+        "",
+    )?;
+    for slug in ["vendor/one", "vendor/two"] {
+        source.models.insert(slug.into(), "Vendor".into());
+    }
+    source.labels.insert("vendor/one".into(), "One".into());
+    let mut replacement = source.clone();
+    replacement.models.remove("vendor/one");
+    for agent in agents::all()? {
+        if agent.model_action() != agents::ModelAction::Switch {
+            continue;
+        }
+        let (file, pointer, key) = match agent.model {
+            "opencode" => (0, "/provider/pica/models", ""),
+            "openclaw" => (0, "/models/providers/pica/models", "id"),
+            "pi" | "omp" | "mothx" | "crush" | "qwen" => (0, "/providers/pica/models", "id"),
+            "hermes" => (0, "/providers/pica/models", ""),
+            "qoder" => (0, "/providers/pica/models", "model"),
+            "copilot" => (0, "/models", "id"),
+            "agy" => (0, "/models/list", "modelId"),
+            "cline" => (2, "/providers/openai-compatible/models", ""),
+            "dsh" => (0, "/0/config/providers/pica/models", "id"),
+            _ => continue,
+        };
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        for (provider, selected, count) in [
+            (&source, "vendor/two", 2),
+            (&source, "vendor/one", 2),
+            (&replacement, "vendor/two", 1),
+        ] {
+            // Cline shares a namespace with manually configured models; it only upserts.
+            if agent.model == "cline" && count == 1 {
+                continue;
+            }
+            provider
+                .apply(root, agent.id, "model", selected)
+                .context(agent.id)?;
+            let doc: Value = serde_yaml::from_slice(&fs::read(agent.path(root, file)?)?)?;
+            let models = doc.pointer(pointer).context(agent.id)?;
+            let ids: Vec<_> = if key.is_empty() {
+                models
+                    .as_object()
+                    .context(agent.id)?
+                    .keys()
+                    .map(String::as_str)
+                    .collect()
+            } else {
+                models
+                    .as_array()
+                    .context(agent.id)?
+                    .iter()
+                    .filter_map(|entry| entry[key].as_str())
+                    .collect()
+            };
+            assert_eq!(ids.len(), count, "{}", agent.id);
+            assert!(
+                ids.contains(&selected) && ids.contains(&"vendor/two"),
+                "{}",
+                agent.id
+            );
+            if count == 2 {
+                assert!(ids.contains(&"vendor/one"), "{}", agent.id);
+                if agent.model != "hermes" {
+                    assert!(models.to_string().contains("One"), "{}", agent.id);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn catalog_sync_preserves_local_tuning_and_restricted_pickers() -> Result<()> {
+    use serde_json::{Value, json};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "key".into(),
+        "",
+    )?;
+    for id in ["alpha", "beta"] {
+        source.models.insert(id.into(), "vendor".into());
+    }
+    let put = |agent: &str, index, value: Value| -> Result<_> {
+        let path = agents::get(agent)?.path(root, index)?;
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(&path, serde_json::to_vec(&value)?)?;
+        Ok(path)
+    };
+    let read =
+        |path: &std::path::Path| -> Result<Value> { Ok(serde_json::from_slice(&fs::read(path)?)?) };
+    let pi = put(
+        "pi",
+        0,
+        json!({"providers":{"local":{"key":"keep"},"pica":{"baseUrl":"https://example.org/v1", "api":"openai-completions","models":[{"id":"alpha","name":"My Alpha","contextWindow":1024}]}}}),
+    )?;
+    let settings = put("pi", 2, json!({"enabledModels":["local/model"]}))?;
+    source.apply(root, "pi", "model", "beta")?;
+    assert_eq!(read(&pi)?["providers"]["local"]["key"], "keep");
+    assert_eq!(
+        read(&pi)?["providers"]["pica"]["models"][0],
+        json!({"id":"alpha","name":"My Alpha","contextWindow":1024})
+    );
+    assert_eq!(
+        read(&settings)?["enabledModels"],
+        json!(["local/model", "pica/beta"])
+    );
+    let claw = put("openclaw", 0, json!({"agents":{"defaults":{"models":{}}}}))?;
+    source.apply(root, "openclaw", "model", "beta")?;
+    assert_eq!(read(&claw)?["agents"]["defaults"]["models"], json!({}));
+    put(
+        "openclaw",
+        0,
+        json!({"agents":{"defaults":{"models":{"local/x":{"alias":"X"}}}}}),
+    )?;
+    source.apply(root, "openclaw", "model", "beta")?;
+    assert_eq!(
+        read(&claw)?["agents"]["defaults"]["models"],
+        json!({"local/x":{"alias":"X"},"pica/beta":{}})
+    );
+    let code = put(
+        "opencode",
+        0,
+        json!({"provider":{"local":{"name":"keep"},"pica":{"npm":"@ai-sdk/openai","options":{"baseURL":"https://example.org/v1"},"models":{"alpha":{"name":"Custom","limit":{"context":23456}}}}}}),
+    )?;
+    source.apply(root, "opencode", "model", "beta")?;
+    let doc = read(&code)?;
+    assert_eq!(doc["provider"]["local"]["name"], "keep");
+    assert_eq!(
+        doc["provider"]["pica"]["models"]["alpha"],
+        json!({"name":"Custom","limit":{"context":23456}})
+    );
+    let copilot = put(
+        "copilot",
+        0,
+        json!({"models":[{"provider":"other","id":"alpha"}]}),
+    )?;
+    source.apply(root, "copilot", "model", "beta")?;
+    assert_eq!(read(&copilot)?["models"][0]["provider"], "other");
+    for agent in ["workbuddy", "workbuddy-ai", "codebuddy"] {
+        let path = put(agent, 0, json!({"availableModels":["local"]}))?;
+        for _ in 0..2 {
+            source.apply(root, agent, "model", "beta")?;
+        }
+        assert_eq!(read(&path)?["availableModels"], json!(["local", "beta"]));
+        put(agent, 0, json!({"availableModels":[]}))?;
+        source.apply(root, agent, "model", "beta")?;
+        assert_eq!(read(&path)?["availableModels"], json!([]));
+    }
+    for agent in ["pencil", "infinitary", "vscode"] {
+        let (_, _, content) = source.preview(root, agent, "model", "beta")?;
+        assert!(!String::from_utf8(content)?.contains("alpha"), "{agent}");
+    }
+    Ok(())
+}
+
+#[test]
+fn claude_desktop_respects_the_picker_limit_and_retains_the_selected_model() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "key".into(),
+        "",
+    )?;
+    for i in 0..210 {
+        source
+            .models
+            .insert(format!("claude-{i:03}"), "Anthropic".into());
+    }
+    source
+        .models
+        .insert("a-different-route".into(), "other".into());
+    let (_, _, content) = source.preview(temp.path(), "claude-desktop", "model", "claude-209")?;
+    let doc: serde_json::Value = serde_json::from_slice(&content)?;
+    let models = doc["inferenceModels"].as_array().unwrap();
+    assert_eq!(models.len(), 200);
+    assert_eq!(models[0], "claude-209");
+    assert_eq!(models[1], "claude-000");
+    Ok(())
+}
+
+#[test]
+fn agy_keeps_the_default_visible_in_a_truncated_menu() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut source = Source::new(
+        plugins::pages()?[0],
+        "https://example.org",
+        "key".into(),
+        "",
+    )?;
+    for i in 0..100 {
+        source
+            .models
+            .insert(format!("demo-{i:02}"), "vendor".into());
+    }
+    let path = agents::get("agy")?.path(temp.path(), 0)?;
+    for chosen in ["demo-42", "demo-99"] {
+        source.apply(temp.path(), "agy", "model", chosen)?;
+        let doc: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        let models = &doc["models"];
+        assert_eq!(models["defaultModelId"], chosen);
+        assert_eq!(models["list"][0]["modelId"], chosen);
+        assert_eq!(models["list"].as_array().unwrap().len(), 100);
+    }
     Ok(())
 }

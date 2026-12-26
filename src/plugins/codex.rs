@@ -1,6 +1,7 @@
 use crate::Source;
 use crate::agents::{Agent, Change};
 use anyhow::{Context, Result};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::Path;
 use toml_edit::{DocumentMut, Item, Table, value};
@@ -36,11 +37,9 @@ pub(crate) fn catalog_pointer(config_dir: &Path) -> String {
     }
 }
 
-fn is_managed_pointer(pointer: &str) -> bool {
-    Path::new(pointer)
-        .file_name()
-        .and_then(|name| name.to_str())
-        == Some(CATALOG_FILENAME)
+fn is_managed_pointer(pointer: &str, config_dir: &Path) -> bool {
+    let path = Path::new(pointer);
+    path == Path::new(CATALOG_FILENAME) || path == config_dir.join(CATALOG_FILENAME)
 }
 
 /// Points Codex at Pica's catalog unless the user already configured a different catalog.
@@ -48,7 +47,7 @@ pub(crate) fn ensure_pointer(table: &mut Table, config_dir: &Path) {
     let foreign = table
         .get(MODEL_CATALOG_JSON)
         .and_then(Item::as_str)
-        .is_some_and(|pointer| !is_managed_pointer(pointer));
+        .is_some_and(|pointer| !is_managed_pointer(pointer, config_dir));
     if !foreign {
         table[MODEL_CATALOG_JSON] = value(catalog_pointer(config_dir));
     }
@@ -73,7 +72,7 @@ pub(crate) fn catalog_change(
     let Some(pointer) = doc.get(MODEL_CATALOG_JSON).and_then(Item::as_str) else {
         return Ok(None);
     };
-    if !is_managed_pointer(pointer) {
+    if !is_managed_pointer(pointer, config_dir) {
         return Ok(None);
     }
     let context_window = doc
@@ -87,47 +86,62 @@ pub(crate) fn catalog_change(
         .and_then(Item::as_str)
         .filter(|level| REASONING_LEVELS.iter().any(|(name, _)| name == level))
         .unwrap_or("high");
-    let display_name = source.labels.get(id).map(String::as_str).unwrap_or(id);
     let supported: Vec<Value> = REASONING_LEVELS
         .iter()
         .map(|(effort, description)| json!({ "effort": effort, "description": description }))
         .collect();
-    let catalog = json!({
-        "models": [{
-            "slug": id,
-            "display_name": display_name,
-            "description": display_name,
-            "base_instructions": BASE_INSTRUCTIONS,
-            "default_reasoning_level": default_level,
-            "supported_reasoning_levels": supported,
-            "shell_type": "shell_command",
-            "visibility": "list",
-            "supported_in_api": true,
-            "priority": PRIORITY,
-            "supports_reasoning_summaries": true,
-            "default_reasoning_summary": "none",
-            "support_verbosity": false,
-            "truncation_policy": { "mode": "bytes", "limit": 10000 },
-            "supports_parallel_tool_calls": false,
-            "supports_image_detail_original": false,
-            "context_window": context_window,
-            "max_context_window": context_window,
-            "effective_context_window_percent": 95,
-            "experimental_supported_tools": [],
-            "input_modalities": ["text", "image"],
-            "supports_search_tool": false,
-            "additional_speed_tiers": [],
-            "service_tiers": [],
-            "availability_nux": null,
-            "upgrade": null
-        }]
+    let common = json!({
+        "base_instructions": BASE_INSTRUCTIONS,
+        "default_reasoning_level": default_level,
+        "supported_reasoning_levels": supported,
+        "shell_type": "shell_command",
+        "visibility": "list",
+        "supported_in_api": true,
+        "supports_reasoning_summaries": true,
+        "default_reasoning_summary": "none",
+        "support_verbosity": false,
+        "truncation_policy": { "mode": "bytes", "limit": 10000 },
+        "supports_parallel_tool_calls": false,
+        "supports_image_detail_original": false,
+        "context_window": context_window,
+        "max_context_window": context_window,
+        "effective_context_window_percent": 95,
+        "experimental_supported_tools": [],
+        "input_modalities": ["text", "image"],
+        "supports_search_tool": false,
+        "additional_speed_tiers": [],
+        "service_tiers": [],
+        "availability_nux": null,
+        "upgrade": null
     });
-    let mut after = serde_json::to_vec_pretty(&catalog)?;
+    // Share the metadata during serialization: large gateways can have thousands of models.
+    #[derive(Serialize)]
+    struct Entry<'a> {
+        slug: &'a str,
+        display_name: &'a str,
+        description: &'a str,
+        priority: u64,
+        #[serde(flatten)]
+        metadata: &'a Value,
+    }
+    #[derive(Serialize)]
+    struct Catalog<'a> {
+        models: Vec<Entry<'a>>,
+    }
+    let models = source
+        .selected_first(id)
+        .enumerate()
+        .map(|(index, (slug, name))| Entry {
+            slug,
+            display_name: name,
+            description: name,
+            priority: PRIORITY + index as u64,
+            metadata: &common,
+        })
+        .collect();
+    let mut after = serde_json::to_vec(&Catalog { models })?;
     after.push(b'\n');
     let path = config_dir.join(CATALOG_FILENAME);
     let before = crate::read(&path)?;
-    if before == after {
-        return Ok(None);
-    }
     Ok(Some((path, before, after)))
 }

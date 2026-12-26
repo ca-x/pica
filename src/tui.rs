@@ -100,11 +100,81 @@ fn preview_line(line: &str) -> String {
     format!("{name}: ••••")
 }
 
-fn preview_changes(files: &[agents::Change]) -> String {
+// Keep the confirmation scroll gate useful even for gateways with thousands of
+// entries. Only collapse the known picker field, never the actual pending bytes.
+fn picker_preview(adapter: &str, path: &Path, data: &[u8]) -> Option<(usize, Vec<u8>)> {
+    use serde_json::Value;
+    if adapter == "codex" && path.ends_with("pica-model-catalog.json") {
+        #[derive(serde::Deserialize)]
+        struct Catalog {
+            models: Vec<serde::de::IgnoredAny>,
+        }
+        let catalog: Catalog = serde_json::from_slice(data).ok()?;
+        return Some((catalog.models.len(), Vec::new()));
+    }
+    let pointer = match adapter {
+        "opencode" => "/provider/pica/models",
+        "openclaw" => "/models/providers/pica/models",
+        "pi" | "qoder" | "qwen" | "omp" | "mothx" | "crush" | "hermes" => "/providers/pica/models",
+        "cline" => "/providers/openai-compatible/models",
+        "agy" => "/models/list",
+        "copilot" => "/models",
+        "claude-desktop" => "/inferenceModels",
+        "dsh" if path.ends_with("cordis.patch.yml") => "/config/providers/pica/models",
+        _ => return None,
+    };
+    let yaml = path
+        .extension()
+        .is_some_and(|ext| ext == "yaml" || ext == "yml");
+    let mut doc: Value = if yaml {
+        serde_yaml::from_slice(data).ok()?
+    } else {
+        serde_json::from_slice(data).ok()?
+    };
+    let root = if adapter == "dsh" {
+        doc.as_array_mut()?
+            .iter_mut()
+            .find(|row| row["id"] == "llm-pi-ai")?
+    } else {
+        &mut doc
+    };
+    let field = root.pointer_mut(pointer)?;
+    let count = match field {
+        Value::Array(items) => items.len(),
+        Value::Object(items) => items.len(),
+        _ => return None,
+    };
+    *field = Value::Null;
+    let rest = if yaml {
+        serde_yaml::to_string(&doc).ok()?.into_bytes()
+    } else {
+        serde_json::to_vec_pretty(&doc).ok()?
+    };
+    Some((count, rest))
+}
+
+fn preview_changes(files: &[agents::Change], adapter: &str) -> String {
     use std::fmt::Write as _;
     let mut diff = String::new();
     for (path, before, after) in files {
         let _ = writeln!(diff, "\n{}", path.display());
+        let old = picker_preview(adapter, path, before);
+        let new = picker_preview(adapter, path, after);
+        let (before, after) = match (&old, &new) {
+            (old, Some((count, rest)))
+                if adapter == "codex"
+                    || *count > 8
+                    || old.as_ref().is_some_and(|(n, _)| *n > 8) =>
+            {
+                let _ = writeln!(
+                    diff,
+                    "  models: {} → {count}",
+                    old.as_ref().map_or(0, |(n, _)| *n)
+                );
+                (old.as_ref().map_or(before, |(_, bytes)| bytes), rest)
+            }
+            _ => (before, after),
+        };
         let before = String::from_utf8_lossy(before);
         let after = String::from_utf8_lossy(after);
         let before: Vec<_> = before.lines().collect();
@@ -2087,7 +2157,7 @@ impl<'home> App<'home> {
             .source(source)
             .context(self.tr("提供商不存在", "Provider unavailable"))?;
         let files = provider.changes(self.root, agent.id, "model", id)?;
-        let detail = preview_changes(&files);
+        let detail = preview_changes(&files, agent.model);
         let mut notice = format!(
             "{} · {source}/{id} → {}",
             self.tr("配置模型", "Configure model"),
@@ -2341,7 +2411,7 @@ impl<'home> App<'home> {
                         provider.prompts[&id].trim()
                     );
                 } else {
-                    detail = preview_changes(&files);
+                    detail = preview_changes(&files, "");
                 }
                 Pending::Files(files)
             }
@@ -3376,6 +3446,30 @@ fn lightweight_notice_leaves_the_next_command_available() -> Result<()> {
 }
 
 #[test]
+fn picker_preview_summarizes_large_catalogs_without_exposing_keys() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut source = pica::Source::new(
+        pica::plugins::pages()?[0],
+        "https://example.org",
+        "secret-token".into(),
+        "",
+    )?;
+    for i in 0..100 {
+        source.models.insert(format!("demo-{i}"), "vendor".into());
+    }
+    for id in ["codex", "opencode", "pi", "dsh", "hermes", "cline", "omp"] {
+        let files = source.changes(temp.path(), id, "model", "demo-42")?;
+        let text = preview_changes(&files, agents::get(id)?.model);
+        assert!(text.contains("models: 0 → 100"), "{id}");
+        assert!(
+            text.lines().count() < 100 && !text.contains("secret-token"),
+            "{id}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn long_config_preview_requires_scrolling_and_masks_credentials() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(temp.path(), true)?;
@@ -3383,7 +3477,7 @@ fn long_config_preview_requires_scrolling_and_masks_credentials() -> Result<()> 
     let mut bytes = b"model = 'after'\nkey = 'private-token'\n".to_vec();
     bytes.extend(b"# comment\n".repeat(32));
     let changes = vec![(path.clone(), Vec::new(), bytes)];
-    app.message = preview_changes(&changes);
+    app.message = preview_changes(&changes, "");
     assert!(app.message.contains("+ model: after") && !app.message.contains("private-token"));
     app.pending = Some(Pending::Files(changes));
     let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 12))?;

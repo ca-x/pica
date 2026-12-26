@@ -79,11 +79,17 @@ pub fn companion(
                 provider["name"] = json!("Pica");
                 provider["baseUrl"] = json!(base);
                 provider["defaultModelId"] = json!(id);
-                let model = object(object(entry, "models")?, id)?;
-                model["id"] = json!(id);
-                model["name"] = json!(id);
-                if model.get("capabilities").is_none() {
-                    model["capabilities"] = json!(["streaming", "tools"]);
+                // Cline shares this provider with user-defined entries; only upsert.
+                let models = object(entry, "models")?;
+                for (slug, name) in source.catalog() {
+                    let model = object(models, slug)?;
+                    model["id"] = json!(slug);
+                    if model.get("name").is_none() || model["name"] == slug {
+                        model["name"] = json!(name);
+                    }
+                    if model.get("capabilities").is_none() {
+                        model["capabilities"] = json!(["streaming", "tools"]);
+                    }
                 }
             }
             "gemini" => {

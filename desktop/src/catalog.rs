@@ -106,9 +106,10 @@ impl Draft {
         &self,
         agent: Agent,
         selection: Option<(String, String)>,
+        edit: &agents::OptionsEdit<'_>,
     ) -> Result<(String, Vec<agents::Change>)> {
         let Some((provider, model)) = selection else {
-            return Ok((self.content.clone(), self.companions.clone()));
+            return Ok((edit(&self.content)?, self.companions.clone()));
         };
         let mut updated = Session::model_files(
             agent,
@@ -116,7 +117,7 @@ impl Draft {
             &model,
             t!("profile.choose"),
             t!("source.missing"),
-            t!("editor.missingOptions"),
+            edit,
         )?
         .into_iter();
         let (path, original, bytes) = updated.next().context(t!("editor.missingOptions"))?;
@@ -176,25 +177,17 @@ impl Session {
         model: &str,
         missing_model: String,
         missing_source: String,
-        missing_options: String,
+        edit: &agents::OptionsEdit<'_>,
     ) -> Result<Vec<agents::Change>> {
         let root = home()?;
         let store = Store::load(&root)?;
         let source = store.sources.get(name).context(missing_source)?;
         anyhow::ensure!(source.models.contains_key(model), missing_model);
-        let mut files = source.changes(&root, agent.id, "model", model)?;
-        let path = agent.path(&root, agent.option_file())?;
-        let index = files
-            .iter()
-            .position(|change| change.0 == path)
-            .context(missing_options)?;
-        files.swap(0, index);
-        Ok(files)
+        source.model_changes(&root, agent.id, model, Some(edit))
     }
     fn prepare_model(self, agent: Agent, name: String, model: String) {
         let missing_model = t!("profile.choose");
         let missing_source = t!("source.missing");
-        let missing_options = t!("editor.missingOptions");
         self.open(
             true,
             "editor.save",
@@ -206,7 +199,7 @@ impl Session {
                     &model,
                     missing_model,
                     missing_source,
-                    missing_options,
+                    &|content| Ok(content.to_owned()),
                 )
             },
         );

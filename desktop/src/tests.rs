@@ -172,8 +172,16 @@ fn browse() -> Result<(), String> {
             .unwrap()
             .contains("demo-1399")
     );
+    let catalog_path = temp.path().join(".codex/pica-model-catalog.json");
+    let catalog = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(&catalog_path).unwrap()).unwrap()
+    };
+    let first = catalog();
+    assert_eq!(first["models"].as_array().unwrap().len(), 1400);
+    assert_eq!(first["models"][0]["slug"], "demo-1399");
     app.press("撤销模型切换")?;
     app.wait_for("已撤销模型切换")?;
+    assert!(!catalog_path.exists());
     assert_eq!(
         std::fs::read_to_string(&config).unwrap(),
         "model = 'before'\n"
@@ -241,7 +249,17 @@ fn browse() -> Result<(), String> {
     app.type_text("自动压缩阈值", "10000")?;
     app.press("保存并切换")?;
     app.wait_for("使用中")?;
+    // Re-applying a model already marked active must repair a legacy single-entry catalog.
+    let mut legacy = catalog();
+    legacy["models"].as_array_mut().unwrap().truncate(1);
+    std::fs::write(&catalog_path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    app.press("配置")?;
+    app.wait_for("保存并切换")?;
+    app.press("保存并切换")?;
+    app.wait_for("使用中")?;
+    assert_eq!(catalog()["models"].as_array().unwrap().len(), 1400);
     let saved = std::fs::read_to_string(&config).unwrap();
+    assert_eq!(catalog()["models"][0]["context_window"], 12345);
     assert!(
         saved.contains("demo-1399") && saved.contains("model_auto_compact_token_limit = 10000")
     );

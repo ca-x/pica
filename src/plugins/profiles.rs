@@ -33,10 +33,14 @@ fn config<'doc>(rows: &'doc mut Vec<Value>, name: &str) -> Result<&'doc mut Valu
     object(&mut rows[index], "config")
 }
 
-pub fn dsh(original: &[u8], endpoint: &str, protocol: &str, id: &str) -> Result<Vec<u8>> {
+pub fn dsh(original: &[u8], endpoint: &str, source: &Source, id: &str) -> Result<Vec<u8>> {
     let mut rows = patch_rows(original)?;
     let providers = object(config(&mut rows, "llm-pi-ai")?, "providers")?;
-    providers["pica"] = json!({"displayName":"Pica","api":pi_api(protocol),"baseURL":endpoint,"apiKeyEnv":"PICA_DSH_KEY","models":[{"id":id,"name":id}]});
+    let models: Vec<_> = source
+        .catalog()
+        .map(|(id, name)| json!({"id":id,"name":name}))
+        .collect();
+    providers["pica"] = json!({"displayName":"Pica","api":pi_api(&source.kind),"baseURL":endpoint,"apiKeyEnv":"PICA_DSH_KEY","models":models});
     let default = config(&mut rows, "agent-default-model")?;
     default["provider"] = json!("pica");
     default["model"] = json!(id);
@@ -123,7 +127,7 @@ pub fn companions(
                         &[("PICA_DSH_KEY", &source.key)],
                     )?
                     .into_bytes(),
-                    _ => dsh(&original, &agent.model_endpoint(source)?, &source.kind, id)?,
+                    _ => dsh(&original, &agent.model_endpoint(source)?, source, id)?,
                 };
                 changes.push((path, original, updated));
             }

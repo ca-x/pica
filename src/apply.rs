@@ -104,7 +104,60 @@ pub(crate) enum LinkMode {
     Link,
 }
 
+fn valid_model_id(id: &str) -> bool {
+    !id.is_empty() && id.trim() == id && !id.contains(char::is_control)
+}
+
 impl Source {
+    fn catalog_name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.labels
+            .get(id)
+            .map(|label| label.trim())
+            .filter(|name| !name.is_empty() && !name.contains(char::is_control))
+            .unwrap_or(id)
+    }
+
+    /// Only the active source is reachable through the credentials written to the agent.
+    pub(crate) fn catalog(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.models
+            .keys()
+            .map(String::as_str)
+            .filter(|id| valid_model_id(id))
+            .map(|id| (id, self.catalog_name(id)))
+    }
+
+    pub(crate) fn selected_first<'a>(
+        &'a self,
+        selected: &'a str,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
+        std::iter::once((selected, self.catalog_name(selected)))
+            .chain(self.catalog().filter(move |(id, _)| *id != selected))
+    }
+
+    pub(crate) fn sync_model_map(&self, provider: &mut Value, named: bool) -> Result<()> {
+        let models = object(provider, "models")?;
+        models
+            .as_object_mut()
+            .context("models 不是对象")?
+            .retain(|key, _| self.models.contains_key(key) && valid_model_id(key));
+        for (slug, name) in self.catalog() {
+            let model = object(models, slug)?;
+            if named && (model.get("name").is_none() || model["name"] == slug) {
+                model["name"] = json!(name);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn opencode_sdk(&self) -> &'static str {
+        match self.kind.as_str() {
+            "chat" => "@ai-sdk/openai-compatible",
+            "anthropic" => "@ai-sdk/anthropic",
+            "gemini" => "@ai-sdk/google",
+            _ => "@ai-sdk/openai",
+        }
+    }
+
     pub fn assignment(&self, root: &Path, agent: &str, kind: &str, id: &str) -> Result<Assignment> {
         valid(id)?;
         if kind == "skill" {
@@ -163,18 +216,41 @@ impl Source {
         kind: &str,
         id: &str,
     ) -> Result<Vec<agents::Change>> {
-        let mut changes = vec![self.preview(root, agent, kind, id)?];
         if kind == "model" {
-            let plugin = agents::get(agent)?;
-            plugins::profiles::companions(&mut changes, plugin, root, self, id)?;
-            if let Some(extra) = plugins::defaults::companion(plugin, root, id, self)? {
-                changes.push(extra);
-            }
-            if let Some(extra) =
-                plugins::codex::catalog_change(plugin, self, id, &changes[0].0, &changes[0].2)?
-            {
-                changes.push(extra);
-            }
+            return self.model_changes(root, agent, id, None);
+        }
+        Ok(vec![self.preview(root, agent, kind, id)?])
+    }
+
+    /// A form edits the options before generating dependent files. Keep even an
+    /// unchanged catalog in its snapshot so a later selection can safely update it.
+    pub fn model_changes(
+        &self,
+        root: &Path,
+        agent: &str,
+        id: &str,
+        edit_options: Option<&agents::OptionsEdit<'_>>,
+    ) -> Result<Vec<agents::Change>> {
+        let plugin = agents::get(agent)?;
+        let mut changes = vec![self.preview(root, agent, "model", id)?];
+        plugins::profiles::companions(&mut changes, plugin, root, self, id)?;
+        if let Some(extra) = plugins::defaults::companion(plugin, root, id, self)? {
+            changes.push(extra);
+        }
+        if let Some(edit) = edit_options {
+            let path = plugin.path(root, plugin.option_file())?;
+            let index = changes
+                .iter()
+                .position(|file| file.0 == path)
+                .context("没有模型设置文件")?;
+            changes.swap(0, index);
+            changes[0].2 = edit(std::str::from_utf8(&changes[0].2)?)?.into_bytes();
+        }
+        if let Some(extra) =
+            plugins::codex::catalog_change(plugin, self, id, &changes[0].0, &changes[0].2)?
+            && (edit_options.is_some() || extra.1 != extra.2)
+        {
+            changes.push(extra);
         }
         Ok(changes)
     }
@@ -209,6 +285,7 @@ impl Source {
         let model = kind == "model";
         let endpoint = if model {
             ensure!(self.models.contains_key(id), "找不到模型");
+            ensure!(valid_model_id(id), "无效的模型 ID");
             plugin.model_endpoint(self)?
         } else {
             ensure!(
@@ -245,7 +322,7 @@ impl Source {
         }
         let original = read(&path)?;
         if model && plugin.model == "dsh" {
-            let updated = plugins::profiles::dsh(&original, &endpoint, &self.kind, id)?;
+            let updated = plugins::profiles::dsh(&original, &endpoint, self, id)?;
             return Ok((path, original, updated));
         }
         let name = format!("pica-{id}");
@@ -347,14 +424,7 @@ impl Source {
                 "配置根节点必须是对象"
             );
             if model && !matches!(plugin.model, "opencode" | "claude") {
-                plugins::models::merge(
-                    &mut doc,
-                    plugin.model,
-                    &endpoint,
-                    &self.key,
-                    id,
-                    &self.kind,
-                )?;
+                plugins::models::merge(&mut doc, plugin, &endpoint, self, id)?;
             } else if !model {
                 let servers = match plugin.mcp {
                     "zcode" | "openclaw" => object(object(&mut doc, "mcp")?, "servers")?,
@@ -399,14 +469,9 @@ impl Source {
                     servers[name] = server;
                 }
             } else if plugin.model == "opencode" {
-                let npm = match self.kind.as_str() {
-                    "chat" => "@ai-sdk/openai-compatible",
-                    "anthropic" => "@ai-sdk/anthropic",
-                    "gemini" => "@ai-sdk/google",
-                    _ => "@ai-sdk/openai",
-                };
+                let npm = self.opencode_sdk();
                 let provider = object(object(&mut doc, "provider")?, "pica")?;
-                if provider["options"]["baseURL"] != endpoint {
+                if provider["options"]["baseURL"] != endpoint || provider["npm"] != npm {
                     provider["models"] = json!({})
                 }
                 provider["npm"] = json!(npm);
@@ -414,10 +479,7 @@ impl Source {
                 let options = object(provider, "options")?;
                 options["baseURL"] = json!(endpoint);
                 options["apiKey"] = json!(self.key);
-                let model = object(object(provider, "models")?, id)?;
-                if model.get("name").is_none() {
-                    model["name"] = json!(id)
-                }
+                self.sync_model_map(provider, true)?;
                 doc["model"] = json!(format!("pica/{id}"));
             } else {
                 let env = object(&mut doc, "env")?;

@@ -87,17 +87,20 @@ impl Session {
             "{}",
             t!("profile.choose")
         );
-        let (mut content, mut changes) = file.selected_files(agent, target)?;
-        if options.contains_key("context") && options.contains_key("compact") {
-            content = agent.set_option(&content, "compact", "")?;
-        }
-        for field in agent.options() {
-            if let Some(value) = options.get(field.id) {
-                content = agent
-                    .set_option(&content, field.id, value)
-                    .map_err(|e| anyhow::anyhow!("{}: {e}", t!(&format!("option.{}", field.id))))?;
+        let (content, mut changes) = file.selected_files(agent, target, &|original| {
+            let mut content = original.to_owned();
+            if options.contains_key("context") && options.contains_key("compact") {
+                content = agent.set_option(&content, "compact", "")?;
             }
-        }
+            for field in agent.options() {
+                if let Some(value) = options.get(field.id) {
+                    content = agent.set_option(&content, field.id, value).map_err(|e| {
+                        anyhow::anyhow!("{}: {e}", t!(&format!("option.{}", field.id)))
+                    })?;
+                }
+            }
+            Ok(content)
+        })?;
         if file.target.is_some() || content != file.content {
             changes.push((
                 file.path.clone(),
