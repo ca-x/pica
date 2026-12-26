@@ -6,6 +6,22 @@ fn test_config() -> nsh_engine::EngineConfig {
     config
 }
 
+fn select_agent(app: &mut nsh_testing::Headless, title: &str) -> Result<(), String> {
+    // Returning from the editor and opening the searchable picker render in separate batches.
+    app.wait_for("更多 Agent")?;
+    let tab = format!("role:radio[{title}]");
+    if app.screen().matches(&tab)? {
+        return app.press(&tab);
+    }
+    app.press("更多 Agent")?;
+    app.wait_for("label:搜索")?;
+    app.type_text("搜索", title)?;
+    app.wait_for(title)?;
+    app.press(title)?;
+    app.wait_for_gone("label:搜索", Duration::from_secs(5))?;
+    app.wait_for(&tab)
+}
+
 #[test]
 fn browse() -> Result<(), String> {
     let temp = tempfile::tempdir().map_err(|err| err.to_string())?;
@@ -309,9 +325,7 @@ fn browse() -> Result<(), String> {
     app.wait_for("设置已保存")?;
     let settings = std::fs::read_to_string(temp.path().join(".gemini/settings.json")).unwrap();
     assert!(settings.contains("\"maxSessionTurns\": 8"));
-    app.press("更多 Agent")?;
-    app.type_text("搜索", "OpenClaw")?;
-    app.press("OpenClaw")?;
+    select_agent(&mut app, "OpenClaw")?;
     app.press("配置")?;
     app.wait_for("最大并发数")?;
     app.type_text("最大并发数", "3")?;
@@ -332,9 +346,7 @@ fn browse() -> Result<(), String> {
     assert!(
         settings.contains("\"maxConcurrent\": 3") && settings.contains("\"timeoutSeconds\": 60")
     );
-    app.press("更多 Agent")?;
-    app.type_text("搜索", "Cherry Studio")?;
-    app.press("Cherry Studio")?;
+    select_agent(&mut app, "Cherry Studio")?;
     app.press("连接信息")?;
     app.wait_for("复制模型 ID")?;
     app.wait_for("复制地址")?;
@@ -774,12 +786,7 @@ fn browse() -> Result<(), String> {
     app.press("按提供商分组")?;
     for agent in pica::agents::all().map_err(|err| err.to_string())? {
         use pica::agents::ModelAction;
-        if !app.shows(agent.title) {
-            app.press("更多 Agent")?;
-            app.type_text("搜索", agent.title)?;
-        }
-        app.press(agent.title)
-            .map_err(|err| format!("{}: {err}", agent.id))?;
+        select_agent(&mut app, agent.title).map_err(|err| format!("{}: {err}", agent.id))?;
         let action = match agent.model_action() {
             ModelAction::Switch => "切换",
             ModelAction::Add => "添加模型",

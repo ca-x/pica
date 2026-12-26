@@ -14,7 +14,7 @@ concurrency:
 permissions:
   contents: read
 env:
-  NSH_VERSION: v0.11.0
+  NSH_VERSION: v0.11.1
 jobs:
   plan:
     runs-on: ubuntu-24.04
@@ -79,7 +79,7 @@ jobs:
         working-directory: desktop
         shell: bash
         run: |
-          nsh --version | grep -F '0.11.0'
+          nsh --version | grep -Fw "nsh ${NSH_VERSION#v}"
           nsh check
           nsh build --release
       # Test the release profile so the builds below reuse optimized dependencies.
@@ -128,7 +128,7 @@ jobs:
           CARGO_PROFILE_RUNNER_LTO: thin
           CARGO_PROFILE_RUNNER_CODEGEN_UNITS: '8'
         run: |
-          nsh --version | grep -F '0.11.0'
+          nsh --version | grep -Fw "nsh ${NSH_VERSION#v}"
           if [[ ${{ matrix.platform }} == macos ]]; then
             nsh package desktop --target ${{ matrix.platform }} --sign - -o packaged
           else
