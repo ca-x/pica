@@ -201,6 +201,8 @@ fn browse() -> Result<(), String> {
         "model = 'before'\n"
     );
     app.press("模型设置")?;
+    // The catalog also has an effort picker; wait for the async editor itself.
+    app.wait_for("label:上下文窗口")?;
     app.wait_for("思考等级")?;
     app.type_text("上下文窗口", "12345")?;
     app.press("取消")?;
