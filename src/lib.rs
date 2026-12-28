@@ -1,6 +1,7 @@
 pub mod agents;
 mod api;
 mod apply;
+pub mod management;
 pub mod online;
 mod resources;
 pub mod search;

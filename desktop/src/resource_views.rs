@@ -28,6 +28,9 @@ pub(crate) fn run_skill_action(
             .await
             .is_ok_and(|reply| reply.action.as_deref() == Some("confirm"))
         {
+            if !session.skill_target(agent) {
+                return;
+            }
             session.run(move || {
                 let root = home()?;
                 let store = Store::load(&root)?;
@@ -45,15 +48,8 @@ pub(crate) fn run_skill_action(
 impl Session {
     pub(super) fn resources(self, kind: &str) -> Result<Value> {
         let agent = self.agent.get();
-        let agents = pica::agents::all()?
-            .iter()
-            .filter(|a| {
-                if kind == "mcp" {
-                    !a.mcp.is_empty()
-                } else {
-                    a.instructions().is_some()
-                }
-            })
+        let scope = self.management.get();
+        let agents = scope::targets(&scope, kind)
             .map(|a| json!({"value":a.id,"label":a.title}))
             .collect::<Vec<_>>();
         let root = home()?;

@@ -91,6 +91,14 @@ Select **Save provider** to save locally. Pica fetches the website icon and disc
 - **Pi**: Enabling thinking also sets `reasoning` on the selected model in `models.json` and adds `thinkingLevelMap` entries for `xhigh` or `max` as needed. The model and endpoint must support the requested level. Pica reports a conflict rather than overriding an explicit opt-out.
 - **OpenCode**: Check whether `enabled_providers` or `disabled_providers` excludes `pica`. If you use `opencode.jsonc`, edit it manually to keep your comments.
 
+## Choose agents and features on desktop
+
+Open **Settings → Apps and features**. All agents and features are enabled by default.
+
+- **Choose agents**: keep just the current agent or search by name or ID. At least one agent must stay enabled. Pica Desktop skips disabled agents when reading configuration, assigning resources and updating installed skills. Agents that share a skills directory still see the same files.
+- **Provider switching only**: pick an agent and a model in **Switch providers**, then select **Switch**. Use **Manage providers** to add or edit a connection. The action for a manual or export-only agent still shows connection details or creates an import file.
+- **Enable all features** restores the full interface without changing your agent list. You can also toggle model browsing and tests, advanced editing, skills, MCP and prompts separately. These choices don’t delete configurations or stop provider library refreshes.
+
 ## Find and assign skills
 
 In **Skills**, search skills.sh by keyword or enter `owner/repo` or a public GitHub or GitLab repository URL. **Add to library** downloads the skill without changing any agent. Check the source and contents before assigning it.

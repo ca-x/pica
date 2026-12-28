@@ -1,6 +1,7 @@
 mod bridge;
 mod catalog;
 mod resource_views;
+mod scope;
 mod settings;
 mod skills;
 use serde_json::{Value, json};
@@ -16,6 +17,7 @@ use nsh_core::{
 use pica::home;
 use pica::{
     Source, Store,
+    management::Management,
     plugins::{self, Field, Page},
 };
 use std::{rc::Rc, time::Duration};
@@ -71,6 +73,7 @@ struct Session {
     config_revision: Signal<u64>,
     favorites: Signal<bool>,
     prefs: Signal<pica::Preferences>,
+    management: Signal<Rc<Management>>,
     startup: Signal<settings::Startup>,
     draft: Signal<Option<Rc<catalog::Draft>>>,
     data: Signal<Rc<Store>>,
@@ -81,7 +84,7 @@ struct Session {
     busy: Signal<bool>,
     queued: Stored<std::collections::VecDeque<Box<dyn FnOnce()>>>,
     syncing: Signal<bool>,
-    model_undo: Signal<Option<Rc<pica::agents::ModelUndo>>>,
+    model_undo: Signal<Option<(&'static str, Rc<pica::agents::ModelUndo>)>>,
     pages: Signal<Vec<Page>>,
     grouped: Signal<bool>,
     results: Signal<Option<Vec<pica::online::Hit>>>,
@@ -116,19 +119,23 @@ impl Session {
             self.fail(t!("editor.pending"));
             return;
         }
+        let scope = self.management.get_untracked();
+        if !scope::available(&scope, section) {
+            return;
+        }
+        if matches!(section, "prompt" | "mcp" | "skill" | "agent-skills")
+            && !pica::agents::get(self.agent.get_untracked())
+                .is_ok_and(|a| scope::supports(a, section))
+        {
+            if section == "agent-skills" {
+                return;
+            }
+            if let Some(agent) = scope::targets(&scope, section).next() {
+                self.agent.set(agent.id);
+            }
+        }
         if !self.busy.get_untracked() {
             self.clear_status();
-        }
-        if matches!(section, "prompt" | "mcp")
-            && !pica::agents::get(self.agent.get_untracked()).is_ok_and(|a| {
-                if section == "prompt" {
-                    a.instructions().is_some()
-                } else {
-                    !a.mcp.is_empty()
-                }
-            })
-        {
-            self.agent.set("codex");
         }
         self.section.set(section);
         if section == "settings" {
@@ -136,11 +143,19 @@ impl Session {
         }
     }
     fn browse_source(self, name: String) {
+        if !self.management.get_untracked().enabled("model") {
+            self.agent_provider.set(name);
+            self.agent_vendor.set(String::new());
+            self.agent_query.set(String::new());
+            self.agent_favorites.set(false);
+            self.navigate("agents");
+            return;
+        }
         self.model_provider.set(name);
         self.model_vendor.set(String::new());
         self.model_query.set(String::new());
         self.favorites.set(false);
-        self.section.set("model");
+        self.navigate("model");
     }
     fn task(self, future: impl Future<Output = ()> + 'static) {
         self.owner.run(|| {
@@ -297,6 +312,10 @@ pub fn Brand() -> impl IntoElement {
 pub struct ShellState {
     /// Top-level destination, including for nested pages.
     pub section: String,
+    /// Available destinations for the current management scope.
+    pub sections: Vec<String>,
+    /// Only provider switching is enabled.
+    pub minimal: bool,
     /// Localized heading, including the current agent or editor.
     pub title: String,
     /// Whether an operation is in progress.
@@ -337,7 +356,7 @@ impl WorkspaceApi {
     pub fn navigate(&self, section: String) {
         if let Some(&id) = DESTINATIONS
             .iter()
-            .chain([&"providers", &"agent-skills"])
+            .chain([&"providers", &"agent-skills", &"scope", &"managed"])
             .find(|&&id| id == section)
         {
             self.0.navigate(id);
@@ -366,7 +385,7 @@ impl WorkspaceApi {
     /// Restore the previous model selection and refresh the agent configuration.
     pub fn undo(&self) {
         let session = self.0;
-        let Some(undo) = session.model_undo.get_untracked() else {
+        let Some((_, undo)) = session.model_undo.get_untracked() else {
             return;
         };
         let undo = (*undo).clone();
@@ -392,6 +411,20 @@ pub fn Workspace(cx: Scope<WorkspaceEvent>) -> impl IntoElement {
         .and_then(|root| pica::Preferences::load(&root))
         .unwrap_or_default();
     settings::appearance(prefs);
+    // A broken allowlist must not silently re-enable every client. Settings can repair it.
+    let (management, error) = match home().and_then(|root| Management::load(&root)) {
+        Ok(scope) => (scope, String::new()),
+        Err(err) => (
+            Management {
+                managed_agents: Some(Default::default()),
+                ..Management::default()
+            },
+            format!("{} {err:#}", t!("scope.invalid")),
+        ),
+    };
+    let first = scope::targets(&management, "agents")
+        .next()
+        .map_or("", |a| a.id);
     let session = Session {
         owner: nsh_core::element::Owner::current(),
         model_query: signal(String::new()),
@@ -405,11 +438,12 @@ pub fn Workspace(cx: Scope<WorkspaceEvent>) -> impl IntoElement {
         config_revision: signal(0),
         favorites: signal(false),
         prefs: signal(prefs),
+        management: signal(Rc::new(management)),
         startup: signal(settings::Startup::Unknown),
         draft: signal(None),
         data: signal(Rc::new(Store::default())),
         status: signal(t!("app.loading")),
-        status_error: signal(String::new()),
+        status_error: signal(error),
         status_revision: signal(0),
         model_tests: signal(Default::default()),
         busy: signal(false),
@@ -424,7 +458,7 @@ pub fn Workspace(cx: Scope<WorkspaceEvent>) -> impl IntoElement {
         asking: signal(false),
 
         section: signal("sources"),
-        agent: signal("codex"),
+        agent: signal(first),
     };
     if !cfg!(test) {
         session.update(true)
@@ -456,8 +490,15 @@ pub fn Workspace(cx: Scope<WorkspaceEvent>) -> impl IntoElement {
                 pages.set(loaded);
                 let has_sources = !store.sources.is_empty();
                 session.data.set(Rc::new(store));
-                if has_sources && session.section.get_untracked() == "sources" {
-                    session.section.set("model")
+                let scope = session.management.get_untracked();
+                if (has_sources || scope::minimal(&scope))
+                    && session.section.get_untracked() == "sources"
+                {
+                    session.navigate(if scope.enabled("model") {
+                        "model"
+                    } else {
+                        "agents"
+                    });
                 };
                 session.clear_status();
                 if session.prefs.get_untracked().sync_minutes != 0 {
@@ -492,6 +533,11 @@ pub fn Workspace(cx: Scope<WorkspaceEvent>) -> impl IntoElement {
         if session.draft.get_untracked().is_none() {
             match session.section.get_untracked() {
                 "providers" => session.navigate("sources"),
+                "sources" if scope::minimal(&session.management.get_untracked()) => {
+                    session.navigate("agents")
+                }
+                "scope" => session.navigate("settings"),
+                "managed" => session.navigate("scope"),
                 "agent-skills" => session.navigate("agents"),
                 _ => {}
             }
@@ -499,6 +545,8 @@ pub fn Workspace(cx: Scope<WorkspaceEvent>) -> impl IntoElement {
     });
 
     effect(move || {
+        let scope = session.management.get();
+        let minimal = scope::minimal(&scope);
         let title = if let Some(file) = session.draft.get() {
             t!(if file.form {
                 "form.settings"
@@ -508,7 +556,10 @@ pub fn Workspace(cx: Scope<WorkspaceEvent>) -> impl IntoElement {
         } else {
             match session.section.get() {
                 "model" => t!("models.title"),
+                "agents" if minimal => t!("scope.switch"),
                 "agents" => t!("nav.agents"),
+                "scope" => t!("scope.title"),
+                "managed" => t!("scope.choose"),
                 "agent-skills" => t!(
                     "skills.agentTitle",
                     agent = pica::agents::get(session.agent.get()).map_or("", |a| a.title)
@@ -526,7 +577,14 @@ pub fn Workspace(cx: Scope<WorkspaceEvent>) -> impl IntoElement {
 
         let section = session.section.get();
         cx.emit(WorkspaceEvent::Change(ShellState {
+            minimal,
+            sections: DESTINATIONS
+                .iter()
+                .filter(|id| scope::available(&scope, id))
+                .map(|id| (*id).into())
+                .collect(),
             section: match section {
+                "scope" | "managed" => "settings",
                 "providers" => "sources",
                 "agent-skills" => "agents",
                 other => other,

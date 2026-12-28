@@ -350,7 +350,9 @@ function AgentTools(p: Context) {
     <View class="gap-3">
       <View class="flex-row gap-2 flex-wrap">
         <Action icon={ArrowLeft} label={t("skills.back")} run={() => p.page.ui.navigate("agents")} />
-        <Action icon={Copy} label={t("skills.copyOther")} run={() => open.update((v) => !v)} />
+        <If when={p.page.data.origins.length}>
+          <Action icon={Copy} label={t("skills.copyOther")} run={() => open.update((v) => !v)} />
+        </If>
       </View>
       <If when={open()}>
         <View class="flex-row flex-wrap gap-3 items-center">

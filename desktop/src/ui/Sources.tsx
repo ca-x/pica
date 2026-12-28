@@ -22,7 +22,7 @@ type Source = {
   kind: string;
   count: number;
 };
-export type Providers = { templates: Template[]; sources: Source[] };
+export type Providers = { templates: Template[]; sources: Source[]; minimal: boolean; allResources: boolean };
 export type Draft = {
   name: string;
   address: string;
@@ -44,7 +44,10 @@ export function Sources(p: Props) {
             when={(p.adding || editing()) && p.data.templates.length}
             else={
               <>
-                <View class="flex-row items-center gap-3">
+                <View class="flex-row flex-wrap items-center gap-3">
+                  <If when={p.data.minimal}>
+                    <Action icon={ArrowLeft} label={t("scope.switch")} run={() => p.ui.navigate("agents")} />
+                  </If>
                   <Action
                     primary
                     icon={Plus}
@@ -205,7 +208,11 @@ function Connection(p: { page: Props; source?: Source; back: () => void }) {
           submit={save}
         />
       </If>
-      <Toggle label={t("source.auto")} value={draft().auto} change={(auto) => change({ auto })} />
+      <Toggle
+        label={p.page.data.allResources ? t("source.auto") : t("scope.resourceSync")}
+        value={draft().auto}
+        change={(auto) => change({ auto })}
+      />
       <View class="flex-row">
         <Action primary label={t("source.save")} icon={Check} run={save} disabled={p.page.ui.busy} />
       </View>

@@ -1,6 +1,7 @@
 import { signal } from "nsh";
 import { type Session } from "./Common";
 import { Settings, About, type Preferences, type Release } from "./Settings";
+import { ScopeSettings, ManagedAgents, type ScopeData } from "./Scope";
 import { Sources, type Providers, type Draft } from "./Sources";
 import { Catalog, type Models } from "./Catalog";
 import { EditorPage, type FileDraft } from "./Editor";
@@ -15,6 +16,12 @@ export function Screens(ui: Session & { page?: Page }) {
     <>
       <If when={at("settings")}>
         <Settings ui={ui} data={ui.page!.data as Preferences} />
+      </If>
+      <If when={at("scope")}>
+        <ScopeSettings ui={ui} data={ui.page!.data as ScopeData} />
+      </If>
+      <If when={at("managed")}>
+        <ManagedAgents ui={ui} data={ui.page!.data as ScopeData} />
       </If>
       <If when={at("about")}>
         <About ui={ui} data={ui.page!.data as Release} />

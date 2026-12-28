@@ -17,6 +17,8 @@ export type Agent = {
   settings: boolean;
   codexStale: boolean;
   installed: number | null;
+  advanced: boolean;
+  minimal: boolean;
   profile: ProfileData;
   choices: Option[];
 };
@@ -50,7 +52,8 @@ export function catalogState(ui: Session, data: () => Models) {
   const pick = (name: string, id: string) => selected.update((old) => ({ ...old, [name]: id }));
   function model(row: Model) {
     const active = data().agent?.active;
-    const current = active && (!active[0] || active[0] === row.name) ? active[1] : undefined;
+    // A matching model ID alone cannot identify a provider or disable switching.
+    const current = active?.[0] === row.name ? active[1] : undefined;
     const chosen = selected()[row.name] ?? current;
     const id = chosen && row.ids?.includes(chosen) ? chosen : row.id;
     return { id, active: id === current };

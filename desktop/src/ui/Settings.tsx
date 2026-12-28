@@ -1,7 +1,7 @@
 import { Scroll, signal, Text, View, type JSX } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
-import { AppWindow, Bug, Check, ExternalLink, Monitor, Puzzle, RotateCw, Scroll as ScrollIcon } from "nsh-icon-kubai";
+import { AppWindow, Bug, Check, ExternalLink, Sliders, Monitor, Puzzle, RotateCw, Scroll as ScrollIcon } from "nsh-icon-kubai";
 import { Switch } from "nsh-ui";
 import { Brand } from "pica/native";
 import { Action, Choices, Entry, Pane, Toggle, type Screen } from "./Common";
@@ -17,13 +17,15 @@ export type Preferences = {
   };
   startup: string;
   linkAvailable: boolean;
+  skills: boolean;
+  count: number;
 };
 export type Release = {
   version: string;
   checking: boolean;
   updates: { automatic: boolean; install: boolean; proxy: string };
 };
-function Section(p: { label: string; icon: string; children: JSX.Element }) {
+export function Section(p: { label: string; icon: string; children: JSX.Element }) {
   return (
     <View class="gap-3">
       <View class="flex-row gap-2 items-center pb-2 border-b border-border">
@@ -50,6 +52,9 @@ export function Settings(p: Screen<Preferences>) {
     <Pane>
       <Scroll class="flex-1">
         <View class="gap-6 max-w-190 pb-6">
+          <Row label={t("scope.count", { count: p.data.count })}>
+            <Action label={t("scope.title")} icon={Sliders} run={() => p.ui.navigate("scope")} />
+          </Row>
           <Section label={t("prefs.interface")} icon={Monitor}>
             <Row label={t("prefs.language")}>
               <Choices
@@ -129,32 +134,34 @@ export function Settings(p: Screen<Preferences>) {
             </View>
             <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">{t("prefs.syncHint")}</Text>
           </Section>
-          <Section label={t("prefs.skills")} icon={Puzzle}>
-            <Row label={t("skills.mode")}>
-              <Choices
-                label={t("skills.mode")}
-                options={[
-                  ["copy", t("skills.copy")],
-                  ["link", t("skills.link")],
-                ]}
-                value={prefs().link_skills ? "link" : "copy"}
-                change={(v) => set({ link_skills: v === "link" })}
+          <If when={p.data.skills}>
+            <Section label={t("prefs.skills")} icon={Puzzle}>
+              <Row label={t("skills.mode")}>
+                <Choices
+                  label={t("skills.mode")}
+                  options={[
+                    ["copy", t("skills.copy")],
+                    ["link", t("skills.link")],
+                  ]}
+                  value={prefs().link_skills ? "link" : "copy"}
+                  change={(v) => set({ link_skills: v === "link" })}
+                />
+              </Row>
+              <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">
+                {prefs().link_skills
+                  ? p.data.linkAvailable
+                    ? t("skills.modeHint")
+                    : t("skills.linkUnavailable")
+                  : t("skills.copyHint")}
+              </Text>
+              <Toggle
+                label={t("prefs.skillAutoUpdate")}
+                value={prefs().auto_update_skills}
+                change={(auto_update_skills) => set({ auto_update_skills })}
               />
-            </Row>
-            <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">
-              {prefs().link_skills
-                ? p.data.linkAvailable
-                  ? t("skills.modeHint")
-                  : t("skills.linkUnavailable")
-                : t("skills.copyHint")}
-            </Text>
-            <Toggle
-              label={t("prefs.skillAutoUpdate")}
-              value={prefs().auto_update_skills}
-              change={(auto_update_skills) => set({ auto_update_skills })}
-            />
-            <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">{t("prefs.skillAutoUpdateHint")}</Text>
-          </Section>
+              <Text class="max-w-[34rem] text-pretty text-sm text-muted-foreground">{t("prefs.skillAutoUpdateHint")}</Text>
+            </Section>
+          </If>
         </View>
       </Scroll>
     </Pane>

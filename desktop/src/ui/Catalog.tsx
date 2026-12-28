@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Database,
   SquarePen,
   Folder,
   Plus,
@@ -33,46 +34,54 @@ import {
 export type { Models };
 function AgentBar(p: { ui: Session; agent: Agent; state: CatalogState }) {
   const tabs = () =>
-    p.agent.choices.filter((o) => ["codex", "claude", "gemini", "opencode", p.agent.id].includes(o.value));
+    p.agent.choices.filter((o) => p.agent.choices.length <= 5 ||
+      ["codex", "claude", "gemini", "opencode", p.agent.id].includes(o.value));
   const open = (index: number, form = false) => p.state.send("open", { index, form });
   return (
     <View class="gap-3">
-      <View class="flex-row flex-wrap gap-2 items-center">
-        <ToggleGroup
-          variant="outline"
-          role="radiogroup"
-          value={[p.agent.id]}
-          onChange={({ value }) => p.state.switchAgent(value[0])}
-        >
-          <Each of={tabs()} key={(o) => o.value}>
-            {(o) => (
-              <ToggleGroupItem value={o().value} accessibilityLabel={o().label}>
-                <Mark name={o().value} agent />
-                <If when={!p.ui.narrow}>
-                  <Text>{o().label}</Text>
-                </If>
-              </ToggleGroupItem>
-            )}
-          </Each>
-        </ToggleGroup>
-        <View class="w-38">
-          <Picker
-            fixed
-            label={t("form.more")}
-            value=""
-            options={p.agent.choices}
-            change={p.state.switchAgent}
-          />
+      <If when={p.agent.choices.length > 1}>
+        <View class="flex-row flex-wrap gap-2 items-center">
+          <ToggleGroup
+            variant="outline"
+            role="radiogroup"
+            value={[p.agent.id]}
+            onChange={({ value }) => p.state.switchAgent(value[0])}
+          >
+            <Each of={tabs()} key={(o) => o.value}>
+              {(o) => (
+                <ToggleGroupItem value={o().value} accessibilityLabel={o().label}>
+                  <Mark name={o().value} agent />
+                  <If when={!p.ui.narrow}>
+                    <Text>{o().label}</Text>
+                  </If>
+                </ToggleGroupItem>
+              )}
+            </Each>
+          </ToggleGroup>
+          <If when={p.agent.choices.length > tabs().length}>
+            <View class="w-38">
+              <Picker
+                fixed
+                label={t("form.more")}
+                value=""
+                options={p.agent.choices}
+                change={p.state.switchAgent}
+              />
+            </View>
+          </If>
         </View>
-      </View>
+      </If>
       <View class="bg-muted/60 rounded-(--radius) gap-2 p-3">
         <View class="flex-row items-center gap-2 flex-wrap">
           <View class="flex-1 min-w-32 gap-1">
             <Text class="font-semibold">{p.agent.name}</Text>
             <Text class="text-sm truncate text-muted-foreground">
-              {t("form.current", { name: p.agent.current })}
+              {p.agent.active ? t("form.current", { name: p.agent.current }) : p.agent.current}
             </Text>
           </View>
+          <If when={p.agent.minimal}>
+            <Action icon={Database} label={t("scope.manage")} run={() => p.ui.navigate("sources")} />
+          </If>
           <If when={p.agent.installed !== null}>
             <Action
               icon={Puzzle}
@@ -86,31 +95,33 @@ function AgentBar(p: { ui: Session; agent: Agent; state: CatalogState }) {
           <If when={p.agent.files.length}>
             <IconAction icon={SquarePen} label={t("form.editConfig")} onPress={() => open(0)} />
           </If>
-          <Popover
-            trigger={
-              <Button variant="ghost" iconOnly accessibilityLabel={t("form.advanced")}>
-                <Icon icon={Settings} />
-              </Button>
-            }
-          >
-            <View class="gap-2 p-2">
-              <If when={p.agent.active?.[0] && !p.agent.profile.manual}>
-                <Button variant="ghost" onPress={() => p.state.edit(p.agent.active![0]!, p.agent.active![1])}>
-                  {t("profile.current")}
+          <If when={p.agent.advanced}>
+            <Popover
+              trigger={
+                <Button variant="ghost" iconOnly accessibilityLabel={t("form.advanced")}>
+                  <Icon icon={Settings} />
                 </Button>
-              </If>
-              <Each of={p.agent.files}>
-                {(name, index) => (
-                  <Button variant="ghost" onPress={() => open(index())}>
-                    {t("editor.open", { name: name() })}
+              }
+            >
+              <View class="gap-2 p-2">
+                <If when={p.agent.active?.[0] && !p.agent.profile.manual}>
+                  <Button variant="ghost" onPress={() => p.state.edit(p.agent.active![0]!, p.agent.active![1])}>
+                    {t("profile.current")}
                   </Button>
-                )}
-              </Each>
-              <Button variant="ghost" onPress={() => p.ui.navigate("providers")}>
-                {t("profile.addSource")}
-              </Button>
-            </View>
-          </Popover>
+                </If>
+                <Each of={p.agent.files}>
+                  {(name, index) => (
+                    <Button variant="ghost" onPress={() => open(index())}>
+                      {t("editor.open", { name: name() })}
+                    </Button>
+                  )}
+                </Each>
+                <Button variant="ghost" onPress={() => p.ui.navigate("providers")}>
+                  {t("profile.addSource")}
+                </Button>
+              </View>
+            </Popover>
+          </If>
         </View>
         <If when={p.agent.codexStale}>
           <View class="flex-row flex-wrap items-center gap-2">
@@ -141,15 +152,22 @@ function ModelRow(p: { row: Model; favicon: string; agent?: Agent; ui: Session; 
             when={p.row.ids}
             else={
               <>
-                <Button
-                  variant="ghost"
-                  class="min-w-0 px-0 min-h-6 justify-start"
-                  labelClass="flex-1 min-w-0 text-wrap text-base font-semibold"
-                  accessibilityLabel={p.row.id}
-                  onPress={() => (p.agent ? edit() : command("configure"))}
+                <If
+                  when={p.agent && !p.agent.advanced && !p.agent.profile.manual}
+                  else={
+                    <Button
+                      variant="ghost"
+                      class="min-w-0 px-0 min-h-6 justify-start"
+                      labelClass="flex-1 min-w-0 text-wrap text-base font-semibold"
+                      accessibilityLabel={p.row.id}
+                      onPress={() => (p.agent ? edit() : command("configure"))}
+                    >
+                      {p.row.id}
+                    </Button>
+                  }
                 >
-                  {p.row.id}
-                </Button>
+                  <Text class="text-base font-semibold text-wrap">{p.row.id}</Text>
+                </If>
                 <Text class="text-sm text-muted-foreground truncate">
                   {[p.row.name, p.row.vendor, p.row.label]
                     .filter((s, i, all) => s && s !== p.row.id && all.indexOf(s) === i)
@@ -205,7 +223,7 @@ function ModelRow(p: { row: Model; favicon: string; agent?: Agent; ui: Session; 
           >
             {(agent) => (
               <>
-                <If when={!agent().profile.manual}>
+                <If when={agent().advanced && !agent().profile.manual}>
                   <Button variant="ghost" onPress={edit}>
                     {t("profile.edit")}
                   </Button>
@@ -273,66 +291,68 @@ export function Catalog(p: Screen<Models>) {
         }
       >
         <If when={p.data.agent}>{(agent) => <AgentBar agent={agent()} state={state} ui={p.ui} />}</If>
-        <View class="flex-row gap-2 items-center flex-wrap">
-          <SearchBox
-            label={t("models.search")}
-            value={p.data.query}
-            change={(query) => state.filter({ query })}
-          />
-          <View class="w-32">
-            <Picker
-              label={t("models.source")}
-              value={p.data.provider}
-              options={options(p.data.sources)}
-              change={(provider) => state.filter({ provider, vendor: "" })}
+        <If when={!p.data.agent?.minimal}>
+          <View class="flex-row gap-2 items-center flex-wrap">
+            <SearchBox
+              label={t("models.search")}
+              value={p.data.query}
+              change={(query) => state.filter({ query })}
             />
+            <View class="w-32">
+              <Picker
+                label={t("models.source")}
+                value={p.data.provider}
+                options={options(p.data.sources)}
+                change={(provider) => state.filter({ provider, vendor: "" })}
+              />
+            </View>
+            <View class="w-30">
+              <Picker
+                label={t("models.vendor")}
+                value={p.data.vendor}
+                options={options(p.data.vendors)}
+                change={(vendor) => state.filter({ vendor })}
+              />
+            </View>
+            <If when={p.data.agent?.effort}>
+              {(effort) => (
+                <View class="w-30">
+                  <Picker
+                    label={t("option.effort")}
+                    value={effort().value}
+                    options={effort().choices}
+                    change={(value) => state.send("effort", { value })}
+                  />
+                </View>
+              )}
+            </If>
           </View>
-          <View class="w-30">
-            <Picker
-              label={t("models.vendor")}
-              value={p.data.vendor}
-              options={options(p.data.vendors)}
-              change={(vendor) => state.filter({ vendor })}
+          <View class="flex-row items-center flex-wrap gap-3 min-h-9">
+            <Text class="flex-1 min-w-32 text-sm text-muted-foreground tabular-nums">
+              {t("models.count", { hits: p.data.hits, total: p.data.total })}
+            </Text>
+            <If when={p.data.agent}>
+              <Toggle label={t("profile.group")} value={p.data.grouped} change={() => state.send("group")} />
+            </If>
+            <Toggle
+              label={t("models.onlyStars")}
+              value={p.data.stars}
+              change={(stars) => state.filter({ stars })}
             />
+            <If when={paths().length}>
+              <IconAction
+                icon={expand() ? ChevronDown : Folder}
+                label={expand() ? t("models.expandPaths") : t("models.foldPaths")}
+                onPress={() => state.send("fold", { paths: paths().map((r) => r.path), close: !expand() })}
+              />
+            </If>
+            <If when={p.data.query || p.data.provider || p.data.vendor || p.data.stars}>
+              <IconAction icon={X} label={t("models.clear")} onPress={() => state.filter(clearFilters)} />
+            </If>
           </View>
-          <If when={p.data.agent?.effort}>
-            {(effort) => (
-              <View class="w-30">
-                <Picker
-                  label={t("option.effort")}
-                  value={effort().value}
-                  options={effort().choices}
-                  change={(value) => state.send("effort", { value })}
-                />
-              </View>
-            )}
-          </If>
-        </View>
-        <View class="flex-row items-center flex-wrap gap-3 min-h-9">
-          <Text class="flex-1 min-w-32 text-sm text-muted-foreground tabular-nums">
-            {t("models.count", { hits: p.data.hits, total: p.data.total })}
-          </Text>
-          <If when={p.data.agent}>
-            <Toggle label={t("profile.group")} value={p.data.grouped} change={() => state.send("group")} />
-          </If>
-          <Toggle
-            label={t("models.onlyStars")}
-            value={p.data.stars}
-            change={(stars) => state.filter({ stars })}
-          />
-          <If when={paths().length}>
-            <IconAction
-              icon={expand() ? ChevronDown : Folder}
-              label={expand() ? t("models.expandPaths") : t("models.foldPaths")}
-              onPress={() => state.send("fold", { paths: paths().map((r) => r.path), close: !expand() })}
-            />
-          </If>
-          <If when={p.data.query || p.data.provider || p.data.vendor || p.data.stars}>
-            <IconAction icon={X} label={t("models.clear")} onPress={() => state.filter(clearFilters)} />
-          </If>
-        </View>
+        </If>
         <If when={!p.data.rows.length}>
-          <Empty label={p.data.agent ? t("profile.empty") : t("models.empty")} />
+          <Empty label={p.data.agent?.minimal ? t("scope.noModels") : p.data.agent ? t("profile.empty") : t("models.empty")} />
           <View class="items-center">
             <Action
               primary

@@ -34,6 +34,8 @@ export function IconAction(props: { label: string; icon: string; selected?: bool
 export function Sidebar(props: {
   compact: boolean;
   section: string;
+  sections: string[];
+  minimal: boolean;
   toggle: () => void;
   navigate: (section: string) => void;
 }) {
@@ -76,13 +78,27 @@ export function Sidebar(props: {
       </View>
       <Scroll class="flex-1">
         <View class="px-3 pb-3 gap-2">
-          <Destination id="model" icon={LayoutGrid} label={t("nav.models")} />
-          <Destination id="agents" icon={Bot} label={t("nav.agents")} />
-          <Destination id="sources" icon={Database} label={t("nav.sources")} />
-          <View class="border-b border-border mx-2 my-3" />
-          <Destination id="skill" icon={Puzzle} label={t("nav.skills")} />
-          <Destination id="mcp" icon={Plug} label="MCP" />
-          <Destination id="prompt" icon={MessageSquare} label={t("nav.prompts")} />
+          <If when={props.sections.includes("model")}>
+            <Destination id="model" icon={LayoutGrid} label={t("nav.models")} />
+          </If>
+          <If when={props.sections.includes("agents")}>
+            <Destination id="agents" icon={Bot} label={props.minimal ? t("scope.switch") : t("nav.agents")} />
+          </If>
+          <If when={!props.minimal}>
+            <Destination id="sources" icon={Database} label={t("nav.sources")} />
+          </If>
+          <If when={props.sections.some((id) => ["skill", "mcp", "prompt"].includes(id))}>
+            <View class="border-b border-border mx-2 my-3" />
+          </If>
+          <If when={props.sections.includes("skill")}>
+            <Destination id="skill" icon={Puzzle} label={t("nav.skills")} />
+          </If>
+          <If when={props.sections.includes("mcp")}>
+            <Destination id="mcp" icon={Plug} label="MCP" />
+          </If>
+          <If when={props.sections.includes("prompt")}>
+            <Destination id="prompt" icon={MessageSquare} label={t("nav.prompts")} />
+          </If>
         </View>
       </Scroll>
       <View class="p-3 gap-1 border-t border-border">

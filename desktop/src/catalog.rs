@@ -166,7 +166,7 @@ impl Session {
                 Ok((message, undo))
             },
             move |undo| {
-                self.model_undo.set(Some(Rc::new(undo)));
+                self.model_undo.set(Some((agent.id, Rc::new(undo))));
                 self.config_revision.update(|revision| *revision += 1);
                 done();
             },
@@ -230,6 +230,7 @@ impl Session {
         self.busy.set(true);
         self.clear_status();
         let agent = self.agent.get_untracked();
+        let section = self.section.get_untracked();
         let no_files = t!("editor.noFiles");
         self.task(async move {
             let result = blocking(move || -> Result<_> {
@@ -248,7 +249,13 @@ impl Session {
             })
             .await;
             match result {
-                Ok(Ok(draft)) => self.draft.set(Some(Rc::new(draft))),
+                Ok(Ok(draft)) => {
+                    if self.section.get_untracked() == section
+                        && self.agent.get_untracked() == agent
+                    {
+                        self.draft.set(Some(Rc::new(draft)));
+                    }
+                }
                 Ok(Err(err)) => self.fail(format!("{err:#}")),
                 Err(err) => self.fail(err.to_string()),
             }
@@ -298,6 +305,7 @@ fn confirm_codex_restart(session: Session, stale: StaleCatalog) {
             && result.action.as_deref() == Some("restart")
             && !session.busy.get_untracked()
             && session.agent.get_untracked() == "codex"
+            && session.management.get_untracked().enabled("advanced")
         {
             let done = t!("codex.restarted");
             let changed = t!("codex.changed");
@@ -347,6 +355,7 @@ fn test_model(session: Session, name: String, id: String) {
         if let Ok(reply) = answer.await
             && let Some(protocol) = reply.action
             && protocol.as_str() != "cancel"
+            && session.management.get_untracked().enabled("model")
         {
             let protocol = protocol.to_string();
             let missing_source = t!("profile.noSource");
@@ -526,8 +535,14 @@ impl Session {
         let agent = agents::get(self.agent.get())?;
         let root = home()?;
         let (q, p, v, f) = self.filters(configure);
-        let query = q.get();
-        let stars = f.get();
+        let scope = self.management.get();
+        let minimal = scope::minimal(&scope);
+        let advanced = scope.enabled("advanced");
+        let (query, provider, vendor, stars) = if minimal {
+            (String::new(), String::new(), String::new(), false)
+        } else {
+            (q.get(), p.get(), v.get(), f.get())
+        };
         let sources = store
             .sources
             .iter()
@@ -536,7 +551,6 @@ impl Session {
             })
             .map(|(name, _)| name.clone())
             .collect::<BTreeSet<_>>();
-        let provider = p.get();
         let provider = if sources.contains(&provider) {
             provider
         } else {
@@ -551,7 +565,6 @@ impl Session {
             .filter(|r| provider.is_empty() || r.source == provider)
             .map(|r| &r.vendor)
             .collect::<BTreeSet<_>>();
-        let vendor = v.get();
         let vendor = if vendors.contains(&vendor) {
             vendor
         } else {
@@ -564,7 +577,7 @@ impl Session {
         let active = configure
             .then(|| agent.configured_model(&root, &store))
             .flatten();
-        let grouped = configure && self.grouped.get();
+        let grouped = configure && (minimal || self.grouped.get());
         let folded = self.folded_paths.get();
         let mut groups = BTreeMap::<&str, Vec<&str>>::new();
         let display = if !configure && query.trim().is_empty() {
@@ -595,7 +608,9 @@ impl Session {
                 }
                 CatalogRow::Model(i) => {
                     let r = &rows[i];
-                    let test = tests.get(&(r.source.clone(), r.id.clone()));
+                    let test = tests
+                        .get(&(r.source.clone(), r.id.clone()))
+                        .filter(|_| scope.enabled("model"));
                     json!({
                         "name":r.source,"id":r.id,"label":r.label,"icon":r.icon,"vendor":r.vendor,
                         "star":r.favorite,"test":test,"ids":groups.get(r.source.as_str())
@@ -616,15 +631,19 @@ impl Session {
             "grouped":grouped, "favicons":favicons
         });
         if configure {
-            let effort = agent.options().iter().find(|o| o.id == "effort").map(|o| {
-                let value = agent
-                    .path(&root, agent.option_file())
-                    .ok()
-                    .and_then(|path| std::fs::read_to_string(path).ok())
-                    .and_then(|text| agent.option_value(&text, "effort").ok().flatten())
-                    .unwrap_or_default();
-                json!({"value":value,"choices":choices("effort",o.choices)})
-            });
+            let effort = agent
+                .options()
+                .iter()
+                .find(|o| advanced && o.id == "effort")
+                .map(|o| {
+                    let value = agent
+                        .path(&root, agent.option_file())
+                        .ok()
+                        .and_then(|path| std::fs::read_to_string(path).ok())
+                        .and_then(|text| agent.option_value(&text, "effort").ok().flatten())
+                        .unwrap_or_default();
+                    json!({"value":value,"choices":choices("effort",o.choices)})
+                });
             let current = match &active {
                 Some((Some(name), id)) => format!("{name} / {id}"),
                 Some((None, id)) => id.clone(),
@@ -635,15 +654,15 @@ impl Session {
                     ModelAction::Switch => "profile.noCurrent",
                 }),
             };
-            let choices = agents::all()?
-                .iter()
+            let choices = scope::targets(&scope, "agents")
                 .map(|a| json!({"value":a.id,"label":a.title}))
                 .collect::<Vec<_>>();
             data["agent"] = json!({
                 "id":agent.id,"name":agent.title,"current":current,"active":active,"effort":effort,
-                "files":agent.files,"settings":!agent.options().is_empty(),
-                "codexStale":agent.id == "codex" && StaleCatalog::detect(&root).is_some(),
-                "installed":if agent.skills {Some(pica::local(&root,agent.id)?.len())} else {None},
+                "minimal":minimal, "advanced":advanced,
+                "files":if advanced {agent.files} else {&[]},"settings":advanced && !agent.options().is_empty(),
+                "codexStale":advanced && agent.id == "codex" && StaleCatalog::detect(&root).is_some(),
+                "installed":if scope.enabled("skill") && agent.skills {Some(pica::local(&root,agent.id)?.len())} else {None},
                 "profile":self.profile(agent),"choices":choices
             });
         }
@@ -651,6 +670,28 @@ impl Session {
     }
     pub(super) fn catalog_action(self, cmd: Command) -> Result<()> {
         let agent = agents::get(self.agent.get_untracked())?;
+        let scope = self.management.get_untracked();
+        let section = self.section.get_untracked();
+        let allowed = match &cmd {
+            Command::Edit { .. }
+            | Command::Open { .. }
+            | Command::Effort { .. }
+            | Command::RestartCodex
+            | Command::Preview { .. } => section == "agents" && scope.enabled("advanced"),
+            Command::Test { .. } | Command::Configure { .. } | Command::Fold { .. } => {
+                section == "model" && scope.enabled("model")
+            }
+            Command::Apply { .. } | Command::Group => section == "agents",
+            Command::Cancel { .. } | Command::Save { .. } => self.draft.get_untracked().is_some(),
+            Command::Filter { .. } | Command::Favorite { .. } => {
+                matches!(section, "agents" | "model")
+            }
+        };
+        anyhow::ensure!(
+            allowed && scope.manages(agent.id),
+            "{}",
+            t!("scope.unavailable")
+        );
         match cmd {
             Command::Filter {
                 query,
@@ -681,10 +722,15 @@ impl Session {
             Command::Configure { name, id } => {
                 let data = self.data.get_untracked();
                 let protocol = &data.sources.get(&name).context(t!("source.missing"))?.kind;
-                if !agent.accepts(protocol)
-                    && let Some(other) = agents::all()?.iter().find(|a| a.accepts(protocol))
-                {
-                    self.agent.set(other.id)
+                if !agent.accepts(protocol) {
+                    let target = scope::targets(&scope, "agents")
+                        .find(|a| a.accepts(protocol))
+                        .or_else(|| {
+                            scope::targets(&scope, "agents")
+                                .find(|a| a.model_action() == ModelAction::Manual)
+                        })
+                        .context(t!("scope.incompatible"))?;
+                    self.agent.set(target.id);
                 }
                 self.agent_provider.set(name);
                 self.agent_query.set(id);

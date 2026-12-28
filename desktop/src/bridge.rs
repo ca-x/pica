@@ -14,6 +14,10 @@ enum Action {
     Agent {
         id: String,
     },
+    Scope {
+        #[serde(flatten)]
+        command: scope::Command,
+    },
     Preferences {
         prefs: pica::Preferences,
     },
@@ -64,6 +68,7 @@ impl Session {
             self.config_revision.get();
         }
         Ok(match route {
+            "scope" | "managed" => self.scope_snapshot(route == "managed")?,
             "settings" => {
                 let prefs = self.prefs.get();
                 let startup = match self.startup.get() {
@@ -72,8 +77,11 @@ impl Session {
                     settings::Startup::Ready(true) => "on",
                     settings::Startup::Ready(false) => "off",
                 };
-                json!({"prefs":prefs, "startup":startup,
-                    "linkAvailable":!prefs.link_skills || pica::symlinks_available(&home()?)})
+                let scope = self.management.get();
+                let skills = scope::available(&scope, "skill");
+                json!({"prefs":prefs, "startup":startup, "skills":skills,
+                    "count":scope::targets(&scope,"agents").count(),
+                    "linkAvailable":!skills || !prefs.link_skills || pica::symlinks_available(&home()?)})
             }
             "about" => json!({
                 "version": env!("CARGO_PKG_VERSION"), "checking": self.checking.get(),
@@ -96,7 +104,9 @@ impl Session {
                     "url": s.url, "count": s.models.len(), "auto": s.sync_enabled(),
                     "model": if !s.discovered && s.models.len()==1 {s.models.keys().next()} else {None}
                 })).collect::<Vec<_>>();
-                json!({"sources": sources, "templates": templates})
+                let scope = self.management.get();
+                json!({"sources": sources, "templates": templates, "minimal":scope::minimal(&scope),
+                    "allResources":(["mcp", "skill", "prompt"].iter().all(|id| scope.enabled(id)))})
             }
             "model" | "agents" => self.catalog(route == "agents")?,
             "editor" => self.editor()?,
@@ -115,7 +125,18 @@ impl Session {
                 _ => {}
             },
             Action::Close { system } => self.close(system),
-            Action::Agent { id } => self.agent.set(agents::get(&id)?.id),
+            Action::Scope { command } => self.change_scope(command)?,
+            Action::Agent { id } => {
+                let agent = agents::get(&id)?;
+                anyhow::ensure!(
+                    self.management.get_untracked().manages(agent.id)
+                        && scope::supports(agent, self.section.get_untracked())
+                        && self.draft.get_untracked().is_none(),
+                    "{}",
+                    t!("scope.unavailable")
+                );
+                self.agent.set(agent.id);
+            }
             Action::Preferences { prefs } => self.change(prefs),
             Action::Startup { enabled } => self.refresh_startup(enabled),
             Action::CheckUpdate => self.update(false),

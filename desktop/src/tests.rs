@@ -811,5 +811,149 @@ fn browse() -> Result<(), String> {
         }
         app.press("返回模型列表")?;
     }
+    drop(app);
+    customize(temp.path())
+}
+
+fn customize(root: &std::path::Path) -> Result<(), String> {
+    let start = || {
+        let mut config = test_config();
+        config.viewport = nsh_core::Size::new(px(960.), px(720.));
+        nsh_testing::Headless::start(config).map_err(|err| err.to_string())
+    };
+    let config = root.join(".codex/config.toml");
+    let original = std::fs::read(&config).unwrap();
+    let mut app = start()?;
+    app.wait_for("模型与提供商")?;
+    app.press("Agent 配置")?;
+    // Hidden filters and grouping must not leave a blank switcher.
+    app.press("按提供商分组")?;
+    app.type_text("搜索模型、别名或提供商", "not-a-model")?;
+    app.press("设置")?;
+    app.press("应用与功能")?;
+    app.press("选择 Agent")?;
+    app.press("仅保留 Codex")?;
+    app.wait_for("已启用 1 个 Agent")?;
+    app.type_text("搜索 Agent 名称或 ID", "claude")?;
+    app.press("label:Claude Code")?;
+    app.wait_for("已启用 2 个 Agent")?;
+    app.press("label:Claude Code")?;
+    app.wait_for("已启用 1 个 Agent")?;
+    app.press("返回应用与功能")?;
+    app.press("label:技能管理与自动更新")?;
+    assert!(!app.shows("label:技能"));
+    app.press("仅切换提供商")?;
+    app.wait_for("切换提供商")?;
+    let saved = Management::load(root).unwrap();
+    assert!(scope::minimal(&saved) && saved.manages("codex") && !saved.manages("claude"));
+    app.press_key("Escape")?;
+    app.wait_for("界面与语言")?;
+    assert!(!app.shows("自动更新已安装技能"));
+    app.press("切换提供商")?;
+    app.wait_for("2 个模型")?;
+    for label in [
+        "模型",
+        "技能",
+        "MCP",
+        "提示词",
+        "更多 Agent",
+        "高级配置",
+        "按提供商分组",
+        "配置",
+    ] {
+        assert!(
+            !app.shows(&format!("label:{label}")),
+            "unexpected action {label}"
+        );
+    }
+    for key in ["mod+1", "mod+4", "mod+5", "mod+6"] {
+        app.press_key(key)?;
+        app.wait_for("管理提供商")?;
+    }
+    app.press("管理提供商")?;
+    app.wait_for("添加提供商")?;
+    app.press("work")?;
+    app.wait_for("2 个模型")?;
+    drop(app);
+
+    let mut app = start()?;
+    app.wait_for("管理提供商")?;
+    app.wait_for("2 个模型")?;
+    assert_eq!(std::fs::read(&config).unwrap(), original);
+    app.press("切换")?;
+    app.wait_for("使用中")?;
+    assert_ne!(std::fs::read(&config).unwrap(), original);
+    app.press("撤销模型切换")?;
+    app.wait_for("已撤销模型切换")?;
+    assert_eq!(std::fs::read(&config).unwrap(), original);
+    app.set_viewport(nsh_core::Size::new(px(390.), px(844.)))?;
+    app.press("设置")?;
+    app.press("应用与功能")?;
+    app.press("启用全部功能")?;
+    app.press("选择 Agent")?;
+    app.press("label:Claude Code")?;
+    app.press("label:Codex")?;
+    app.wait_for("仅保留 Claude Code")?;
+    app.press("Agent 配置")?;
+    app.wait_for("Claude Code")?;
+    assert!(!app.shows("更多 Agent"));
+    app.press("设置")?;
+    app.press("应用与功能")?;
+    app.press("选择 Agent")?;
+    app.press("启用全部 Agent")?;
+    app.press("Agent 配置")?;
+    app.wait_for("更多 Agent")?;
+    app.wait_for("高级配置")?;
+    assert!(Management::load(root).unwrap() == Management::default());
+    drop(app);
+
+    // A broken file must not grant access, but the agent picker can repair it.
+    let path = root.join(".pica/management.json");
+    std::fs::write(&path, "{").unwrap();
+    let mut app = start()?;
+    app.wait_for("关闭错误")?;
+    assert!(!app.shows("label:Agent 配置"));
+    app.press("关闭错误")?;
+    app.press("设置")?;
+    app.wait_for("已启用 0 个 Agent")?;
+    app.press("应用与功能")?;
+    app.press("选择 Agent")?;
+    app.press("启用全部 Agent")?;
+    app.wait_for("仅保留 Codex")?;
+    app.press("Agent 配置")?;
+    app.wait_for("高级配置")?;
+    assert!(Management::load(root).unwrap() == Management::default());
+    drop(app);
+
+    // Two aliases for the same connection must not both claim to be active.
+    saved.save(root).unwrap();
+    Store::change(root, |store| {
+        let work = store.sources["work"].clone();
+        store.sources.insert("duplicate".into(), work);
+        Ok(String::new())
+    })
+    .map_err(|err| err.to_string())?;
+    let mut app = start()?;
+    app.wait_for("duplicate")?;
+    app.press("切换 >> nth=0")?;
+    app.wait_for("撤销模型切换")?;
+    assert!(!app.shows("使用中"));
+    app.wait_for("切换 >> nth=1")?;
+    app.press("撤销模型切换")?;
+    app.wait_for("已撤销模型切换")?;
+    assert_eq!(std::fs::read(&config).unwrap(), original);
+    drop(app);
+
+    // Even with no providers, minimal mode opens on the switcher with an add action.
+    std::fs::remove_file(root.join(".pica/state.json")).unwrap();
+    let mut app = start()?;
+    app.wait_for("管理提供商")?;
+    app.wait_for("此 Agent 暂无兼容的提供商。")?;
+    app.press("添加提供商")?;
+    app.wait_for("自动同步提供商资源")?;
+    app.press_key("Escape")?;
+    app.wait_for("暂无提供商。点击“添加提供商”开始连接。")?;
+    app.press_key("Escape")?;
+    app.wait_for("管理提供商")?;
     Ok(())
 }

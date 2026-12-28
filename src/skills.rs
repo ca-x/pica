@@ -495,6 +495,10 @@ impl crate::Store {
         if !prefs.auto_update_skills {
             return Ok(String::new());
         }
+        let scope = crate::management::Management::load(root)?;
+        if !scope.enabled("skill") {
+            return Ok(String::new());
+        }
         let mode = if prefs.link_skills && symlinks_available(root) {
             LinkMode::Link
         } else {
@@ -503,7 +507,7 @@ impl crate::Store {
         let mut updated = 0;
         let mut failures = Vec::new();
         for agent in crate::agents::all()? {
-            if !agent.skills {
+            if !agent.skills || !scope.manages(agent.id) {
                 continue;
             }
             for name in self.sources.keys().chain(
@@ -676,6 +680,19 @@ mod tests {
             ..Preferences::default()
         }
         .save(root)?;
+        let mut scope = crate::management::Management {
+            managed_agents: Some(["claude".into()].into()),
+            ..Default::default()
+        };
+        scope.save(root)?;
+        assert_eq!(store.auto_update_skills(root, true)?, "");
+        assert_eq!(installed(root)?, "v1");
+        scope.managed_agents = None;
+        scope.disabled_features.insert("skill".into());
+        scope.save(root)?;
+        assert_eq!(store.auto_update_skills(root, true)?, "");
+        assert_eq!(installed(root)?, "v1");
+        crate::management::Management::default().save(root)?;
         let report = store.auto_update_skills(root, true)?;
         assert!(report.contains("Auto-updated 1 skill"), "{report}");
         assert_eq!(installed(root)?, "v2");

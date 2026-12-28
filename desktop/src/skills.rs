@@ -9,18 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Key = (String, String);
 
-fn agents() -> impl Iterator<Item = Agent> {
-    agents::all()
-        .unwrap_or_default()
-        .iter()
-        .copied()
-        .filter(|agent| agent.skills)
-}
-
-fn available() -> Vec<Agent> {
+fn available(scope: &Management) -> Vec<Agent> {
     let Ok(root) = home() else { return vec![] };
     let mut dirs = BTreeSet::new();
-    agents()
+    scope::targets(scope, "skill")
         .filter(|agent| {
             root.join(agent.dir).is_dir() && agent.skill_dir().is_ok_and(|dir| dirs.insert(dir))
         })
@@ -84,6 +76,9 @@ fn confirm(session: Session, batch: SkillBatch, op: SkillOperation) {
             .await
             .is_ok_and(|reply| reply.action.as_deref() == Some("apply"))
         {
+            if !batch.targets.iter().all(|id| session.skill_target(id)) {
+                return;
+            }
             session.run(move || {
                 let root = home()?;
                 batch.execute(&root, &Store::load(&root)?, prefs.english, op)
@@ -121,6 +116,9 @@ fn confirm_local_delete(session: Session, agent: &'static str, skills: BTreeSet<
             .await
             .is_ok_and(|reply| reply.action.as_deref() == Some("delete"))
         {
+            if !session.skill_target(agent) {
+                return;
+            }
             session.run(move || {
                 let root = home()?;
                 let store = Store::load(&root)?;
@@ -213,7 +211,8 @@ impl Session {
         let root = home()?;
         let store = self.data.get();
         let agent = self.agent.get();
-        let visible = available();
+        let scope = self.management.get();
+        let visible = available(&scope);
         let mut rows = vec![];
         let mut installed = if individual {
             pica::local(&root, agent)?
@@ -266,7 +265,7 @@ impl Session {
             }
         }
         let origins = if individual {
-            agents().filter(|a|a.id!=agent).map(|a|json!({"value":a.id,"label":a.title,"ids":pica::local(&root,a.id).unwrap_or_default()})).collect::<Vec<_>>()
+            scope::targets(&scope,"skill").filter(|a|a.id!=agent).map(|a|json!({"value":a.id,"label":a.title,"ids":pica::local(&root,a.id).unwrap_or_default()})).collect::<Vec<_>>()
         } else {
             vec![]
         };
@@ -276,11 +275,32 @@ impl Session {
                 .collect::<Vec<_>>()
         });
         Ok(
-            json!({"agent":agent,"rows":rows,"targets":agents().map(agent_option).collect::<Vec<_>>(),"agents":visible.into_iter().map(agent_option).collect::<Vec<_>>(),"origins":origins,"results":results,"searching":self.searching.get()}),
+            json!({"agent":agent,"rows":rows,"targets":scope::targets(&scope,"skill").map(agent_option).collect::<Vec<_>>(),"agents":visible.into_iter().map(agent_option).collect::<Vec<_>>(),"origins":origins,"results":results,"searching":self.searching.get()}),
         )
+    }
+    pub(super) fn skill_target(self, id: &str) -> bool {
+        let scope = self.management.get_untracked();
+        scope.enabled("skill")
+            && scope.manages(id)
+            && agents::get(id).is_ok_and(|a| a.id == id && a.skills)
     }
     pub(super) fn skill_action(self, command: Command) -> Result<()> {
         let current = self.agent.get_untracked();
+        let valid = match &command {
+            Command::Batch { targets, .. } | Command::Update { targets, .. } => {
+                targets.iter().all(|id| self.skill_target(id))
+            }
+            Command::Manage { agent, .. } => self.skill_target(agent),
+            Command::Copy { from, .. } => self.skill_target(from),
+            _ => true,
+        };
+        anyhow::ensure!(
+            matches!(self.section.get_untracked(), "skill" | "agent-skills")
+                && self.skill_target(current)
+                && valid,
+            "{}",
+            t!("scope.unavailable")
+        );
         match command {
             Command::Batch {
                 targets,
@@ -383,6 +403,9 @@ impl Session {
                         .await
                         .is_ok_and(|reply| reply.action.as_deref() == Some("forget"))
                     {
+                        if !self.management.get_untracked().enabled("skill") {
+                            return;
+                        }
                         self.run(move || {
                             Store::change(&home()?, |store| store.forget_skill(&name, &id))
                         });

@@ -113,7 +113,7 @@ impl Session {
             ));
             if file.target.is_some() {
                 self.model_undo
-                    .set(Some(Rc::new(agents::ModelUndo::save(changes)?)));
+                    .set(Some((agent.id, Rc::new(agents::ModelUndo::save(changes)?))));
             } else {
                 agents::save_all(&changes)?;
             }

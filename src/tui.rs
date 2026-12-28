@@ -1846,7 +1846,7 @@ impl<'home> App<'home> {
                 options.push(LocalAction::Delete);
             } else {
                 ensure!(
-                    owners.first().is_some(),
+                    !owners.is_empty(),
                     self.tr("本地技能不存在", "Local skill unavailable")
                 );
                 options.push(LocalAction::Copy);

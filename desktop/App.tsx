@@ -24,6 +24,8 @@ function App(workspace: Signal<WorkspaceRef | undefined>) {
       <Sidebar
         compact={compact()}
         section={state()?.section ?? ""}
+        sections={state()?.sections ?? []}
+        minimal={!!state()?.minimal}
         toggle={() => (narrow() ? expanded : collapsed).update((value) => !value)}
         navigate={(section) => {
           expanded.set(false);
