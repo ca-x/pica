@@ -410,7 +410,7 @@ pub fn Workspace(cx: Scope<WorkspaceEvent>) -> impl IntoElement {
     let prefs = home()
         .and_then(|root| pica::Preferences::load(&root))
         .unwrap_or_default();
-    settings::appearance(prefs);
+    settings::language(prefs.english);
     // A broken allowlist must not silently re-enable every client. Settings can repair it.
     let (management, error) = match home().and_then(|root| Management::load(&root)) {
         Ok(scope) => (scope, String::new()),
@@ -460,6 +460,7 @@ pub fn Workspace(cx: Scope<WorkspaceEvent>) -> impl IntoElement {
         section: signal("sources"),
         agent: signal(first),
     };
+    settings::watch_theme(session.prefs);
     if !cfg!(test) {
         session.update(true)
     }

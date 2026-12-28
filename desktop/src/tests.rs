@@ -572,6 +572,11 @@ fn browse() -> Result<(), String> {
     app.press("English")?;
     app.wait_for("Automatic sync")?;
     app.wait_for("Appearance")?;
+    app.press("role:radio[Omarchy]")?;
+    app.wait_for("Follow Omarchy")?;
+    app.press("Light")?;
+    app.wait_for("Current palette: Flexoki Light")?;
+    assert!(pica::Preferences::load(temp.path()).unwrap().omarchy);
     app.wait_for("Auto-update installed skills")?;
     app.wait_for("Preferences saved")?;
     app.wait_for("label:Launch at login toggle")?;
@@ -596,6 +601,12 @@ fn browse() -> Result<(), String> {
     app.press("Ask next time")?;
     assert!(saved_close() == pica::CloseAction::Ask);
     app.press("Dark")?;
+    app.wait_for("Current palette: Tokyo Night")?;
+    app.press("role:radio[Pica]")?;
+    app.wait_for("System")?;
+    assert!(!app.shows("Current palette: Tokyo Night"));
+    let saved = pica::Preferences::load(temp.path()).unwrap();
+    assert!(!saved.omarchy && saved.theme == pica::Theme::Dark);
     app.press("System")?;
     app.press("简体中文")?;
     app.wait_for("主题")?;

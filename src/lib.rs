@@ -32,6 +32,7 @@ pub struct Preferences {
     pub close_action: CloseAction,
     pub english: bool,
     pub theme: Theme,
+    pub omarchy: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -42,6 +43,7 @@ impl Default for Preferences {
             close_action: CloseAction::default(),
             english: false,
             theme: Theme::default(),
+            omarchy: false,
         }
     }
 }

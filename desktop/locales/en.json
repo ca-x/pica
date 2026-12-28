@@ -120,6 +120,7 @@
   "app.busy":"Working…", "app.loading":"Loading…",
   "prefs.title":"Preferences", "prefs.saved":"Preferences saved", "prefs.language":"Language", "prefs.theme":"Appearance",
   "prefs.interface":"Interface and language", "prefs.window":"Startup and window", "prefs.skills":"Skill management",
+  "prefs.style":"Style", "prefs.followOmarchy":"Follow Omarchy", "prefs.palette":"Current palette: %{name}",
   "nav.about":"About", "about.title":"About Pica", "about.description":"Manage providers, switch models, assign skills and configure MCP for your agents.",
   "about.links":"Project and support", "about.releases":"Release notes", "about.issues":"Report an issue", "about.failed":"Could not open the link. Check your default browser.",
   "prefs.sync":"Automatic sync", "prefs.syncEnable":"Turn on automatic sync", "prefs.minutes":"%{count} min",

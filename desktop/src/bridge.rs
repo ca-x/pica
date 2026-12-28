@@ -80,6 +80,7 @@ impl Session {
                 let scope = self.management.get();
                 let skills = scope::available(&scope, "skill");
                 json!({"prefs":prefs, "startup":startup, "skills":skills,
+                    "palette":prefs.omarchy.then(|| nsh_omarchy::active_theme().name().to_owned()),
                     "count":scope::targets(&scope,"agents").count(),
                     "linkAvailable":!skills || !prefs.link_skills || pica::symlinks_available(&home()?)})
             }

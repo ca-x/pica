@@ -1,21 +1,18 @@
 {
   "name": "Pica",
   "id": "org.czyt.pica",
-  "version": "0.2.33",
+  "version": "0.2.34",
   "icon": "pica.png",
   "updater": {
     "github": "ca-x/pica"
   },
-  "build": 33,
+  "build": 34,
   "rust": ".",
   "entry": "App.tsx",
   "theme": "theme.json",
   "dependencies": {
     "nsh-icon-kubai": "0.2.6",
-    "nsh-ui": {
-      "github": "native-shell/nsh-ui",
-      "rev": "eecc489a88380abb39e5d07a77f4a8a261301714"
-    },
+    "nsh-ui": "0.2.0",
     "nsh-icon": "0.2.6"
   }
 }

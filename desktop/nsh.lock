@@ -26,9 +26,9 @@
     {
       "name": "nsh-ui",
       "version": "0.2.0",
-      "source": "git+https://github.com/native-shell/nsh-ui?rev=eecc489a88380abb39e5d07a77f4a8a261301714",
-      "commit": "eecc489a88380abb39e5d07a77f4a8a261301714",
-      "dir": "github.com/native-shell/nsh-ui/eecc489a8838",
+      "source": "crates.io",
+      "checksum": "sha256-83f288b93ff1a918947ec54bd66ef8cbcaa3668360cbf7e37e5492718e92b487",
+      "dir": "nsh-ui/0.2.0",
       "module": "nsh-ui"
     }
   ]

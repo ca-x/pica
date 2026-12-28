@@ -120,6 +120,7 @@
   "app.busy":"正在处理…", "app.loading":"正在加载…",
   "prefs.title":"偏好设置", "prefs.saved":"偏好已保存", "prefs.language":"语言", "prefs.theme":"主题",
   "prefs.interface":"界面与语言", "prefs.window":"启动与窗口", "prefs.skills":"技能管理",
+  "prefs.style":"界面风格", "prefs.followOmarchy":"跟随 Omarchy", "prefs.palette":"当前配色：%{name}",
   "nav.about":"关于", "about.title":"关于 Pica", "about.description":"管理模型和提供商，为不同 Agent 切换模型、分配技能和配置 MCP。",
   "about.links":"项目与支持", "about.releases":"更新日志", "about.issues":"反馈问题", "about.failed":"无法打开浏览器，请检查默认浏览器设置。",
   "prefs.sync":"自动同步", "prefs.syncEnable":"启用自动同步", "prefs.minutes":"%{count} 分钟",

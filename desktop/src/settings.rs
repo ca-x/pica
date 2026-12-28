@@ -46,7 +46,7 @@ fn startup_state(desired: Option<bool>, _invalid_path: &str) -> Result<bool> {
     Ok(path.try_exists()?)
 }
 
-pub fn appearance(prefs: Preferences) {
+pub(super) fn language(english: bool) {
     use nsh_ui::labels::Label;
     nsh_ui::set_translator(|label| {
         Some(
@@ -59,18 +59,41 @@ pub fn appearance(prefs: Preferences) {
             .into(),
         )
     });
-    nsh_core::i18n::set_locale(nsh_core::platform::Locale::parse(if prefs.english {
+    nsh_core::i18n::set_locale(nsh_core::platform::Locale::parse(if english {
         "en-US"
     } else {
         "zh-CN"
     }));
-    let choice = prefs.theme;
-    nsh_core::element::set_color_scheme(match choice {
-        Theme::System => Appearance::System,
-        Theme::Light => Appearance::Light,
-        Theme::Dark => Appearance::Dark,
+}
+
+pub(super) fn watch_theme(prefs: Signal<Preferences>) {
+    use nsh_omarchy::Theme as Omarchy;
+
+    // Capture the bundled Pica tokens before applying any saved palette.
+    let pica = untracked(nsh_core::element::tokens);
+    let choice = computed(move || prefs.with(|p| (p.omarchy, p.theme)));
+    effect(move || {
+        let (omarchy, theme) = choice.get();
+        if omarchy {
+            match theme {
+                Theme::System => {
+                    nsh_omarchy::follow_system();
+                    cleanup(nsh_omarchy::stop_following);
+                }
+                Theme::Light => Omarchy::flexoki_light().apply(),
+                Theme::Dark => Omarchy::tokyo_night().apply(),
+            }
+        } else {
+            set_color_scheme(match theme {
+                Theme::System => Appearance::System,
+                Theme::Light => Appearance::Light,
+                Theme::Dark => Appearance::Dark,
+            });
+            set_tokens((*pica).clone());
+        }
     });
 }
+
 async fn install_standalone(release: updates::Release) -> Result<()> {
     let result = blocking(move || -> Result<std::path::PathBuf> {
         let exe = std::env::current_exe()?;
@@ -169,7 +192,9 @@ impl Session {
             self.fail(err.to_string());
             return;
         }
-        appearance(prefs);
+        if self.prefs.get_untracked().english != prefs.english {
+            language(prefs.english);
+        }
         self.prefs.set(prefs);
         self.note(nsh_core::i18n::translate(
             "prefs.saved",

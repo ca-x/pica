@@ -9,12 +9,14 @@ import { Action, Choices, Entry, Pane, Toggle, type Screen } from "./Common";
 export type Preferences = {
   prefs: {
     theme: string;
+    omarchy: boolean;
     english: boolean;
     close_action: string;
     sync_minutes: number;
     link_skills: boolean;
     auto_update_skills: boolean;
   };
+  palette: string | null;
   startup: string;
   linkAvailable: boolean;
   skills: boolean;
@@ -67,11 +69,22 @@ export function Settings(p: Screen<Preferences>) {
                 change={(v) => set({ english: v === "en" })}
               />
             </Row>
+            <Row label={t("prefs.style")}>
+              <Choices
+                label={t("prefs.style")}
+                options={[
+                  ["pica", "Pica"],
+                  ["omarchy", "Omarchy"],
+                ]}
+                value={prefs().omarchy ? "omarchy" : "pica"}
+                change={(v) => set({ omarchy: v === "omarchy" })}
+              />
+            </Row>
             <Row label={t("prefs.theme")}>
               <Choices
                 label={t("prefs.theme")}
                 options={[
-                  ["System", t("prefs.system")],
+                  ["System", prefs().omarchy ? t("prefs.followOmarchy") : t("prefs.system")],
                   ["Light", t("prefs.light")],
                   ["Dark", t("prefs.dark")],
                 ]}
@@ -79,6 +92,9 @@ export function Settings(p: Screen<Preferences>) {
                 change={(theme) => set({ theme })}
               />
             </Row>
+            <If when={p.data.palette}>
+              <Text class="text-sm text-muted-foreground">{t("prefs.palette", { name: p.data.palette ?? "" })}</Text>
+            </If>
           </Section>
           <Section label={t("prefs.window")} icon={AppWindow}>
             <Row label={t("prefs.launch")}>

@@ -46,12 +46,14 @@ fn preferences_and_search() -> anyhow::Result<()> {
         close_action: pica::CloseAction::Tray,
         english: true,
         theme: Theme::Dark,
+        omarchy: true,
         auto_update_skills: false,
     };
     prefs.save(temp.path())?;
     assert!(Preferences::load(temp.path())? == prefs);
     let legacy: Preferences = serde_json::from_str(r#"{"english":true,"theme":"Dark"}"#)?;
     assert!(legacy.close_action == pica::CloseAction::Ask);
+    assert!(!legacy.omarchy && legacy.theme == Theme::Dark);
     assert_eq!(legacy.sync_minutes, 5);
     let mut store = Store::default();
     let source = store.sources.entry("main".into()).or_default();

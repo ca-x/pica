@@ -115,6 +115,7 @@ In **Skills**, search skills.sh by keyword or enter `owner/repo` or a public Git
 
 ## Manage settings and sync
 
+* **Desktop style.** In **Settings → Interface and language → Style**, choose **Pica** (default) or [**Omarchy**](https://github.com/native-shell/nsh-omarchy). **Follow Omarchy** tracks local palette changes and starts with Tokyo Night if no palette is available. **Light** (Flexoki Light) and **Dark** (Tokyo Night) work without an Omarchy installation.
 * **Edit or restore a file.** In **Agent configuration**, choose an agent and open the file under **Advanced configuration**. To undo the last write, select **Preview last backup**, review it and save. Edit YAML manually to preserve comments. Automatic writes for Qwen target version 1.x.
 * **Assign resources.** Choose an agent and a resource in **Skills**, **MCP** or **Prompts**. Pica keeps local skills on your machine and preserves matching names by default. It keeps MCP entries you edited when you remove a server. Prompts append to the agent's global instructions. Only assign resources you trust.
 * **Manage skills for one agent.** Select an agent in **Agent configuration** and click **Installed skills** to see its skill directory and installed copies. Search by name or source, or open **Available** to install a skill for this agent. Click **Select** to check several skills and remove assignments or delete local copies together.
